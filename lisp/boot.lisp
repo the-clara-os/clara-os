@@ -10022,6 +10022,22 @@
       :report "Go on from where Ctrl-C stopped the computation."
       t)))
 
+;; What the substrate calls when a step reaches a safe point that stops it
+;; (lisp_step_here and attend, kernel/lisp/eval.c, issue #740): the debugger
+;; shows where the step stopped and reads lines, inside a RESTART-CASE with
+;; CONTINUE, so the thread steps on or goes on. OUT is true for a step out of
+;; a call: the step stopped once the call returned, so the frame that is
+;; looked at is the one it returned to. T when the thread is to go on.
+(defun %stepped (out)
+  (restart-case
+      (cl::%give-up "step"
+                    (cl::%condition 'simple-condition
+                                    (if out "the call returned, and the step stopped in the caller"
+                                        "the step stopped at the next safe point")))
+    (continue ()
+      :report "Go on from where the step stopped."
+      t)))
+
 ;; A package would come to have two symbols of one name: what IMPORT,
 ;; USE-PACKAGE and UNINTERN signal then, with a restart that settles the
 ;; two (Name conflicts, above).

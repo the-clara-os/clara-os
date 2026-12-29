@@ -360,13 +360,14 @@ MAKE-HASH-TABLE (fbound)</pre>
     <h3 id="keys">Keys</h3>
     <table>
       <tr><td><kbd>Enter</kbd></td><td>ends the line</td></tr>
-      <tr><td><kbd>Backspace</kbd>, <kbd>Delete</kbd></td><td>removes the last character of the line. If a line is longer than a row of the screen, it continues on the next row. <kbd>Backspace</kbd> goes back up through those rows.</td></tr>
+      <tr><td><kbd>Backspace</kbd>, <kbd>Delete</kbd></td><td>removes a character. On the screen, <kbd>Backspace</kbd> removes the one before the cursor and <kbd>Delete</kbd> the one at it. On the serial port each removes the last one. If a line is longer than a row of the screen, it continues on the next row, and <kbd>Backspace</kbd> goes back up through those rows.</td></tr>
       <tr><td><kbd>Tab</kbd></td><td>types a space</td></tr>
       <tr><td><kbd>Ctrl-C</kbd></td><td>while you type, gives up the line and the form that it was part of. While the system evaluates a form, stops it.</td></tr>
       <tr><td><kbd>Ctrl-D</kbd></td><td>at the start of a line, ends the session, and the machine halts</td></tr>
     </table>
-    <p>This prompt has no other editing. The arrow keys do nothing here, and you cannot call back a line that you typed before. A REPL window, below, has these functions. In a terminal on the serial port, the copy and paste of the terminal fill the gap. You can paste many forms at once.</p>
-    <p>ClaraOS reads the keyboard as a United States keyboard, with <kbd>Shift</kbd>, <kbd>Ctrl</kbd> and <kbd>Caps Lock</kbd>. A key that you hold down repeats. On the serial port, you can type any character, as UTF-8. The screen shows the characters of ASCII, and a box for any other character. In a <a href="#windows">window</a>, an <a href="#emoji">emoji</a> shows as its picture.</p>
+    <p>On the screen, this prompt now edits the line as a window does. The arrows left and right move <a href="#cursor">the cursor</a>, and <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Ctrl-A</kbd> and <kbd>Ctrl-E</kbd> go to the ends. <kbd>Alt</kbd> or <kbd>Ctrl</kbd> with an arrow moves it by a word, and <kbd>Ctrl-K</kbd> and <kbd>Ctrl-W</kbd> cut. A character goes in where the cursor stands, and <kbd>Delete</kbd> removes the one at it. <kbd>Ctrl-V</kbd> types what you last copied in a window. An <a href="#emoji">emoji</a> there is two cells, and a key takes it, or steps the cursor past it, by both.</p>
+    <p>This prompt still calls back no line you typed before, shows nothing that left its top, and starts a continued line at the margin. A REPL window, below, has these too. On the serial port the line is as before: the arrow keys do nothing there, and your terminal's copy and paste fill the gap. You can paste many forms at once.</p>
+    <p>ClaraOS reads the keyboard as a United States keyboard, with <kbd>Shift</kbd>, <kbd>Ctrl</kbd> and <kbd>Caps Lock</kbd>. A key that you hold down repeats. On the serial port, you can type any character, as UTF-8. The screen shows the characters of ASCII and a box for any other character. An <a href="#emoji">emoji</a> shows as its picture, in a <a href="#windows">window</a> and at the first prompt alike.</p>
     <p>A REPL <a href="#windows">window</a> has the same keys, and more:</p>
     <ul>
       <li><kbd>Ctrl-D</kbd> closes the window, and the machine goes on.</li>
@@ -460,7 +461,8 @@ LEVEL
 DOUBLED
 &gt; (defvar *expanded* nil)
 *EXPANDED*
-&gt; (defun note (expander form environment) (push form *expanded*) (funcall expander form environment))
+&gt; (defun note (expander form environment) (push form *expanded*) (funcall expander
+  form environment))
 NOTE
 &gt; (let ((*macroexpand-hook* #'note)) (list (eval '(doubled 4)) *expanded*))
 (8 ((DOUBLED 4)))</pre>
@@ -532,7 +534,8 @@ DISC
 #:APPLE
 &gt; (list call-arguments-limit lambda-parameters-limit multiple-values-limit)
 (4096 4096 21)
-&gt; (list (special-operator-p 'if) (special-operator-p 'when) (special-operator-p 'car))
+&gt; (list (special-operator-p 'if) (special-operator-p 'when) (special-operator-p
+  'car))
 (T NIL NIL)
 &gt; (funcall (lambda () (load-time-value (+ 1 2))))
 3</pre>
@@ -549,7 +552,8 @@ DISC
 (265252859812191058636308480000000 108 NIL)
 &gt; (/ 7 2)
 7/2
-&gt; (list (+ 1/2 1/3) (* 2/3 3/2) (expt 2 -3) (float 7/2) (rational 0.5) (rationalize 0.1))
+&gt; (list (+ 1/2 1/3) (* 2/3 3/2) (expt 2 -3) (float 7/2) (rational 0.5) (rationalize
+  0.1))
 (5/6 1 1/8 3.5 1/2 1/10)
 &gt; (floor 7 2)
 3
@@ -563,7 +567,8 @@ DISC
 &gt; (floor -5.5 2)
 -3
 0.5
-&gt; (list (ceiling 7 2) (ceiling -7 2) (round 5 2) (round 7 2) (round 2.5) (round -3.7))
+&gt; (list (ceiling 7 2) (ceiling -7 2) (round 5 2) (round 7 2) (round 2.5) (round
+  -3.7))
 (4 -3 2 4 2 -4)
 &gt; (round 17 5)
 3
@@ -584,9 +589,11 @@ error: the result is too large for a float of its kind
 10485760
 -20
 1
-&gt; (list (scale-float 0.625 4) (scale-float 1.0 -3) (float-sign -2.5) (float-sign -1.0 3.0))
+&gt; (list (scale-float 0.625 4) (scale-float 1.0 -3) (float-sign -2.5) (float-sign
+  -1.0 3.0))
 (10.0 0.125 -1.0 -3.0)
-&gt; (list (float-digits 1.0) (float-digits 1d0) (float-precision 1.0e-45) (float-radix 1.0))
+&gt; (list (float-digits 1.0) (float-digits 1d0) (float-precision 1.0e-45) (float-radix
+  1.0))
 (24 53 1 2)
 &gt; (list (sqrt 2) (sqrt 2.0d0) (isqrt 17) (expt 2 0.5) (expt 2.0 10) pi)
 (1.4142135 1.4142135623730951d0 4 1.4142135 1024.0 3.141592653589793d0)
@@ -606,7 +613,8 @@ error: the result is too large for a float of its kind
 (3 8 T NIL)
 &gt; (list (lognand 12 10) (logandc2 12 10) (boole boole-xor 12 10))
 (-9 4 6)
-&gt; (list (ldb (byte 4 4) #xAB) (dpb 5 (byte 4 0) #xA0) (mask-field (byte 4 4) #xAB) (ldb-test (byte 1 0) 6))
+&gt; (list (ldb (byte 4 4) #xAB) (dpb 5 (byte 4 0) #xA0) (mask-field (byte 4 4) #xAB)
+  (ldb-test (byte 1 0) 6))
 (10 165 160 NIL)
 &gt; (let ((flags 0))
     (setf (ldb (byte 2 3) flags) 3)
@@ -626,9 +634,11 @@ error: the result is too large for a float of its kind
 "--+--"
 &gt; (list (char "Clara" 0) (char-code #\C) (code-char 955) (length "four"))
 (#\C 67 #\λ 4)
-&gt; (list (char= #\a #\a #\a) (char/= #\a #\b #\a) (char&lt; #\a #\b #\c) (char-equal #\a #\A) (char-lessp #\a #\B #\c))
+&gt; (list (char= #\a #\a #\a) (char/= #\a #\b #\a) (char&lt; #\a #\b #\c) (char-equal #\a
+  #\A) (char-lessp #\a #\B #\c))
 (T NIL T T T)
-&gt; (list (char-name #\Space) (name-char "newline") (character "a") (character 'b) (char-int #\A))
+&gt; (list (char-name #\Space) (name-char "newline") (character "a") (character 'b)
+  (char-int #\A))
 ("Space" #\Newline #\a #\B 65)
 &gt; (list (string-trim " " "  12 + 7  ") (string-left-trim "0" "007"))
 ("12 + 7" "7")
@@ -691,7 +701,8 @@ error: NTH takes a count, an integer that is not negative, and 1.0 is not one
 (#(#\a #\b 1 2) (1 #\a))
 &gt; (list (map 'list #'+ '(1 2 3) #(10 20 30)) (map 'string #'char-upcase "abc"))
 ((11 22 33) "ABC")
-&gt; (list (reduce #'max '((a . 3) (b . 7)) :key #'cdr) (reduce #'list '(1 2 3) :from-end t))
+&gt; (list (reduce #'max '((a . 3) (b . 7)) :key #'cdr) (reduce #'list '(1 2 3)
+  :from-end t))
 (7 (1 (2 3)))
 &gt; (list (remove #\a "banana" :count 2) (remove-duplicates "banana"))
 ("bnna" "bna")
@@ -701,7 +712,8 @@ error: NTH takes a count, an integer that is not negative, and 1.0 is not one
 (0 5 0)
 &gt; (elt '(a b c) 3)
 error: (A B C) has no element 3
-&gt; (list (make-sequence 'string 3 :initial-element #\.) (fill (vector 1 2 3) 0 :start 1))
+&gt; (list (make-sequence 'string 3 :initial-element #\.) (fill (vector 1 2 3) 0 :start
+  1))
 ("..." #(1 0 0))
 &gt; (list (replace (list 1 2 3 4) '(a b) :start1 1) (copy-seq "abc"))
 ((1 A B 4) "abc")
@@ -711,13 +723,17 @@ error: (A B C) has no element 3
 (1 2 3 4 6 7)
 &gt; (stable-sort (list "pear" "fig" "plum" "kiwi") #'&lt; :key #'length)
 ("fig" "pear" "plum" "kiwi")
-&gt; (let ((l (list 1 2 3 4 5))) (setf (cddr l) (list 'c 'd)) (list l (caddr l) (cdddr l)))
+&gt; (let ((l (list 1 2 3 4 5))) (setf (cddr l) (list 'c 'd)) (list l (caddr l) (cdddr
+  l)))
 ((1 2 C D) C (D))
-&gt; (let ((a 1) (b 2) (seen (list 'x))) (rotatef a b) (pushnew 'x seen) (pushnew 'y seen) (list a b seen))
+&gt; (let ((a 1) (b 2) (seen (list 'x))) (rotatef a b) (pushnew 'x seen) (pushnew 'y
+  seen) (list a b seen))
 (2 1 (Y X))
-&gt; (destructuring-bind (first second &amp;rest others) (list 1 2 3 4 5 6) (list first second others))
+&gt; (destructuring-bind (first second &amp;rest others) (list 1 2 3 4 5 6) (list first
+  second others))
 (1 2 (3 4 5 6))
-&gt; (destructuring-bind (name (x y) &amp;key (colour 'red)) '(dot (3 4)) (list name x y colour))
+&gt; (destructuring-bind (name (x y) &amp;key (colour 'red)) '(dot (3 4)) (list name x y
+  colour))
 (DOT 3 4 RED)
 &gt; (list (member-if #'evenp '(1 2 3)) (assoc-if #'evenp '((1 . one) (2 . two))))
 ((2 3) (2 . TWO))
@@ -735,7 +751,8 @@ error: (A B C) has no element 3
 (((1) 2) T (1 2))
 &gt; (list (last '(1 2 3) 2) (fifth '(a b c d e)) (maplist #'identity '(1 2)))
 ((2 3) E ((1 2) (2)))
-&gt; (let ((ring (list 1 2 3))) (nconc ring ring) (list (list-length '(a b c)) (list-length ring)))
+&gt; (let ((ring (list 1 2 3))) (nconc ring ring) (list (list-length '(a b c))
+  (list-length ring)))
 (3 NIL)
 &gt; (let ((plist (list 'a 1 'b 2))) (list (remf plist 'a) plist))
 (T (B 2))
@@ -1001,7 +1018,8 @@ warning: low fuel
     (write-string "twice" (make-broadcast-stream a b))
     (list (get-output-stream-string a) (get-output-stream-string b)))
 ("twice" "twice")
-&gt; (let ((in (make-concatenated-stream (make-string-input-stream "one ") (make-string-input-stream "two"))))
+&gt; (let ((in (make-concatenated-stream (make-string-input-stream "one ")
+  (make-string-input-stream "two"))))
     (list (read in) (read in) (read in nil 'done)))
 (ONE TWO DONE)
 &gt; (let* ((out (make-string-output-stream))
@@ -1070,7 +1088,8 @@ warning: low fuel
 3
 &gt; (let ((sum 0)) (dotimes (i 4 sum) (incf sum i)))
 6
-&gt; (loop with total fixnum for x in '(1 2 3) do (incf total x) finally (return total))
+&gt; (loop with total fixnum for x in '(1 2 3) do (incf total x) finally (return
+  total))
 6
 &gt; (loop for x in '(1 2) for x in '(3 4) collect x)
 error: LOOP: two clauses name the variable X
@@ -1112,15 +1131,18 @@ NIL
 (2 T 1)
 &gt; (let ((seen (make-hash-table)))
     (dolist (c '(a b a c a)) (incf (gethash c seen 0)))
-    (loop for k being the hash-keys of seen using (hash-value n) when (&gt; n 1) collect (list k n)))
+    (loop for k being the hash-keys of seen using (hash-value n) when (&gt; n 1)
+  collect (list k n)))
 ((A 3))
-&gt; (list (hash-table-size (make-hash-table)) (hash-table-size (make-hash-table :size 100)))
+&gt; (list (hash-table-size (make-hash-table)) (hash-table-size (make-hash-table :size
+  100)))
 (16 128)
 &gt; (defvar *pile* (make-array 2 :fill-pointer 0 :adjustable t))
 *PILE*
 &gt; (dotimes (i 5) (vector-push-extend (* i i) *pile*))
 NIL
-&gt; (list (length *pile*) (vector-pop *pile*) (fill-pointer *pile*) *pile* (reduce #'+ *pile*))
+&gt; (list (length *pile*) (vector-pop *pile*) (fill-pointer *pile*) *pile* (reduce #'+
+  *pile*))
 (5 16 4 #(0 1 4 9) 14)</pre>
     <p>A hash table holds a value for each of its keys. It finds a key without a search through the other keys. <code>:test</code> says when two keys are the same key:</p>
     <ul>
@@ -1180,13 +1202,15 @@ POINT
 SHAPE
 &gt; (defstruct (solid (:include shape) (:conc-name s-)) (height 1 :read-only t))
 SOLID
-&gt; (let ((s (make-solid :name 'box :height 2))) (list s (shape-p s) (shape-name s) (s-height s)))
+&gt; (let ((s (make-solid :name 'box :height 2))) (list s (shape-p s) (shape-name s)
+  (s-height s)))
 (#S(SOLID :NAME BOX :SIDES NIL :HEIGHT 2) T BOX 2)
 &gt; (new-shape 'square)
 #S(SHAPE :NAME SQUARE :SIDES 4)
 &gt; (defstruct (stretch (:type list) :named) from to)
 STRETCH
-&gt; (let ((s (make-stretch :from 1 :to 5))) (list s (stretch-to s) (stretch-p s) (stretch-p '(1 5))))
+&gt; (let ((s (make-stretch :from 1 :to 5))) (list s (stretch-to s) (stretch-p s)
+  (stretch-p '(1 5))))
 ((STRETCH 1 5) 5 T NIL)
 &gt; (defstruct (reading (:type vector) (:initial-offset 1)) at value)
 READING
@@ -1213,24 +1237,29 @@ READING
 ("COMMON-LISP" "PLAY")
 &gt; (list (unuse-package "PLAY" "GAMES") (find-symbol "BALL" "GAMES"))
 (T NIL)
-&gt; (list (import 'play:ball "GAMES") (multiple-value-list (find-symbol "BALL" "GAMES")))
+&gt; (list (import 'play:ball "GAMES") (multiple-value-list (find-symbol "BALL"
+  "GAMES")))
 (T (PLAY:BALL :INTERNAL))
 &gt; (list (shadow "BAT" "GAMES") (package-shadowing-symbols "GAMES")
         (unintern 'play:ball "GAMES") (find-symbol "BALL" "GAMES"))
 (T (GAMES::BAT) T NIL)
-&gt; (list (export 'play::bat "PLAY") (unexport 'play::bat "PLAY") (nth-value 1 (find-symbol "BAT" "PLAY")))
+&gt; (list (export 'play::bat "PLAY") (unexport 'play::bat "PLAY") (nth-value 1
+  (find-symbol "BAT" "PLAY")))
 (T T :INTERNAL)
 &gt; (let ((ours nil)) (do-external-symbols (s "PLAY" ours) (push s ours)))
 (PLAY:BALL)
 &gt; (with-package-iterator (next "PLAY" :external) (multiple-value-list (next)))
 (T PLAY:BALL :EXTERNAL #&lt;PACKAGE "PLAY"&gt;)
-&gt; (list (rename-package "GAMES" "SPORTS" '("SP")) (package-nicknames "SPORTS") (find-package "GAMES"))
+&gt; (list (rename-package "GAMES" "SPORTS" '("SP")) (package-nicknames "SPORTS")
+  (find-package "GAMES"))
 (#&lt;PACKAGE "SPORTS"&gt; ("SP") NIL)
-&gt; (let ((p (make-package "BRIEF"))) (list (delete-package p) p (package-name p) (find-package "BRIEF")))
+&gt; (let ((p (make-package "BRIEF"))) (list (delete-package p) p (package-name p)
+  (find-package "BRIEF")))
 (T #&lt;PACKAGE (deleted)&gt; NIL NIL)
 &gt; (make-package "PLAY")
 error: there is a package named PLAY already
-&gt; (handler-bind ((package-error #'continue)) (eq (make-package "PLAY") (find-package "PLAY")))
+&gt; (handler-bind ((package-error #'continue)) (eq (make-package "PLAY") (find-package
+  "PLAY")))
 T</pre>
     <p><code>defstruct</code> makes a type of object with named slots. It also makes these functions:</p>
     <ul>
@@ -1274,7 +1303,8 @@ T</pre>
     <h3 id="conditions">Conditions and handlers</h3>
 <pre class="session">&gt; (handler-case (/ 10 0) (division-by-zero () 'no-quotient))
 NO-QUOTIENT
-&gt; (handler-case (floor 10 0) (division-by-zero (c) (list (arithmetic-error-operation c) (arithmetic-error-operands c))))
+&gt; (handler-case (floor 10 0) (division-by-zero (c) (list (arithmetic-error-operation
+  c) (arithmetic-error-operands c))))
 (FLOOR (10 0))
 &gt; (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
@@ -1282,9 +1312,11 @@ LOW-FUEL
 3
 &gt; (handler-case (car 5) ((or type-error low-fuel) () 'one-of-the-two))
 ONE-OF-THE-TWO
-&gt; (handler-case (car 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+&gt; (handler-case (car 5) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c))))
 (5 LIST)
-&gt; (handler-case (subseq "abc" 2 5) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+&gt; (handler-case (subseq "abc" 2 5) (type-error (c) (list (type-error-datum c)
+  (type-error-expected-type c))))
 (5 (INTEGER 2 3))
 &gt; (unwind-protect (car 5) (format t "cleaning up~%"))
 cleaning up
@@ -1340,16 +1372,20 @@ error: only 3 litres
 60
 &gt; (handler-bind ((error (lambda (c) (use-value 12 c)))) (tank 3))
 12
-&gt; (handler-bind ((error (lambda (c) (format t "~A, and the ways on:~{ ~A~}~%" c (compute-restarts c)))))
+&gt; (handler-bind ((error (lambda (c) (format t "~A, and the ways on:~{ ~A~}~%" c
+  (compute-restarts c)))))
     (tank 3))
 only 3 litres, and the ways on: Use another amount. Fill the tank. Give up what was typed and go back to the prompt.
 error: only 3 litres
-&gt; (handler-bind ((error #'continue)) (list (cerror "Go on without it." "no map") 'on))
+&gt; (handler-bind ((error #'continue)) (list (cerror "Go on without it." "no map")
+  'on))
 (NIL ON)
 &gt; (let ((speed 'fast))
-    (handler-bind ((type-error (lambda (c) (store-value 90 c)))) (check-type speed integer) speed))
+    (handler-bind ((type-error (lambda (c) (store-value 90 c)))) (check-type speed
+  integer) speed))
 90
-&gt; (let ((n 0)) (handler-bind ((error (lambda (c) (incf n) (continue c)))) (assert (&gt; n 2)) n))
+&gt; (let ((n 0)) (handler-bind ((error (lambda (c) (incf n) (continue c)))) (assert (&gt;
+  n 2)) n))
 3
 &gt; (progn (break "at ~A" 'noon) 'never)
 break: at NOON</pre>
@@ -1446,11 +1482,15 @@ restarts (invokable by number or by possibly-abbreviated name):
       <tr><td><code>list-locals</code>, <code>l</code></td><td>lists the variables of the current call, each with its value. A variable that a macro made with <code>gensym</code> is not in the list, because no form can name it.</td></tr>
       <tr><td><code>return</code></td><td>with a form after it, leaves the current call. The call returns the values of the form, and the program goes on from there.</td></tr>
       <tr><td><code>restart-frame</code></td><td>leaves the current call, and calls its function again with the same arguments.</td></tr>
+      <tr><td><code>step</code></td><td>goes on to the next call, and into a function that the current call makes. It needs a restart to go on from, which <kbd>Ctrl-C</kbd> and <code>break</code> leave and an error does not.</td></tr>
+      <tr><td><code>next</code></td><td>goes on to the next step point of the current call, over the calls that it makes.</td></tr>
+      <tr><td><code>out</code></td><td>goes on until the current call returns, and stops in the call that it returned to.</td></tr>
       <tr><td><code>toplevel</code>, <code>top</code></td><td>gives up the form that you typed at the prompt, from any depth. <kbd>Ctrl-D</kbd> does the same.</td></tr>
       <tr><td><code>help</code>, <code>?</code></td><td>says what you can type.</td></tr>
       <tr><td>Any other form</td><td>goes to the evaluator, and the debugger prints its values, as at the prompt. The form sees the variables of the current call by their names. It cannot set a variable that a function inside the call can keep a copy of, and the debugger says so.</td></tr>
     </table>
     <p>The program did not leave the form that failed. What the form bound is still bound, so <code>*depth*</code> is 3 for a form that you type there. Such a form can also invoke the restarts that the failed form offered, with the values that they take: <code>(use-value 12)</code>.</p>
+    <p><code>step</code>, <code>next</code> and <code>out</code> walk the program from the point where it stopped. A step point is a call of a function and a jump backwards, so the program stops between the calls, not at every form. <code>step</code> stops at the next one, into a call; <code>next</code> stops at the next one of the current call, over its calls; <code>out</code> runs the current call to its end and stops in its caller. Each one needs a way to go on, so you can step from <kbd>Ctrl-C</kbd> and <code>break</code> but not from an error that offers no <code>continue</code>. At each stop the debugger comes back, and you step again or go on.</p>
     <p>A form that fails in its turn stops in a debugger of its own, one level deeper. The prompt shows that level in brackets. The first restart of that debugger goes back to the debugger before. The system <a href="#defined">writes down</a> what a form defines there, as it does for a definition at the prompt. You can give up a line with <kbd>Ctrl-C</kbd>. In a window, you edit the line, and it <a href="#history">comes back</a> as a line of the prompt does.</p>
     <p>You can shorten a name to any start of it that no other name starts with. For example, <code>c</code> is enough for <code>continue</code> below. <code>t</code> could be <code>toplevel</code> or <code>top</code>, so the debugger says that and does nothing. A command comes before a restart that has its name, and that restart still has its number.</p>
     <p>A number or a symbol that is none of these is a form like any other. So, to ask for a variable whose name is one of these or the start of one, put it inside a form: <code>(progn a)</code>.</p>
@@ -1933,7 +1973,8 @@ five six"
 175
 &gt; (slot-value *account* 'balance)
 175
-&gt; (with-slots (owner balance) *account* (setq balance (* 2 balance)) (list owner balance))
+&gt; (with-slots (owner balance) *account* (setq balance (* 2 balance)) (list owner
+  balance))
 ("Clara" 350)
 &gt; *account*
 #&lt;ACCOUNT {400000141968}&gt;
@@ -1968,7 +2009,8 @@ error: the slot OWNER of #&lt;ACCOUNT {4000004503C8}&gt; has no value</pre>
 *SAVINGS*
 &gt; (list (owner *savings*) (balance *savings*) (rate *savings*))
 ("Julio" 1000 2)
-&gt; (list (typep *savings* 'savings) (typep *savings* 'account) (typep *account* 'savings) (type-of *savings*))
+&gt; (list (typep *savings* 'savings) (typep *savings* 'account) (typep *account*
+  'savings) (type-of *savings*))
 (T T NIL SAVINGS)</pre>
     <p>An instance of a class has the slots of each class above it, and is an instance of each of them. A class can be a kind of several classes, for example <code>(defclass amphibian (boat car) ())</code>.</p>
     <p>The system then puts the classes above a class in one order, its precedence list. In that list, a class comes before the classes that it is a kind of. Those classes come in the order in which you wrote them. If two definitions ask for orders that cannot be true together, the system refuses the class.</p>
@@ -1978,7 +2020,8 @@ error: the slot OWNER of #&lt;ACCOUNT {4000004503C8}&gt; has no value</pre>
 error: the class KAYAK cannot be used yet: VESSEL, a class above it, is not defined
 &gt; (defclass vessel () ((length :initform 4)))
 #&lt;STANDARD-CLASS VESSEL&gt;
-&gt; (let ((k (make-instance 'kayak))) (list (slot-value k 'seats) (slot-value k 'length)))
+&gt; (let ((k (make-instance 'kayak))) (list (slot-value k 'seats) (slot-value k
+  'length)))
 (1 4)</pre>
     <p>A class can name a class above it that does not exist yet. Thus the files of a program can come in any sequence. The class waits. It has a name, and you can write methods for it. You cannot make an instance of it, or of a class below it, until you define the class above it. <code>find-class</code> of the missing name is an error.</p>
 
@@ -2007,7 +2050,8 @@ error: no more than 500 at a time comes out of savings
 NOTHING-TO-DO
 &gt; (defgeneric describe-account (account)
     (:method ((account account)) (list (owner account) (balance account)))
-    (:method ((account savings)) (append (call-next-method) (list :rate (rate account)))))
+    (:method ((account savings)) (append (call-next-method) (list :rate (rate
+  account)))))
 #&lt;STANDARD-GENERIC-FUNCTION DESCRIBE-ACCOUNT (2)&gt;
 &gt; (list (describe-account *account*) (describe-account *savings*))
 (("Clara" 300) ("Julio" 900 :RATE 2))</pre>
@@ -2065,7 +2109,8 @@ error: STATEMENT does not take the keyword argument :RATE-TOO for these argument
     (:method ((thing low-fuel)) (fuel-left thing))
     (:method ((thing account)) (balance thing)))
 #&lt;STANDARD-GENERIC-FUNCTION SIZE (6)&gt;
-&gt; (mapcar #'size (list "four" '(1 2 3) 5 nil (make-point :x 1) (make-condition 'low-fuel :left 7) *account*))
+&gt; (mapcar #'size (list "four" '(1 2 3) 5 nil (make-point :x 1) (make-condition
+  'low-fuel :left 7) *account*))
 (4 3 5 0 2 7 300)
 &gt; (size #\a)
 error: SIZE has no method for the arguments (#\a)</pre>
@@ -2229,7 +2274,8 @@ INTEGER-SECOND</pre>
 "#&lt;ACCOUNT Clara 300&gt; is its owner's"
 &gt; (defstruct coin value)
 COIN
-&gt; (defmethod print-object ((coin coin) stream) (format stream "a coin of ~D" (coin-value coin)))
+&gt; (defmethod print-object ((coin coin) stream) (format stream "a coin of ~D"
+  (coin-value coin)))
 #&lt;STANDARD-METHOD PRINT-OBJECT (COIN T)&gt;
 &gt; (list (make-coin :value 5) (make-point :x 1))
 (a coin of 5 #S(POINT :X 1 :Y 0))
@@ -2237,7 +2283,8 @@ COIN
     (print-unreadable-object (account stream :type t :identity t)
       (format stream "~A" (owner account))))
 #&lt;STANDARD-METHOD PRINT-OBJECT (AUDITED T)&gt;
-&gt; (list (make-instance 'audited :owner "Gray") (make-instance 'audited :owner "Gray"))
+&gt; (list (make-instance 'audited :owner "Gray") (make-instance 'audited :owner
+  "Gray"))
 (#&lt;AUDITED Gray {4000003AD318}&gt; #&lt;AUDITED Gray {4000003AD728}&gt;)</pre>
     <p>The printer writes an instance as its class and its address between <code>#&lt;</code> and <code>&gt;</code>. These signs say that you cannot read the instance back from the text. The address is where the instance lies in memory, a number in hexadecimal between braces.</p>
     <p>No two objects have the same address. An object keeps its address for as long as it exists, also in a world that you <a href="#image">save</a> and that comes back. The address tells one instance from another that looks the same. On your machine it is a different number than on this page.</p>
@@ -2393,7 +2440,8 @@ error: URN is not a class</pre>
     <h3 id="metaclasses">Classes of classes</h3>
 <pre class="session">&gt; (defclass tallied (standard-class) ((made :initform 0 :accessor made)))
 #&lt;STANDARD-CLASS TALLIED&gt;
-&gt; (defmethod clara.mop:validate-superclass ((class tallied) (above standard-class)) t)
+&gt; (defmethod clara.mop:validate-superclass ((class tallied) (above standard-class))
+  t)
 #&lt;STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS)&gt;
 &gt; (defmethod make-instance :after ((class tallied) &amp;rest initargs)
     (declare (ignore initargs))
@@ -2401,7 +2449,8 @@ error: URN is not a class</pre>
 #&lt;STANDARD-METHOD MAKE-INSTANCE :AFTER (TALLIED)&gt;
 &gt; (defclass ticket () ((seat :initarg :seat :reader seat)) (:metaclass tallied))
 #&lt;TALLIED TICKET&gt;
-&gt; (list (seat (make-instance 'ticket :seat 12)) (seat (make-instance 'ticket :seat 13))
+&gt; (list (seat (make-instance 'ticket :seat 12)) (seat (make-instance 'ticket :seat
+  13))
         (made (find-class 'ticket)) (class-of (find-class 'ticket)))
 (12 13 2 #&lt;STANDARD-CLASS TALLIED&gt;)
 &gt; (defmethod clara.mop:slot-value-using-class :around ((class tallied) ticket slot)
@@ -2412,7 +2461,8 @@ error: URN is not a class</pre>
 &gt; (seat (make-instance 'ticket :seat 14))
 (SEAT 14)
 &gt; (let ((class (make-instance 'standard-class :name 'stub
-                 :direct-slots (list (list :name 'torn :initform nil :initfunction (lambda () nil)
+                 :direct-slots (list (list :name 'torn :initform nil :initfunction
+  (lambda () nil)
                                            :readers '(torn))))))
     (list class (torn (make-instance class)) (find-class 'stub nil)))
 (#&lt;STANDARD-CLASS STUB&gt; NIL NIL)
@@ -2448,7 +2498,8 @@ error: VOUCHER, a class of STANDARD-CLASS, cannot be defined as a kind of TICKET
 error: TOLL has no method for the arguments ("x")
 &gt; (find-method #'toll nil '(string) nil)
 NIL
-&gt; (ensure-generic-function 'fare :lambda-list '(rider) :documentation "What a ride costs.")
+&gt; (ensure-generic-function 'fare :lambda-list '(rider) :documentation
+  "What a ride costs.")
 #&lt;STANDARD-GENERIC-FUNCTION FARE (0)&gt;
 &gt; (add-method #'fare (find-method #'toll nil '(integer)))
 error: #&lt;STANDARD-METHOD TOLL (INTEGER)&gt; is a method of TOLL: REMOVE-METHOD takes it out of there first
@@ -2476,7 +2527,8 @@ error: #&lt;STANDARD-METHOD TOLL (INTEGER)&gt; is a method of TOLL: REMOVE-METHO
 #&lt;STANDARD-CLASS PARCEL&gt;
 &gt; (defgeneric postage (thing) (:documentation "What it costs to send a thing."))
 #&lt;STANDARD-GENERIC-FUNCTION POSTAGE (0)&gt;
-&gt; (defmethod postage ((thing parcel)) "A cent for every ten grams." (ceiling (weight thing) 10))
+&gt; (defmethod postage ((thing parcel)) "A cent for every ten grams." (ceiling (weight
+  thing) 10))
 #&lt;STANDARD-METHOD POSTAGE (PARCEL)&gt;
 &gt; (list (documentation 'parcel 'type) (documentation 'postage 'function))
 ("Something to deliver." "What it costs to send a thing.")
@@ -2538,7 +2590,8 @@ A parcel of 250 grams.</pre>
     <p><code>describe-object</code>, a generic function of the object and the stream, decides the output. Your own method for a class writes what you want to say of its instances, as the last two entries show.</p>
 
     <h3 id="types">Types</h3>
-<pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or string symbol)))
+<pre class="session">&gt; (list (typep 5 'integer) (typep "five" 'sequence) (typep nil 'list) (typep 5 '(or
+  string symbol)))
 (T T T NIL)
 &gt; (defun kind (thing)
     (typecase thing
@@ -2549,7 +2602,8 @@ A parcel of 250 grams.</pre>
 KIND
 &gt; (mapcar #'kind (list 1 "one" 'one *savings* #\1))
 (A-NUMBER A-NAME A-NAME AN-ACCOUNT SOMETHING-ELSE)
-&gt; (list (class-of 5) (class-of "five") (class-of *savings*) (class-of (make-point)) (find-class 'low-fuel))
+&gt; (list (class-of 5) (class-of "five") (class-of *savings*) (class-of (make-point))
+  (find-class 'low-fuel))
 (#&lt;BUILT-IN-CLASS FIXNUM&gt; #&lt;BUILT-IN-CLASS STRING&gt; #&lt;STANDARD-CLASS SAVINGS&gt; #&lt;STRUCTURE-CLASS POINT&gt; #&lt;BUILT-IN-CLASS LOW-FUEL&gt;)
 &gt; (list (class-name (class-of 'five)) (type-of nil) (type-of -5) (type-of :five))
 (SYMBOL NULL FIXNUM KEYWORD)
@@ -2563,7 +2617,8 @@ KIND
 #&lt;STANDARD-METHOD HALF (FIXNUM)&gt;
 &gt; (list (half 10) (typep 10 'fixnum) (typep 10 'integer))
 (5 T T)
-&gt; (list (class-name (class-of (expt 2 62))) (type-of (expt 2 62)) (typep (expt 2 62) 'fixnum))
+&gt; (list (class-name (class-of (expt 2 62))) (type-of (expt 2 62)) (typep (expt 2 62)
+  'fixnum))
 (BIGNUM (INTEGER 4611686018427387904) NIL)</pre>
     <p>A class is a type. <code>typep</code> asks if an object is of a type. You name the type by the name of a class or by the class itself. <code>find-class</code> gives the class of a name, and <code>class-of</code> gives the class of an object.</p>
     <p><code>(setf (find-class 'name) class)</code> gives a class one more name. With <code>nil</code>, it takes a name away from its class. The class stays as before and keeps its <code>class-name</code>.</p>
@@ -2852,7 +2907,8 @@ NIL</pre>
     <p>All that is outside <code>/clara</code> and <code>/EFI</code> is yours. No system writes there, except one file in <code>/home</code>.</p>
 
     <h3 id="reading">Read and load a file</h3>
-<pre class="session">&gt; (with-open-file (in (clara.system:system-file "listener.lisp")) (list (read-line in) (read-line in)))
+<pre class="session">&gt; (with-open-file (in (clara.system:system-file "listener.lisp")) (list (read-line
+  in) (read-line in)))
 (";;;; listener.lisp: read, evaluate, print" ";;;;")
 &gt; (load (clara.system:system-file "listener.lisp"))
 T
@@ -2876,11 +2932,13 @@ T
 <pre class="session">&gt; (with-open-file (out "/notes.txt" :direction :output)
     (format out "milk~%eggs~%"))
 NIL
-&gt; (with-open-file (in "/notes.txt") (list (read-line in) (read-line in) (read-line in nil 'no-more)))
+&gt; (with-open-file (in "/notes.txt") (list (read-line in) (read-line in) (read-line
+  in nil 'no-more)))
 ("milk" "eggs" NO-MORE)
 &gt; (with-open-file (out "/notes.txt" :direction :output) (write-line "bread" out))
 error: OPEN: there is a file /notes.txt already, and :IF-EXISTS does not say :SUPERSEDE or :APPEND
-&gt; (with-open-file (out "/notes.txt" :direction :output :if-exists :append) (write-line "bread" out))
+&gt; (with-open-file (out "/notes.txt" :direction :output :if-exists :append)
+  (write-line "bread" out))
 "bread"
 &gt; (with-open-file (out "/hello.lisp" :direction :output)
     (format out "(defun hello () (format t ~S))~%" "hello from a file~%"))
@@ -2910,24 +2968,29 @@ NIL</pre>
     </table>
 <pre class="session">&gt; (with-open-file (io "/both.txt" :direction :io)
     (write-line "one" io) (write-line "two" io) (file-position io 0)
-    (list (read-line io) (write-string "TWO" io) (file-position io 4) (read-line io)))
+    (list (read-line io) (write-string "TWO" io) (file-position io 4) (read-line
+  io)))
 ("one" "TWO" T "TWO")
-&gt; (with-open-file (out "/both.txt" :direction :output :if-exists :rename) (write-line "three" out))
+&gt; (with-open-file (out "/both.txt" :direction :output :if-exists :rename)
+  (write-line "three" out))
 "three"
 &gt; (directory "/both.*")
 (#P"/both.txt" #P"/both.txt.bak")
-&gt; (list (open "/none.txt" :direction :probe) (delete-file "/both.txt") (delete-file "/both.txt.bak"))
+&gt; (list (open "/none.txt" :direction :probe) (delete-file "/both.txt") (delete-file
+  "/both.txt.bak"))
 (NIL T T)
 &gt; (ensure-directories-exist "/letters/2026/first.txt")
 "/letters/2026/first.txt"
 T
-&gt; (with-open-file (out "/letters/2026/first.txt" :direction :output) (write-line "dear" out))
+&gt; (with-open-file (out "/letters/2026/first.txt" :direction :output) (write-line
+  "dear" out))
 "dear"
 &gt; (&lt;= 0 (- (get-universal-time) (file-write-date "/letters/2026/first.txt")) 60)
 T
 &gt; (list (truename "/LETTERS/2026/FIRST.TXT") (directory "/letters/**/*.txt"))
 (#P"/letters/2026/first.txt" (#P"/letters/2026/first.txt"))
-&gt; (list (delete-file "/letters/2026/first.txt") (clara.fat:remove-directory "/letters/2026")
+&gt; (list (delete-file "/letters/2026/first.txt") (clara.fat:remove-directory
+  "/letters/2026")
         (clara.fat:remove-directory "/letters"))
 (T "/letters/2026" "/letters")</pre>
     <p><code>:direction :io</code> gives a stream that you read and write at one place. The output goes to the place of the next character to read. <code>file-position</code> moves the two.</p>
@@ -3047,10 +3110,12 @@ NIL
 &gt; (translate-logical-pathname "letters:old;first.txt")
 #P"/letters/before/first.txt"
 &gt; (let ((p (pathname "letters:2026;first.txt")))
-    (list p (pathname-host p) (pathname-directory p) (pathname-name p) (pathname-type p)
+    (list p (pathname-host p) (pathname-directory p) (pathname-name p)
+  (pathname-type p)
           (typep p 'logical-pathname)))
 (#P"LETTERS:2026;FIRST.TXT" "LETTERS" (:ABSOLUTE "2026") "FIRST" "TXT" T)
-&gt; (translate-pathname "/letters/2026/first.txt" "/letters/**/*.txt" "/backup/**/*.bak")
+&gt; (translate-pathname "/letters/2026/first.txt" "/letters/**/*.txt"
+  "/backup/**/*.bak")
 #P"/backup/2026/first.bak"
 &gt; (translate-logical-pathname "SYS:SITE;LETTERS.TRANSLATIONS")
 #P"/clara/site/letters.translations"</pre>
@@ -3145,7 +3210,8 @@ error: /hello.lisp and 1:/HELLO.LISP are one file</pre>
     <p>To work on your disk for a while, set the variable to your volume. Then ClaraOS looks up each name without a number there, in all threads. So <a href="#applications">Emma and Jaid</a>, the editor and the file browser, open and save there when you give them such a name. A <code>let</code> around a form does the same for the forms inside it, and for nothing else.</p>
 <pre class="session">&gt; (progn (setq clara.fat:*volume* (second (clara.fat:volumes))) (directory "/*"))
 (#P"/hello.lisp" #P"/mine.lisp")
-&gt; (list (clara:save-image) (probe-file "/clara/clara.image") (directory "1:/hello*"))
+&gt; (list (clara:save-image) (probe-file "/clara/clara.image") (directory
+  "1:/hello*"))
 ("/clara/clara.image" NIL (#P"1:/hello.lisp"))
 &gt; (progn (setq clara.fat:*volume* (first (clara.fat:volumes))) (directory "/*"))
 (#P"/clara/" #P"/EFI/" #P"/hello.lisp" #P"/home/")</pre>
@@ -3549,7 +3615,8 @@ clara: starting the machine again</code></pre>
 make
 python3 tools/release.py make build/esp/clara/{{version}}-41d0c97b releases my.key</code></pre>
     <p>Then put the directory <code>releases</code> where a web server gives it out by HTTPS. If an authority signed the certificate of the web server, that is all. On the machine, use the 64 digits that the first line printed:</p>
-<pre><code>&gt; (setq clara.system:*release-key* "8c33f9eb730e625013b19d5ea0646d3dd45fa3a03e5977912319a1cee6529fbe")
+<pre><code>&gt; (setq clara.system:*release-key*
+  "8c33f9eb730e625013b19d5ea0646d3dd45fa3a03e5977912319a1cee6529fbe")
 &gt; (clara.system:upgrade :from "https://example.org/releases/")</code></pre>
     <p>A system can look at your place by itself. For that, put the address and those digits where <code>lisp/system.lisp</code> defines the two variables, before you build it. Then <code>make release KEY=my.key RELEASES=releases</code> lays the release out. It refuses a key whose public half is not the one in that file.</p>
     <p>To try it from your own computer, for which no authority signs, use the web server of the build. The build also makes the certificates for it:</p>
@@ -3557,7 +3624,8 @@ python3 tools/release.py make build/esp/clara/{{version}}-41d0c97b releases my.k
 python3 tools/serve.py releases ports certs   <span class="note"># the file "ports" gets two numbers: a port for names, and the one for HTTPS</span></code></pre>
     <p>The machine must know the name and trust the root. Put <code>certs/root.pem</code> on <a href="#work">a disk of your own</a>. Then type these forms, with the two numbers, here 8053 and 8443:</p>
 <pre><code>&gt; (setq clara.net:*name-server* "10.0.2.2" clara.net:*name-port* 8053)
-&gt; (let ((clara.fat:*volume* (second (clara.fat:volumes)))) (clara.tls:trust "/root.pem"))
+&gt; (let ((clara.fat:*volume* (second (clara.fat:volumes)))) (clara.tls:trust
+  "/root.pem"))
 &gt; (clara.system:upgrade :from "https://releases.test:8443/")</code></pre>
     <p>Anybody who has <code>my.key</code> can publish a ClaraOS that each machine with that public half takes for the real one. The key belongs to the publisher and to nobody else.</p>
     <table class="wrap">
@@ -3616,7 +3684,8 @@ world: it is saved as it is now, and the next start is in it; (clara.system:repo
 *JOBS*
 &gt; (let ((lock (clara:make-lock)))
     (mapc #'clara:join-thread
-          (mapcar (lambda (n) (clara:make-thread (lambda () (clara:with-lock-held (lock) (incf *jobs* n)))))
+          (mapcar (lambda (n) (clara:make-thread (lambda () (clara:with-lock-held
+  (lock) (incf *jobs* n)))))
                   '(1 2 3)))
     *jobs*)
 6
@@ -3840,7 +3909,7 @@ T
       <li>In a line of text, if the picture font has one picture for some characters together, those characters are that picture. The two letters of a country are its flag, as the two of <code>*flag*</code> are the flag of the United Nations. A hand or a face with one of the five colours of skin is the hand in that colour. People with the joiner character, <code>U+200D</code>, between them are a family. A character that only says how to show another character shows nothing by itself. Such characters are the joiner, and <code>U+FE0F</code>, which says that the character before it is meant as a picture.</li>
       <li>If a font of letters has a shape for a character, the character uses the shape of the font. For example, in <code>Sans</code> the heart of a suit of cards is the heart of <code>Sans</code>, in the text colour. That is so unless <code>U+FE0F</code> follows it. The letters of the console have none of these shapes, so there each emoji is its picture.</li>
       <li>In cells, an emoji takes two cells, its own and the next one, and its picture stands in the middle of them. <code>clara.draw:in-cells</code> makes from a text the string that <code>clara.draw:draw-cells</code> draws that way. After each emoji, it puts the character <code>clara.draw:+taken+</code>, which stands for the second cell and shows nothing. Thus a place in the string is still a cell. It also leaves out the characters that show nothing by themselves. <code>clara.draw:from-cells</code> gives the text of such a string. An emoji without <code>clara.draw:+taken+</code> after it takes one cell, as a box. Nothing is joined in cells. A flag there is its two letters, with a picture for each.</li>
-      <li>A <a href="#terminals">terminal</a> does the same with the text that is written to it and typed in it, among them the terminal of the <a href="#windows">REPL</a>. The titles of the windows, the bar and the list of the launcher are lines of text, and so is a page in <a href="#ares">Ares</a>. <a href="#editor">Emma</a>, <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a> and <a href="#settings">Settings</a> show a box for an emoji, and keep the emoji as it is. So does the screen before the window manager has it.</li>
+      <li>A <a href="#terminals">terminal</a> does the same with the text that is written to it and typed in it, among them the terminal of the <a href="#windows">REPL</a>. The titles of the windows, the bar and the list of the launcher are lines of text, and so is a page in <a href="#ares">Ares</a>. <a href="#editor">Emma</a>, <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a> and <a href="#settings">Settings</a> show a box for an emoji, and keep the emoji as it is. The screen before the window manager has it draws an emoji as its picture.</li>
       <li>No key types an emoji. <code>(code-char 128640)</code> is one, and <code>#\U+1F680</code> is the same one written as a character. <code>format</code> puts either into a string. You can type any character at the serial port. <kbd>Ctrl-V</kbd> types what you <a href="#copying">copied</a> from a window.</li>
       <li><code>(clara.type:font "Emoji" 64)</code> is the family as a font, for a picture at a size of its own. <code>clara.type:define-family</code> can give the name to another file of pictures. Its pictures can be layers of one colour each, or plain outlines, which ClaraOS draws in the colour of the text. An emoji that the file has no picture of is a box, as are the emoji that are newer than the file.</li>
     </ul>
@@ -3984,7 +4053,8 @@ T</pre>
 (400 200)
 &gt; (clara.windows:window-title (clara.windows:minimize-window *repl*))
 "REPL"
-&gt; (list (clara.windows:windows) (mapcar #'clara.windows:window-title (clara.windows:minimized-windows)))
+&gt; (list (clara.windows:windows) (mapcar #'clara.windows:window-title
+  (clara.windows:minimized-windows)))
 (NIL ("REPL"))
 &gt; (clara.windows:window-title (clara.windows:raise-window *repl*))
 "REPL"
@@ -4011,7 +4081,8 @@ T</pre>
 0
 &gt; (clara.windows:day-and-time 3976214400)
 "Thu Jan 1 00:00"
-&gt; (list (encode-universal-time 0 0 0 1 1 2026) (encode-universal-time 0 0 19 31 12 2025 5))
+&gt; (list (encode-universal-time 0 0 0 1 1 2026) (encode-universal-time 0 0 19 31 12
+  2025 5))
 (3976214400 3976214400)
 &gt; (let ((clara:*time-zone* -11/2)) (clara.windows:day-and-time 3976214400))
 "Thu Jan 1 05:30"</pre>
@@ -4128,7 +4199,8 @@ b))                           b))</pre>
     <p>The screen of the first prompt and a terminal on the serial port give a line no blanks, and they show no guides.</p>
     <p>A program of your own can ask where a line starts. <code>clara.syntax:indentation</code> takes what <code>clara.syntax:scan</code> knows at the end of a text. It also takes a function that gives the text of a piece from the name of the piece:</p>
 <pre class="session">&gt; (let ((text "(let ((a 1)"))
-    (clara.syntax:indentation (clara.syntax:scan text nil 'here nil) (constantly text)))
+    (clara.syntax:indentation (clara.syntax:scan text nil 'here nil) (constantly
+  text)))
 6
 (HERE . 5)</pre>
     <p>The line after <code>(let ((a 1)</code> starts 6 columns in, under the first binding. The second value is the parenthesis that the function counted from, as <code>clara.syntax:scan</code> remembers it. With no open form, and inside a string, the function gives <code>NIL</code>.</p>
@@ -4192,7 +4264,8 @@ T
     <p>A window belongs to the thread that opened it. That thread draws on it, shows it and closes it. While that thread lives, it is an error to call <code>close-window</code> from any other thread. When you open a window, you can give seven functions for the events that happen to it:</p>
 <pre class="session">&gt; (defvar *typed* nil)
 *TYPED*
-&gt; (defvar *keys* (clara.windows:open-window "Keys" 160 40 :key (lambda (code) (push (code-char code) *typed*))))
+&gt; (defvar *keys* (clara.windows:open-window "Keys" 160 40 :key (lambda (code) (push
+  (code-char code) *typed*))))
 *KEYS*
 &gt; (clara.windows:key-typed 97)
 97
@@ -4212,8 +4285,10 @@ T
 <pre class="session">&gt; (defvar *told* nil)
 *TOLD*
 &gt; (defvar *turned* (clara.windows:open-window "Turned" 160 40 :x 40 :y 100
-                                              :click (lambda (x y count) (push (list :click x y count) *told*))
-                                              :wheel (lambda (steps) (push (list :wheel steps) *told*))))
+                                              :click (lambda (x y count) (push (list
+  :click x y count) *told*))
+                                              :wheel (lambda (steps) (push (list
+  :wheel steps) *told*))))
 *TURNED*
 &gt; (clara.windows:pointer-moved 50 110 0)
 NIL
@@ -4238,7 +4313,8 @@ NIL</pre>
 &gt; (defvar *from* (clara.windows:open-window "From" 160 40 :x 40 :y 100))
 *FROM*
 &gt; (defvar *to* (clara.windows:open-window "To" 160 40 :x 300 :y 100
-                                          :drop (lambda (x y text) (setq *let-go* (list x y text)))))
+                                          :drop (lambda (x y text) (setq *let-go*
+  (list x y text)))))
 *TO*
 &gt; (clara.windows:carry *from* "/hello.lisp")
 NIL
@@ -4364,7 +4440,8 @@ NIL</pre>
     <p>A window reads the variable when it opens, and keeps its font while it is open. Thus the open windows stay as they are. You can give one window its own font when you launch it, whatever the variable says:</p>
 <pre><code>&gt; (clara.windows:launch "REPL" :font (clara.type:font "Mono" 20))
 #&lt;THREAD "REPL"&gt;
-&gt; (clara.windows:launch "Emma" "/hello.lisp" :font (clara.type:font "Mono" 14 :italic t))
+&gt; (clara.windows:launch "Emma" "/hello.lisp" :font (clara.type:font "Mono" 14
+  :italic t))
 #&lt;THREAD "Emma"&gt;
 &gt; (clara.windows:launch "Jaid" "/" :font nil)
 #&lt;THREAD "Jaid"&gt;</code></pre>
@@ -4394,7 +4471,8 @@ to the console
 <pre class="session">&gt; (clara.windows:define-application "Hello"
     (lambda ()
       (let ((terminal (clara.terminal:open-terminal "Hello" :columns 30 :rows 4)))
-        (format (clara.terminal:terminal-stream terminal) "hello from an application~%")
+        (format (clara.terminal:terminal-stream terminal)
+  "hello from an application~%")
         (sleep 2))))
 "Hello"
 &gt; (clara.windows:applications)
@@ -4465,7 +4543,8 @@ NIL</pre>
 "/clara/clara.image"</pre>
     <p>The report of the next start tells this in its last line before the prompt of the serial port:</p>
 <pre><code>windows: the window manager has the screen again, as it had when the world was saved</code></pre>
-<pre class="session again">&gt; (list (clara.windows:running-p) (mapcar #'clara.windows:window-title (clara.windows:windows)))
+<pre class="session again">&gt; (list (clara.windows:running-p) (mapcar #'clara.windows:window-title
+  (clara.windows:windows)))
 (T ("REPL"))
 &gt; (list (clara.windows:applications) (clara.windows:commands))
 (("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker") ("Shut Down" "Restart"))
@@ -4665,7 +4744,8 @@ NIL
           (clara.windows:key-typed 17)
           (clara:join-thread client)))
 ("Violet" 17 NIL)
-&gt; (list (package-name (find-package "CLARA.VIOLET")) clara.violet:*nickname* clara.violet:*plain*)
+&gt; (list (package-name (find-package "CLARA.VIOLET")) clara.violet:*nickname*
+  clara.violet:*plain*)
 ("CLARA.VIOLET" "clara" NIL)</pre>
     <p>You type a line in the last row, and <kbd>Enter</kbd> sends it. A line that begins with a slash is a command. All other lines go to the conversation that the window shows. Two slashes begin a text that begins with one slash.</p>
     <table class="wrap">
@@ -4775,7 +4855,7 @@ NIL
       <tr><td><code>Lines that it remembers</code></td><td><a href="#lines"><code>clara.terminal:*lines-kept*</code></a>, how many typed lines the arrow up brings back: 100, 1000 or 10000, or all of them.</td></tr>
       <tr><td><code>Page that it opens</code>, under <code>Ares</code></td><td><a href="#ares"><code>clara.ares:*home*</code></a>, a text: the page that a new window of Ares opens. With no text, Ares opens its own page. <kbd>Enter</kbd> on the line loads the file of Ares first.</td></tr>
     </table>
-    <p>Under the lines, the part <code>The list under Applications</code> has the applications and the commands of the <a href="#order">list</a>, in their order.</p>
+    <p>Under the lines, the part <code>The list under Applications</code> has the applications and the commands of the <a href="#order">list</a>, in their order. The part <code>Package sources</code> after it has a line for each <a href="#parker-sources">source that Parker installs packages from</a>, with its address and its key. <kbd>Enter</kbd> on a source asks for the two as one text, an address and a key with a space between them. <kbd>Delete</kbd> takes a source out, and the last line, <code>(add a source)</code>, adds one.</p>
     <p>Settings has these properties at this time:</p>
     <ul>
       <li>The window keeps no values of its own. A line sets a variable and shows the value of the variable. If you set a value at a prompt, the window shows it in less than a second. If you set a value in the window, a form at a prompt finds that value.</li>
@@ -4787,7 +4867,6 @@ NIL
           <li>the colours of the <a href="#parentheses">parentheses</a> and of <a href="#copying">highlighted</a> text. They go into <code>/home/settings.lisp</code> and across an upgrade all the same.</li>
           <li>a clock of your own</li>
           <li>underlined letters, and letters with a line through them</li>
-          <li>the sources of <a href="#parker-sources">packages</a>, which are a list of addresses with their keys, and not one text.</li>
         </ul>
       </li>
       <li>A font can name more than a family and a size. If a line changes one part, the font keeps the rest. A font itself becomes the list that makes it, with all that it said.</li>
@@ -4864,7 +4943,8 @@ NIL
 #&lt;a model of 4192 numbers that has learned from 0 of 1000 names&gt;
 &gt; (clara.sara:learn *model* 1000)
 2.1276147
-&gt; (list (clara.sara:make-up *model*) (clara.sara:make-up *model*) (clara.sara:make-up *model*))
+&gt; (list (clara.sara:make-up *model*) (clara.sara:make-up *model*)
+  (clara.sara:make-up *model*))
 ("nazani" "mavonly" "jaran")
 &gt; (clara.sara:make-up *model* :temperature 0.1)
 "saria"
@@ -4943,7 +5023,7 @@ NIL
 
   <section id="parker">
     <h2>{{spleen:Packages}}</h2>
-    <p>A package adds something to the system. It has a name, a version and files of Lisp. The files bring an application for the list under <code>Applications</code>, or functions for your own programs, or the two.</p>
+    <p>A package adds something to the system. It has a name, a version and files of Lisp. The files bring an application for the list under <code>Applications</code>, or functions for your own programs, or the two. The <a href="packages.html">packages page</a> of the website lists every package that you can install, with its version, what it is and where its files are.</p>
     <p>Parker installs packages. It is an application with a window of its own, and at a prompt it is the package <code>CLARA.PARKER</code>. That last word has a different meaning in the language: <a href="#structures">a package of the language</a> is a set of names. In the rest of this chapter, a package is what Parker installs.</p>
 
     <h3 id="parker-window">Parker's window</h3>
@@ -4960,11 +5040,12 @@ NIL
       <tr><td>The wheel of a mouse</td><td>picks the package above or below, one for each step.</td></tr>
       <tr><td><kbd>Enter</kbd>, or a click on the picked package</td><td>installs it, with the packages that it needs. If the offered version is newer than the installed version, the offered version replaces it.</td></tr>
       <tr><td><kbd>Delete</kbd></td><td>removes the package after a second question: <code>y</code> removes it, and any other key does not.</td></tr>
-      <tr><td><kbd>Ctrl-R</kbd></td><td>asks again for the available packages.</td></tr>
+      <tr><td><kbd>Ctrl-R</kbd></td><td>asks the sources for the available packages.</td></tr>
+      <tr><td><kbd>Ctrl-C</kbd></td><td>copies the name of the picked package, so you can paste it at a prompt. The row says <code>copied sun</code>.</td></tr>
       <tr><td><kbd>Ctrl-Q</kbd></td><td>closes the window, as its <code>x</code> does.</td></tr>
     </table>
-    <p>When the window opens, Parker asks the publication place of the packages for the available packages. Its last row names the place that it asks. This takes a moment and needs <a href="#network">the network</a>.</p>
-    <p>On a machine without a network, the row shows the error. The list then has the installed packages, and you can still remove them. The row also shows the result of each action, <code>sun 1.0.0 is installed, with the application Sun</code>. After that, <code>Sun</code> is in the list under <code>Applications</code>.</p>
+    <p>When the window opens, it lists the installed packages, and its last row says which key asks a source: <kbd>Ctrl-R</kbd>. Nothing goes out before you press it. Then Parker asks each source, and its last row names the source that it asks. This takes a moment and needs <a href="#network">the network</a>, or a source on a disk (see <a href="#parker-sources">Package sources</a>).</p>
+    <p>On a machine without a network, <kbd>Ctrl-R</kbd> shows the error for a source on a web server. The list still has the installed packages, and you can remove them. The row also shows the result of each action, <code>sun 1.0.0 is installed, with the application Sun</code>. After that, <code>Sun</code> is in the list under <code>Applications</code>.</p>
 
     <h3 id="parker-prompt">At a prompt</h3>
     <p>Five functions do the same work. The first three ask the network, so this page shows them, but its tests do not type them:</p>
@@ -4993,7 +5074,7 @@ NIL</pre>
     <h3 id="parker-installed">Package installation</h3>
     <p>An installed package is a directory on the start disk of the machine, <code>/packages/sun/</code>. The directory has the files of the package and a file <code>package</code>, which describes the package. Parker writes nothing else, and <a href="#upgrade">an upgrade of the system</a> does not touch that directory.</p>
     <ul>
-      <li>Parker loads the load files of the package immediately, so their definitions are there. <code>sun</code> has one, which defines <code>sun:disc</code>. Its applications are also in the list under <code>Applications</code> immediately. The launcher loads the file of each application when you first pick it, as for <a href="#installed">any application in a file</a>.</li>
+      <li>Parker loads the load files of the package immediately, so their definitions are there. <code>sun</code> has one, which defines <code>sun:disc</code>. Its applications are also in the list under <code>Applications</code> immediately. Parker reads the file of each application to its end as it installs the package, and evaluates nothing in it, so a file that it cannot read refuses the package there. The launcher loads the file when you first pick the application, as for <a href="#installed">any application in a file</a>. A file that reads but fails as it runs is found then.</li>
       <li>Parker fetches all the files of a package before it writes the first one. Thus a package that Parker cannot get whole leaves nothing on the disk. If a file of a package fails when it loads, the package is not installed either, and Parker shows the reason.</li>
       <li>The disk records the installed packages, and the world follows it. A <a href="#image">saved world</a> has its packages in it.</li>
       <li>A world that the system makes of the files, at a first start or after an upgrade, loads each package on the disk. It loads each package after the packages that it needs, and before <a href="#home">the text that you keep</a>. Thus <code>/home/init.lisp</code> can use the definitions of a package. The start shows <code>packages: sun 1.0.0 is installed, and is loaded into this world</code>, and <code>(clara.system:report)</code> shows it again.</li>
@@ -5001,8 +5082,8 @@ NIL</pre>
       <li>If a package fails when a start loads it, the start shows the failure and the reason, and continues. It shows <code>packages: sun 1.0.0 is installed, and did not load:</code>, and the reason under it. The package stays installed, and the next start tries it again. A package gets as much time as a file of <code>/home</code>, <code>clara.system:*patience*</code>.</li>
       <li>After <a href="#prompt-not-reached">two starts that did not come to a prompt</a>, a package can be the cause. Thus the system makes the world without packages. When you have removed the cause, <code>(clara.parker:load-installed)</code> loads them.</li>
       <li>To remove a package, Parker stops its applications and removes them from the list. Then it deletes the packages of the language that its files made, with all their definitions, and then its directory.</li>
-      <li>Parker deletes a package of the language that uses another one before that other one. It also takes back what the files added to <code>*features*</code>, to <code>*modules*</code> and to <code>clara:*module-provider-functions*</code>. If a file of the package defined something in another place, for example in <code>COMMON-LISP-USER</code>, that definition stays in the world.</li>
-      <li>A newer version replaces the older one in the same way. Parker removes the older version from the world and from the disk, and then writes and loads the newer one.</li>
+      <li>Parker deletes a package of the language that uses another one before that other one. It also takes back what the files added to <code>*features*</code>, to <code>*modules*</code> and to <code>clara:*module-provider-functions*</code>. A function, a macro or a variable that a file defined outside its own packages, for example in <code>COMMON-LISP-USER</code>, goes too, unless something has put another in its place since.</li>
+      <li>A newer version replaces the older one, and loads before the older one's files go. Parker writes the newer version into a directory beside the older one's, so the files of both are on the disk, loads it from there, and only then puts it in the older one's place. If the newer version does not load, the older one stays on the disk and in the world, and Parker says <code>lib 2.0 did not load, so lib 1.0.0 is kept: ...</code>.</li>
     </ul>
 <pre class="session">&gt; (clara.parker:load-installed)
 NIL</pre>
@@ -5052,14 +5133,15 @@ T
       <li><code>(clara.parker:uninstall "quicklisp")</code> removes the package, and the client that the package loaded leaves the world with it. A client that <code>install</code> brought into the world stays until the next start. The directory <code>/home/quicklisp/</code> stays, with its libraries.</li>
     </ul>
     <h3 id="parker-sources">Package sources</h3>
-    <p>A source publishes packages. It is a directory on a web server, with an index of its contents and a signature of the index beside it. The system knows one source, <code>https://claraos.org/packages/</code>. It is beside <a href="#upgrade-network">the releases of the system</a>, and it has the same signature key.</p>
+    <p>A source publishes packages. It is a directory on a web server, or a directory of a volume of the machine laid out the same way, with an index of its contents and a signature of the index beside it. The system knows one source, <code>https://claraos.org/packages/</code>. It is beside <a href="#upgrade-network">the releases of the system</a>, and it has the same signature key.</p>
 <pre class="session">&gt; clara.parker:*sources*
 (("https://claraos.org/packages/" "2c67792528bac0b3570bb966e176e9b60ee04bfa0084ce50676db6cd8fca8dc6"))</pre>
     <ul>
-      <li>A source is the address of the directory and the public half of the signature key of its index, 64 digits. The address starts with <code>https://</code>. Parker fetches packages by <a href="#https">HTTPS</a> and in no other way.</li>
+      <li>A source is the address of the directory and the public half of the signature key of its index, 64 digits. The address starts with <code>https://</code> for a web server, which Parker fetches from by <a href="#https">HTTPS</a> and in no other way. An address that is no web address is a directory of a volume, such as <code>2:/packages/</code> or <code>/packages-stick/</code>: a machine without a network installs from a disk that you put into it, as it takes <a href="#upgrade">the system itself</a> from a disk. Parker holds a volume source to its signature, so a disk is only another road.</li>
       <li>Parker does not trust a file only because it arrived. It checks the index against its signature, and each file against the index, by its length and its SHA-512. If a check fails, Parker installs nothing, and the disk stays as it was.</li>
-      <li>The machine asks a source only when you tell it to. Parker's window asks when it opens and at <kbd>Ctrl-R</kbd>. <code>available</code>, <code>install</code> and <code>update</code> also ask. The machine asks at no other time.</li>
-      <li>To add a source, add one more pair to the list. Do this in <code>/home/init.lisp</code>, because a world that the system makes again starts with the list above: <code>(setq clara.parker:*sources* (append clara.parker:*sources* '(("https://example.org/packages/" "8c33..."))))</code>. If two sources have a package of the same name, Parker takes it from the first source.</li>
+      <li>The machine asks a source only when you tell it to. Parker's window asks at <kbd>Ctrl-R</kbd>, and not when it opens. <code>available</code>, <code>install</code> and <code>update</code> also ask. The machine asks at no other time.</li>
+      <li>To add a source, add a line in the <code>Package sources</code> part of <a href="#settings">Settings</a>, or add one more pair to the list at a prompt: <code>(setq clara.parker:*sources* (append clara.parker:*sources* '(("https://example.org/packages/" "8c33..."))))</code>. If two sources have a package of the same name, Parker takes it from the first source.</li>
+      <li>The sources you set are kept, like the other <a href="#settings">settings</a>. They go into <a href="#kept"><code>/home/settings.lisp</code></a>, so a world that the system makes again has them, and they <a href="#across">come across</a> to the world that a newer system makes. So a source you add stays after <a href="#upgrade">an upgrade</a>, where before it went back to the list the system came with.</li>
       <li>A package is code, and code can do anything on this machine. ClaraOS does not protect a program from another program, or from the system. When you name a source, you trust the holder of its key with the machine. An upgrade trusts the holder of the release key in the same way.</li>
     </ul>
 
@@ -5075,6 +5157,7 @@ application sun.lisp Sun</code></pre>
       <tr><td><code>about</code></td><td>The description of the package, in 44 characters at most. That is the space in a row of Parker's window.</td></tr>
       <tr><td><code>system</code></td><td>The oldest ClaraOS for the package. An older ClaraOS does not install it, and tells why.</td></tr>
       <tr><td><code>needs</code></td><td>The name of another package. Parker installs that package with this one, and before it. Write one line for each package.</td></tr>
+      <tr><td><code>oldest</code></td><td>The name of a needed package and the oldest version of it that will do, as <code>oldest lib 2.0</code>. Parker installs or updates that package to a version at least that high, or says that no source has one. Write <code>needs</code> for the package as well. A ClaraOS from before this line does not know it and installs whatever a source has.</td></tr>
       <tr><td><code>load</code></td><td>A file that Parker loads at the installation of the package, and into each world after that. Write one line for each file, in the order of loading.</td></tr>
       <tr><td><code>application</code></td><td>A file and the name of the application that it defines. The file is like <a href="#installed">an application in a file</a>, with <code>clara.windows:define-application</code> as its last form. The name is the name for the list.</td></tr>
     </table>
@@ -5094,7 +5177,9 @@ python3 tools/release.py packages packages published my.key  <span class="note">
       <tr><td><code>the file ... is not what the index at ... says it is</code></td><td>A file arrived damaged or changed, or the source is in the middle of its publication. Parker installs nothing. Ask again.</td></tr>
       <tr><td><code>... is for ClaraOS ... and newer, and this is ...</code></td><td>The package needs a newer system. <a href="#upgrade">Upgrade</a> first.</td></tr>
       <tr><td><code>... needs the package ..., which is not installed, and which no source has</code></td><td>Parker cannot install the package from the named sources.</td></tr>
+      <tr><td><code>... or newer is needed, and the newest that a source has is ...</code></td><td>A package needs a newer version of another one than any source has. Upgrade the source, or the package that needs it.</td></tr>
       <tr><td><code>... was fetched, and did not load, so it is not installed: ...</code></td><td>A file of the package failed when it loaded, for the reason at the end. The correction belongs in the package.</td></tr>
+      <tr><td><code>... did not load, so ... is kept: ...</code></td><td>A newer version did not load, so the older one stays installed and loaded. The correction belongs in the newer version.</td></tr>
       <tr><td><code>... is needed by ..., which is installed: that one goes first</code></td><td>Parker does not remove a package that another package needs before it removes that other package.</td></tr>
       <tr><td><code>packages: ... is installed, and did not load:</code> and a reason, as the machine starts</td><td>The package is still installed, and the world has nothing of it. <code>(clara.parker:update)</code> can find a version that loads, and <code>(clara.parker:uninstall "...")</code> removes it.</td></tr>
       <tr><td>An error about a certificate</td><td>See <a href="#https">HTTPS</a>.</td></tr>
@@ -5135,7 +5220,8 @@ T</pre>
 T
 &gt; (clara.sound:wait)
 T
-&gt; (clara.sound:play '((c4 e4 g4 2) rest (c4 f4 a4 2) rest (c4 e4 g4 c5 4)) :wave :triangle)
+&gt; (clara.sound:play '((c4 e4 g4 2) rest (c4 f4 a4 2) rest (c4 e4 g4 c5 4)) :wave
+  :triangle)
 T
 &gt; (clara.sound:stop)
 T
@@ -5156,7 +5242,8 @@ error: H4 is not a note: a note has a name like C4, F#3 or BB5, or is a number o
     <p>If you play a sound while another sound still plays, the machine adds the two, up to sixteen sounds at a time. It does not play one more than that, and the function that asked returns <code>NIL</code>.</p>
     <p>Two calls one after the other start as far apart as the time to compute the second, and in music you hear that. <code>clara.sound:together</code> makes all the sounds of the forms in it start at the same instant:</p>
 <pre class="session">&gt; (clara.sound:together
-    (clara.sound:play '(e4 d4 c4 d4 e4 e4 (e4 2)) :tempo 480 :wave :square :volume 40)
+    (clara.sound:play '(e4 d4 c4 d4 e4 e4 (e4 2)) :tempo 480 :wave :square :volume
+  40)
     (clara.sound:play '((c3 4) (g3 4)) :tempo 480 :wave :triangle))
 T
 &gt; (clara.sound:wait)
@@ -5200,10 +5287,12 @@ error: /home/song.mp3 is not a file of sound of the kind that is read here, a WA
   <section id="machine">
     <h2>{{spleen:The machine}}</h2>
     <p>The drivers are Lisp, each in a package of its own. You can ask them for what they know at the prompt.</p>
-<pre class="session">&gt; (list (clara.pci:location (car (clara.pci:devices))) (clara.pci:description (car (clara.pci:devices))))
+<pre class="session">&gt; (list (clara.pci:location (car (clara.pci:devices))) (clara.pci:description (car
+  (clara.pci:devices))))
 ("00:00.0" "a host bridge")
 &gt; (let ((entry (car (clara.fat:entries "/EFI/BOOT"))))
-    (list (clara.fat:entry-name entry) (clara.fat:entry-directory-p entry) (&gt; (clara.fat:entry-size entry) 100000)))
+    (list (clara.fat:entry-name entry) (clara.fat:entry-directory-p entry) (&gt;
+  (clara.fat:entry-size entry) 100000)))
 ("BOOTAA64.EFI" NIL T)
 &gt; internal-time-units-per-second
 100</pre>

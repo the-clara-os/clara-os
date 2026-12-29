@@ -284,7 +284,7 @@
 ;; The commands, by the names that they are typed with.
 (defvar *commands* '("HELP" "?" "ERROR" "RESTART" "TOPLEVEL" "TOP"
                      "BACKTRACE" "DOWN" "D" "UP" "U" "FRAME" "F" "BOTTOM" "B" "PRINT" "P" "LIST-LOCALS" "L"
-                     "RETURN" "RESTART-FRAME"))
+                     "RETURN" "RESTART-FRAME" "STEP" "NEXT" "OUT"))
 
 (defvar *help*
   '("A form that is typed here is evaluated where the first one stopped, with"
@@ -307,6 +307,9 @@
     " LIST-LOCALS, L lists the variables of the call that is looked at"
     " RETURN form    the call that is looked at returns the values of the form"
     " RESTART-FRAME  that call ends, and its function is called again"
+    " STEP           goes on to the next call, and into a function it calls"
+    " NEXT           goes on to the next safe point of the frame, over its calls"
+    " OUT            goes on until the frame returns, and shows the values"
     " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
     " HELP, ?        says this"
     "The first number in the prompt is the call that is looked at, 0 for the"
@@ -438,7 +441,11 @@
     (loop
       (unless (and calls (member (car (car calls)) (list #'unhandled #'interrupted #'thread-failed *window-debugger*
                                                          (and (fboundp 'clara::%interrupted)
-                                                              (fdefinition 'clara::%interrupted)))))
+                                                              (fdefinition 'clara::%interrupted))
+                                                         (and (fboundp 'clara::%stepped)
+                                                              (fdefinition 'clara::%stepped))
+                                                         #+clara (and (fboundp 'cl::%give-up)
+                                                                      (fdefinition 'cl::%give-up)))))
         (return))
       (setq calls (cdr calls)))
     (values calls (nthcdr (- all (length calls)) places))))
@@ -681,6 +688,12 @@
         ((string= name "RESTART-FRAME")
          (when (leavable stream)
            (leave nil (again))))
+        ((string= name "STEP")
+         (step-on 1 stream))
+        ((string= name "NEXT")
+         (step-on 2 stream))
+        ((string= name "OUT")
+         (step-on 3 stream))
         (t
          (invoke-restart *top*)))
   start)
@@ -730,6 +743,36 @@
               (fdefinition (nth-value 2 (function-lambda-expression (car call))))
               (car call))
           (cdr call))))
+
+;;; Stepping (issue #458, issue #740). The debugger steps from one safe
+;;; point to the next, which is a call of a function in Lisp or a jump
+;;; backwards. STEP stops at the next safe point, and so goes into a call;
+;;; NEXT stops at the next safe point of the frame, over its calls; OUT goes
+;;; on until the frame returns, and shows the values. Each asks the
+;;; substrate to look at the next safe points (CLARA::%STEP) and then goes
+;;; on from where the computation stopped, by the restart CONTINUE: so a
+;;; step needs that restart, which Ctrl-C and BREAK offer and a plain error
+;;; does not. The substrate brings the thread back to the debugger at the
+;;; safe point that stops the step (CLARA::%STEPPED, lisp/boot.lisp).
+
+;; Step in MODE (1 to step into a call, 2 to step over the calls of the
+;; frame, 3 to step out of it). NEXT and OUT need the frame that is looked
+;; at, and every step needs a CONTINUE restart to go on from. Without one, it
+;; is said, and nothing steps. Otherwise the substrate is told to step from
+;; the frame that is looked at, and CONTINUE is invoked, which goes back to
+;; where the computation stopped. CLARA::%STEP is called here and not in a
+;; function of its own, so that the frame it keeps is this one, which the
+;; CONTINUE below leaves before the computation goes on.
+(defun step-on (mode stream)
+  (let ((continue (find-restart 'continue)))
+    (cond ((not continue)
+           (write-line "The computation cannot go on from here, so there is nothing to step." stream))
+          ((and (> mode 1) (null (nth *frame* *frames*)))
+           (write-line "There is no call to step over or out of." stream))
+          (t
+           #+clara (cl::%step mode (nth *frame* *places*))
+           #-clara (clara::host-step mode (nth *frame* *places*))
+           (invoke-restart continue)))))
 
 ;; The forms of a text that was typed at the debugger, each obeyed as soon
 ;; as it has been read, and what is returned is the text that is still to

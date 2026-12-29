@@ -6514,6 +6514,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%CALL-VARIABLE", lisp_p_call_variable, 2, 2 },
     { "%SET-CALL-VARIABLE", lisp_p_set_call_variable, 3, 3 },
     { "%LEAVE-CALL", lisp_p_leave_call, 3, 3 },
+    { "%STEP", lisp_p_step, 2, 2 },
     { "GET-INTERNAL-REAL-TIME", p_get_internal_real_time, 0, 0 },
     { "GET-INTERNAL-RUN-TIME", p_get_internal_run_time, 0, 0 },
     { "GET-UNIVERSAL-TIME", p_get_universal_time, 0, 0 },

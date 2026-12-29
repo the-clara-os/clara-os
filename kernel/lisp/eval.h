@@ -81,6 +81,21 @@ extern const struct lisp_primitive *g_primitive; /* the function in C that was c
  * makes a call in C puts back what was here when the call is over. */
 extern lisp *g_call;
 
+/* The debugger steps from one safe point to the next (issue #740). A thread
+ * that steps asks for attention (lisp_attention), and the next safe point of
+ * the kind it wants comes back to the debugger. g_step_mode is 0 for a thread
+ * that does not step, 1 to stop at the next safe point (STEP, into a call), 2
+ * to stop at the next one of the frame g_step_frame or above it (NEXT, over the
+ * calls), and 3 to stop once that frame has returned (OUT). g_step_frame is the
+ * place of that frame, the same fixnum that CLARA:BACKTRACE's places are, and
+ * means nothing for mode 1. Both are a thread's own: lisp_evaluator keeps them. */
+extern int g_step_mode;
+extern lisp g_step_frame;
+extern lisp g_step_from; /* the frame from which the step was armed: the debugger's own, which the step does
+                            not fire in. The step fires once that frame is gone, so after the debugger has
+                            left by its CONTINUE and the computation goes on. */
+int lisp_step_here(void); /* vm.c: does the current safe point stop the step? */
+
 /* Symbols the evaluator knows by sight: all in COMMON-LISP or KEYWORD, so
  * the packages hold them. */
 struct known {

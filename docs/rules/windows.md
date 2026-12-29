@@ -435,6 +435,54 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   its fourth row by then. It types into the middle of a line that the up arrow brought back. That line is one
   more line for tools/upgrade.txt to count. The website picture
   shows it, so its `alt` in site/index.html says so.
+- **The first prompt echoes for itself on the screen (issue #318).** `clara.console:console-echo` drives
+  both. `serial-edit` rubs the line out from where it changed and types the new end, exactly as before, so
+  the serial port stays byte for byte. `screen-edit` redraws the screen from the first changed cell and
+  `place-cursor` steps back from the pen to the cursor's cell. The guard is that each `make test` session
+  gives the same serial answers.
+- **An emoji is two cells in `screen-edit` and `place-cursor` (issue #253, `line-cells`).** They count cells,
+  not characters, so an edit or a cut takes an emoji back by both of its cells, and the cursor counts them.
+  Backspace, Delete, Ctrl-K and Ctrl-W over an emoji at the end of a line would take the plain path, which
+  rubs out one cell for each character; they go to the screen path (`force` in `becomes`, `wide-emoji-p` and
+  `tail-wide-emoji-p`), where the serial port gets the same one rubout, so its bytes do not change. Only the
+  removal paths ask about an emoji; a character typed at the end of a line asks nothing, so the GC stress
+  boot is as it was.
+- **An emoji that wraps from the last column leaves a blank cell above it (issue #147).** After a key takes
+  such an emoji back, the cursor stays on the wrapped row: the console keeps no rows, so it cannot step back
+  across that blank cell. Both of its cells still go. At the first prompt a line rarely reaches the last
+  column.
+- **A key that moves the cursor to the end of a line draws the bar there, on the screen alone (issue #318).**
+  Such a move changes no text, so it takes the plain path of `becomes`, which writes nothing to the stream
+  and so would not draw the bar: the arrow right, End, Ctrl-E, a word move that ends at the end. `becomes`
+  draws it with `hide-cursor` and `show-cursor` when it wrote nothing; that touches no serial byte. A
+  character typed at the end wrote its own bar through `write-text`, so `wrote` is true and nothing new runs
+  for it, and the GC stress boot is as it was. Backspace, Delete and the cuts write a rubout, so their bar
+  follows already.
+- **lisp/input.lisp and lisp/windows.lisp hand the console what they have.** They load after it, so they
+  call `clara.console::provide-keys` and `clara.console::provide-clipboard`, as lisp/draw.lisp calls
+  `clara.console::provide-emoji` (issue #253). The three names are not exported: they are hooks of the
+  system, and `make site` asks for a word in the manual about each exported name. Without a hook the
+  console does what it did: the cursor at the end, Ctrl-V nothing. So a world saved by a system without
+  the hooks goes on unchanged.
+- **The first prompt draws its line in the one ink, with no colours (issue #150).** Colouring the
+  parentheses means a scan of the line, which is Lisp calls at each key. The GC stress boot types
+  tools/stress.txt through this console with a collection at every call, so each call there is a collection.
+  The first commit that scanned at each key took aarch64-stress-code from 462 s to 730 s on this Mac under
+  NO_HVF (58 % more), far over the 2 % limit. So #150 waits for a way that does not scan at each key.
+- **`console-echo` does not go through the line (issue #318).** `read-edited-line` tells it how many first
+  characters did not change (`*echo-same*`), so a character typed at the end is one cell drawn, not a look
+  through the line. `alike` there would be the same trap as the scan of #150: a call at each key, and a
+  collection at each call in the GC stress boot.
+- **Ctrl-V at the first prompt types the clipboard (issue #163).** `key-typed` turns code 22 into the
+  clipboard's characters among the keys (`paste`), for a world that had the window manager. A tab is one, the
+  ends of lines end lines, and no other control character is kept.
+- **The first prompt keeps no rows, no history and gives no blanks (issues #147, #167, #531).** The echo
+  redraws the current line from itself, not from kept rows, so Page Up shows nothing and a line that reflows
+  past the top loses those rows. The arrows up and down bring nothing back, and a line that goes on begins at
+  the margin. The serial port is unchanged for each. These wait on the kept-rows store of #147.
+- **A session shows the first-prompt editor by what the boot wired.** tools/session.txt checks that
+  `clara.console::*key-left*` is `clara.input:+left+` and that `*clipboard*` is set, then drives
+  `line-recall` and `paste`. Only the kernel runs the registration at boot, so the host tests cannot show it.
 
 ## Text in cells and the letters of a window (Julio's issue #51)
 
@@ -579,3 +627,11 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   pixels, took 2.6 seconds. CI had two to spare there then (issue #122). Now they take half a second.
 - **tools/upgrade.txt runs the file on a kernel.** It launches the window, and presses its keys and its `>`.
   It finds what was set in the world that the newer system makes.
+- **The sources of packages have a line each, built in `listed`, not by `define-setting` (issue #746).** A
+  source line is `(:source . number)` and the add line is `(:add-source)`, both cons cells like the names of
+  the launcher's list. They go under the heading `*sources-heading*` at the end of the window, after the
+  launcher's list, so the count follows `clara.parker:*sources*` and the lines of the settings above do not
+  move. `text-p`, `text-of`, `ask` and `answer-key` edit them as a line of a text: Enter opens the last row
+  with the address and the key as one text, and Enter there calls `set-source`. Delete calls `remove-source`.
+  Both call `keep` through `attempt`, so /home/settings.lisp is written. `source-of` holds a text to Parker's
+  rules. In the tests `clara.parker:*sources*` is nil, so the window shows only the heading and the add line.

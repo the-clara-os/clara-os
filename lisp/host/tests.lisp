@@ -122,11 +122,14 @@
 ;; are written in the console's letters unless a test asks for others, so
 ;; the tests are run by a system that came with those: an account here says
 ;; nothing of the bar's letters until a test has set them.
+;; lisp/parker.lisp adds clara.parker:*sources* to the list as it loads, so
+;; a source that a user adds is kept and goes across an upgrade (issue #117).
 (check '((clara.windows:*font* "Sans" 13) (clara.windows:*text-font*) (clara.windows:*clock* . clara.windows:day-and-time)
          (clara.sound:*volume* . 100) (clara.terminal:*rows-kept* . 100000) (clara.terminal:*lines-kept* . 1000)
          (clara.windows:*opens* "REPL")
          (clara.syntax:*colors* (255 121 198) (139 233 253) (241 250 140) (189 147 249) (255 184 108) (80 250 123))
-         (clara.syntax:*stray* 255 85 85) (clara.syntax:*hint* 98 90 134) (clara.windows:*highlight* 48 64 112))
+         (clara.syntax:*stray* 255 85 85) (clara.syntax:*hint* 98 90 134) (clara.windows:*highlight* 48 64 112)
+         (clara.parker:*sources* ("https://claraos.org/packages/" "2c67792528bac0b3570bb966e176e9b60ee04bfa0084ce50676db6cd8fca8dc6")))
        clara.system::*settings*)
 (rplacd (assoc 'clara.windows:*font* clara.system::*settings*) nil)
 
@@ -153,6 +156,10 @@
 (check '(("https://claraos.org/packages/" "2c67792528bac0b3570bb966e176e9b60ee04bfa0084ce50676db6cd8fca8dc6"))
        clara.parker:*sources*)
 (setq clara.parker:*sources* nil)
+;; The tests run by a system that came with no source, as the line above
+;; nils the variable (issue #117): its default in *SETTINGS* becomes nil
+;; too, so nothing here is written down or carried for it.
+(rplacd (assoc 'clara.parker:*sources* clara.system::*settings*) nil)
 
 ;;; Names. boot.lisp is the part of Common Lisp that ClaraOS has in Lisp,
 ;;; and SBCL has all of it already, so it is read here as text. What it
@@ -3749,6 +3756,17 @@
          (list (clara.compiler::function-text function) (funcall function))))
 (check nil (clara.compiler::function-text #'car))
 
+;; Issue #739: shared-names shares a vector only when every name belongs to
+;; COMMON-LISP, the one package that is never gone. A name of COMMON-LISP is
+;; shared; a name of a package that a program can delete is not, so the
+;; cache keeps no symbol of a package that is gone.
+(check t (let ((a (vector 'car '*package*)) (b (vector 'car '*package*)))
+           (eq (clara.compiler::shared-names a) (clara.compiler::shared-names b))))
+(check nil (let* ((p (or (find-package "SHARED-NAMES-GONE") (make-package "SHARED-NAMES-GONE" :use nil)))
+                  (s (intern "X" p)) (a (vector s)) (b (vector s)))
+             (prog1 (eq (clara.compiler::shared-names a) (clara.compiler::shared-names b))
+               (delete-package p))))
+
 ;; The instructions after FAIL stand for functions in C, each under the
 ;; name of its function, which it calls when it cannot do the work itself:
 ;; so the function has to be one of builtin.c's, and take as many arguments
@@ -4714,6 +4732,38 @@
 (clara.console:write-text "z")
 (check t (shows-p 2 5 #\z))
 
+;; An emoji is drawn as a picture in two cells once lisp/draw.lisp and
+;; lisp/type.lisp have handed the console how (issue #253). The cursor then
+;; counts two cells to it. Until then, and where two cells do not fit, it is
+;; a box in one cell, as any character the font has no glyph for.
+(new-screen)
+(clara.console:write-text (string (code-char #x1F680)))  ; no drawer yet: a box in one cell
+(check '(0 1) (cursor))
+(check t (shows-p 0 0 (code-char #x1F680)))              ; the box that stands for a character without a glyph
+(let ((drawn nil))
+  (clara.console::provide-emoji
+   (lambda (character) (= (char-code character) #x1F680))
+   (lambda (x y character ink paper)
+     (declare (ignore ink paper))
+     (push (list x y (char-code character)) drawn)))
+  (unwind-protect
+       (progn
+         (new-screen)
+         (clara.console:write-text (string (code-char #x1F680)))
+         (check '(0 2) (cursor))                          ; two cells
+         (check (list (list (floor clara.console::*left* 4)
+                            (floor (- clara.console::*top* clara.console::*screen*) clara.console::*pitch*)
+                            #x1F680))
+                drawn)
+         (clara.console:write-text "x")                   ; a letter beside it, in the third cell
+         (check t (and (shows-p 0 2 #\x) (equal '(0 3) (cursor))))
+         (new-screen)                                     ; an emoji at the last cell of a row begins the next row
+         (clara.console:write-text "abcdefg")             ; columns 0 to 6, the cursor at the last cell
+         (check '(0 7) (cursor))
+         (clara.console:write-text (string (code-char #x1F680)))
+         (check '((1 2) 1) (list (cursor) clara.console::*joined*)))
+    (clara.console::provide-emoji nil nil)))
+
 ;; Reading a line: what is typed arrives as bytes and an interrupt.
 (defun typed (&rest bytes)
   (clara.host:type-bytes bytes)
@@ -4843,6 +4893,28 @@
   (clara.console:key-typed 120))
 (check 1024 (length clara.console::*keys*))
 
+;; Ctrl-V types what was copied last, once a world has had the window
+;; manager and knows a clipboard (issue #163): its characters go among the
+;; keys, a tab as a space, the ends of its lines ending lines, and a
+;; control character of its own left out. Without a clipboard it is a key
+;; like any other, which a line drops.
+(new-machine)
+(attach-pl011 #x9000000)
+(clara.console::provide-clipboard (lambda () (format nil "a~Cb~C" #\Tab (code-char 1)))) ; a<TAB>b and a Ctrl-A
+(unwind-protect
+     (progn
+       (setq clara.console::*reading* t)
+       (clara.console:key-typed 22)           ; Ctrl-V, while a line is read
+       (setq clara.console::*reading* nil)
+       (clara.host:type-bytes '(99 10))        ; then "c" and Enter on the serial port
+       (check "a bc" (clara.console:read-text-line))) ; the paste, a tab as a space and no Ctrl-A, then what follows
+  (clara.console::provide-clipboard nil))
+(setq clara.console::*reading* t)             ; no clipboard: Ctrl-V is a key, which the line drops
+(clara.console:key-typed 22)
+(setq clara.console::*reading* nil)
+(check '(22) clara.console::*keys*)
+(check "d" (typed 100 10))                     ; and dropped by the line, as any control key is
+
 ;; The cursor: the lowest two rows of pixels of the cell where the next
 ;; character goes, while a line is being read and at no other time.
 (defun bar-p (row column pixel &key (left 1) (top 1))
@@ -4894,26 +4966,192 @@
 
 (new-screen)                                  ; it shows while a line is read, and is gone when the line is
 (attach-pl011 #x9000000)
-(let ((seen nil))
-  (clara.host:map-ports #x80 1
-                        (lambda (offset size) (declare (ignore offset size)) 0)
-                        (lambda (offset size value)
-                          (declare (ignore offset size value))
-                          (push (list (cursor) (and clara.console::*cursor* t)) seen)))
-  (clara.host:type-bytes '(120 13))
-  ;; A look at the screen from inside the line: when the x has been echoed.
-  (let ((stream clara.console::*stream*))
-    (unwind-protect
-         (progn
-           (setq clara.console::*stream*
-                 (clara:make-stream :write-string (lambda (string)
-                                                    (clara.console:write-text string)
-                                                    (setf (clara.unsafe:port-8 #x80) 0))))
-           (check "x" (clara.console:read-text-line)))
-      (setq clara.console::*stream* stream)))
-  (check '(((1 0) t) ((0 1) t)) seen))
-(check '(nil nil) (list clara.console::*cursor* clara.console::*reading*))
+(check "x" (typed 120 13))
+(check '(nil nil) (list clara.console::*cursor* clara.console::*reading*)) ; the cursor is gone when the line is over
 (check t (and (shows-p 0 0 #\x) (bar-p 0 1 clara.console::*paper*) (bar-p 1 0 clara.console::*paper*)))
+
+;; With a screen the console echoes the line for itself, and the cursor
+;; moves (issue #318): the arrows left and right, Home and End, Ctrl-A and
+;; Ctrl-E, the word moves, Ctrl-K and Ctrl-W place it or cut, and a
+;; character goes in where the cursor stands. The screen shows the line and
+;; a bar where the cursor is; the serial port is driven exactly as it was,
+;; a rubout and a character at a time.
+(new-screen)
+(attach-pl011 #x9000000)
+(let ((left (+ char-code-limit 3)) (right (+ char-code-limit 4))
+      (home (+ char-code-limit 5)) (end (+ char-code-limit 6)) (cut nil))
+  (clara.console::provide-keys :left left :right right :home home :end end
+                              :control #x400000 :alt #x200000)
+  (clara.console::provide-clipboard (lambda () "") (lambda (text) (setq cut text)))
+  (unwind-protect
+       (flet ((edit (codes)
+                (setq clara.console::*reading* t clara.console::*echoed* "")
+                ;; ECHO-EVERY NIL, as the first prompt reads (a character at the end stays on the plain
+                ;; path; the cursor moves only off the end).
+                (prog1 (clara.console:read-edited-line (lambda () (pop codes)) clara.console::*stream*
+                                                       #'clara.console::console-echo #'clara.console::line-recall
+                                                       nil nil)
+                  (setq clara.console::*reading* nil)
+                  (clara.console::hide-cursor))))
+         ;; "ac", the cursor a step left, then "b" goes in between: "abc".
+         (sent)
+         (check "abc" (edit (list 97 99 left 98 10)))
+         (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\b) (shows-p 0 2 #\c)))
+         (check (concatenate 'string "ac" clara.console::*rubout* "bc") ; the x rubbed out, bc typed in its place
+                (string-right-trim '(#\Return #\Newline) (text-of (sent))))
+         ;; Home, one step right, then Ctrl-K cuts the rest of the line.
+         (new-screen)
+         (attach-pl011 #x9000000)
+         (check "a" (edit (list 97 98 99 100 home right 11 10)))
+         (check "bcd" cut)
+         (check t (and (shows-p 0 0 #\a) (bar-p 0 1 clara.console::*paper*))))
+    (clara.console::provide-keys)
+    (clara.console::provide-clipboard nil)))
+
+;; An emoji is two cells at the first prompt (issue #253), so each key of the
+;; line editor counts it as two. Backspace and Delete take both cells and put
+;; the cursor where the emoji began; an arrow steps the cursor past both; a
+;; character goes in before an emoji and the emoji moves two cells on; Ctrl-K
+;; and Ctrl-W cut it whole. The serial port keeps its one rubout, so its bytes
+;; do not change. A mock drawer fills the two cells with ink, so a cell that a
+;; key wrongly leaves shows itself, and a cell that a key took back is blank.
+(new-screen)
+(attach-pl011 #x9000000)
+(let ((left (+ char-code-limit 3)) (right (+ char-code-limit 4))
+      (home (+ char-code-limit 5)) (end (+ char-code-limit 6))
+      (rocket (code-char #x1F680)) (drawn nil) (cut nil))
+  (declare (ignorable end))
+  (clara.console::provide-keys :left left :right right :home home :end end
+                              :control #x400000 :alt #x200000)
+  (clara.console::provide-clipboard (lambda () "") (lambda (text) (setq cut text)))
+  (clara.console::provide-emoji
+   (lambda (character) (char= character rocket))
+   (lambda (x y character ink paper)
+     (declare (ignore character paper))
+     (push (floor (- x (floor clara.console::*left* 4)) clara.font:+width+) drawn)
+     (dotimes (dy clara.font:+height+)
+       (clara.unsafe:fill-memory-32
+        (+ *pixels* (* (+ y dy) *pitch*) (* 4 x)) (* 2 clara.font:+width+) ink))))
+  (unwind-protect
+       (flet ((edit (codes)
+                (setq clara.console::*reading* t clara.console::*echoed* "" drawn nil)
+                (sent)
+                (prog1 (clara.console:read-edited-line (lambda () (pop codes)) clara.console::*stream*
+                                                       #'clara.console::console-echo #'clara.console::line-recall
+                                                       nil nil)
+                  (setq clara.console::*reading* nil)
+                  (clara.console::hide-cursor))))
+         ;; LINE-CELLS counts an emoji as two cells, any other character as one.
+         (check 2 (clara.console::line-cells (string rocket) 0 1))
+         (check 3 (clara.console::line-cells (concatenate 'string "a" (string rocket)) 0 2))
+         ;; Backspace over an emoji at the end: both of its cells go, the cursor stands where the emoji
+         ;; began (a letter typed next lands in the emoji's first cell), and the serial port sent one rubout.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "ax" (edit (list 97 #x1F680 8 120 10)))
+         (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\x) (shows-p 0 2 #\Space)))
+         (check (append (bytes-of "a") (bytes-of (string rocket)) (list 8 32 8) (bytes-of "x") (list 13 10))
+                (sent))
+         ;; Delete over an emoji at the end does the same, with one rubout on the serial port.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "" (edit (list #x1F680 127 10)))
+         (check t (and (shows-p 0 0 #\Space) (shows-p 0 1 #\Space)))
+         (check (append (bytes-of (string rocket)) (list 8 32 8 13 10)) (sent))
+         ;; Delete of an emoji that is the last character, with the cursor before it: both cells go.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "a" (edit (list 97 #x1F680 left 127 10)))
+         (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\Space) (shows-p 0 2 #\Space)))
+         ;; A character typed before an emoji (the arrow left put the cursor there) moves the emoji two
+         ;; cells on: it now begins at cell one.
+         (new-screen) (attach-pl011 #x9000000)
+         (check (concatenate 'string "b" (string rocket)) (edit (list #x1F680 left 98 10)))
+         (check t (and (shows-p 0 0 #\b) (not (shows-p 0 1 #\Space))))
+         (check 1 (first drawn))
+         ;; The arrow right steps the cursor past both cells of an emoji: after Home and one right, a
+         ;; letter typed lands past the emoji, in cell two.
+         (new-screen) (attach-pl011 #x9000000)
+         (check (concatenate 'string (string rocket) "yz") (edit (list #x1F680 122 home right 121 10)))
+         (check t (and (shows-p 0 2 #\y) (shows-p 0 3 #\z)))
+         (check 0 (first drawn))
+         ;; Ctrl-K from the start cuts the whole line, an emoji among it, and all of its cells go.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "" (edit (list 97 #x1F680 home 11 10)))
+         (check (concatenate 'string "a" (string rocket)) cut)
+         (check t (and (shows-p 0 0 #\Space) (shows-p 0 1 #\Space) (shows-p 0 2 #\Space)))
+         ;; Ctrl-W cuts the word before the cursor, an emoji its last character; its cells go.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "" (edit (list 97 #x1F680 23 10)))
+         (check (concatenate 'string "a" (string rocket)) cut)
+         (check t (and (shows-p 0 0 #\Space) (shows-p 0 1 #\Space) (shows-p 0 2 #\Space)))
+         ;; An emoji at the last column of the screen (eight columns). When it fills the last two cells,
+         ;; Backspace takes both and the cursor returns to where it began: a letter typed then lands there.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "abcdefx" (edit (list 97 98 99 100 101 102 #x1F680 8 120 10)))
+         (check t (and (shows-p 0 5 #\f) (shows-p 0 6 #\x) (shows-p 0 7 #\Space)))
+         ;; When the emoji starts in the last single cell, it wraps to the next row and a cell of the row
+         ;; above is left blank (issue #253). Backspace still takes both of its cells. The cursor cannot
+         ;; return across that blank cell until the console keeps its rows (issue #147), so it is not
+         ;; checked here; the two cells going is what this guards.
+         (new-screen) (attach-pl011 #x9000000)
+         (check "abcdefg" (edit (list 97 98 99 100 101 102 103 #x1F680 8 10)))
+         (check t (and (shows-p 1 0 #\Space) (shows-p 1 1 #\Space))))
+    (clara.console::provide-keys)
+    (clara.console::provide-clipboard nil)
+    (clara.console::provide-emoji nil nil)))
+
+;; The cursor bar follows a key that moves the cursor to the end of the line
+;; (issue #318). An arrow right, End, Ctrl-E, or a word move that ends at the
+;; end of the line changes no text, so it takes the plain path, which draws
+;; nothing; the bar must still go to the end. Backspace and Delete that leave
+;; the cursor at the end draw a rubout, so the bar follows them already. The
+;; serial port is unchanged, byte for byte. BARS runs CHECK right after the
+;; keys and before Enter, while the bar is still on the screen.
+(new-screen)
+(attach-pl011 #x9000000)
+(let ((left (+ char-code-limit 3)) (right (+ char-code-limit 4))
+      (home (+ char-code-limit 5)) (end (+ char-code-limit 6)))
+  (clara.console::provide-keys :left left :right right :home home :end end
+                              :control #x400000 :alt #x200000)
+  (unwind-protect
+       (flet ((bars (codes check)
+                (setq clara.console::*reading* t clara.console::*echoed* "")
+                (let ((more codes))
+                  (clara.console:read-edited-line
+                   (lambda () (if more (pop more) (progn (funcall check) 10)))
+                   clara.console::*stream* #'clara.console::console-echo #'clara.console::line-recall
+                   nil nil))
+                (setq clara.console::*reading* nil)
+                (clara.console::hide-cursor)))
+         ;; The arrow right to the end: the bar moves from cell one to cell two.
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 left right)
+               (lambda () (check t (and (bar-p 0 2 clara.console::*ink*)
+                                        (bar-p 0 1 clara.console::*paper*)))))
+         ;; End, from the start of "abc": the bar moves to cell three.
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 99 home end)
+               (lambda () (check t (and (bar-p 0 3 clara.console::*ink*)
+                                        (bar-p 0 0 clara.console::*paper*)))))
+         ;; Ctrl-E, from the start of "ab": the bar moves to cell two.
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 home 5)
+               (lambda () (check t (and (bar-p 0 2 clara.console::*ink*)
+                                        (bar-p 0 0 clara.console::*paper*)))))
+         ;; A word move (Alt-right) from the start of "ab" ends at the end of the line.
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 home (+ #x200000 right))
+               (lambda () (check t (and (bar-p 0 2 clara.console::*ink*)
+                                        (bar-p 0 0 clara.console::*paper*)))))
+         ;; Backspace that leaves the cursor at the end: the bar is at cell one (it followed already).
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 8)
+               (lambda () (check t (and (bar-p 0 1 clara.console::*ink*)
+                                        (bar-p 0 2 clara.console::*paper*)))))
+         ;; Delete at the end does the same.
+         (new-screen) (attach-pl011 #x9000000)
+         (bars (list 97 98 127)
+               (lambda () (check t (and (bar-p 0 1 clara.console::*ink*)
+                                        (bar-p 0 2 clara.console::*paper*))))))
+    (clara.console::provide-keys)))
 
 ;; Start and stop: the console takes the serial port and the screen from
 ;; where the substrate says they are, and hands the screen back.
@@ -9417,6 +9655,28 @@
                         clara.listener::*commands*))
   (check nil (find-if (lambda (line) (> (length line) 78)) clara.listener::*help*))
   (check nil (search (format nil "~%  ") help)))
+;; STEP, NEXT and OUT (issue #740). A step asks the substrate to stop at the
+;; next safe point of a kind (CLARA::HOST-STEP keeps that here, since no
+;; computation runs under SBCL) and then goes on by the restart CONTINUE, so
+;; it needs one: BREAK offers it. STEP stops at the next safe point, whatever
+;; the call, and so needs no frame.
+(setq clara::*stepped* nil)
+(let ((heard (debugged (format nil "(progn (break \"hi\") 'done)~%step~%"))))
+  (check '(1 nil) clara::*stepped*)
+  (check t (and (search "DONE" heard) t))
+  (check nil (search "0[2]" heard)))
+;; A plain error offers no CONTINUE, so there is nothing to step: it is said,
+;; and nothing is armed.
+(setq clara::*stepped* nil)
+(let ((heard (debugged (format nil "(error \"no go\")~%step~%top~%"))))
+  (check nil clara::*stepped*)
+  (check t (and (search "The computation cannot go on from here, so there is nothing to step." heard) t)))
+;; NEXT and OUT step over or out of the frame that is looked at, so they need
+;; one; with no call to look at they say so, and arm nothing.
+(setq clara::*stepped* nil)
+(let ((heard (debugged (format nil "(progn (break \"hi\") 'done)~%next~%out~%continue~%"))))
+  (check nil clara::*stepped*)
+  (check t (and (search "There is no call to step over or out of." heard) t)))
 (check (concatenate 'string "> " (entered "a SIMPLE-ERROR" "too much" "0: [CONTINUE] Go on."
                                           (format nil "1: [ABORT   ] ~A" *given-up*))
                     "0] " (as-lines "" "too much" "restarts (invokable by number or by possibly-abbreviated name):"
@@ -18626,14 +18886,19 @@
   (cond ((< (ref-column ref) (ref-left ref)) (setf (ref-left ref) (ref-column ref)))
         ((>= (ref-column ref) (+ (ref-left ref) columns)) (setf (ref-left ref) (- (ref-column ref) columns -1)))))
 
-(setf (clara.windows:clipboard) "" *laid-out* 0
-      clara.windows:*sought* nil)
-(let ((editor (clara.emma::open-editor nil :columns 12 :rows 5 :x 20 :y 60))
-      (ref (make-ref)) (state (sb-ext:seed-random-state 13)) (apart 0) (wrong 0) (pixels 0) (most 0)
-      (colored 0) (hinted 0) (deepest 0) (lit 0) (taken 0) (guided 0) (begun 0)
-      (found 0) (around 0) (alone 0) (missed 0) (unsaid 0)
-      (backward 0) (exact 0) (typed 0) (given-up 0) (offered 0) (placed 0) (replacing 0) (replaced 0))
-  (dotimes (step 1400)
+;; The walk itself, as a function so the seed tool runs it for many seeds
+;; (tools/host/emma-walk.lisp, issue #733). It resets the globals that it
+;; reads, runs STEPS random steps from SEED, and gives back each count by
+;; its name, with the window closed.
+(defun emma-key-walk (seed steps)
+  (setf (clara.windows:clipboard) "" *laid-out* 0
+        clara.windows:*sought* nil)
+  (let ((editor (clara.emma::open-editor nil :columns 12 :rows 5 :x 20 :y 60))
+        (ref (make-ref)) (state (sb-ext:seed-random-state seed)) (apart 0) (wrong 0) (pixels 0) (most 0)
+        (colored 0) (hinted 0) (deepest 0) (lit 0) (taken 0) (guided 0) (begun 0)
+        (found 0) (around 0) (alone 0) (missed 0) (unsaid 0)
+        (backward 0) (exact 0) (typed 0) (given-up 0) (offered 0) (placed 0) (replacing 0) (replaced 0))
+    (dotimes (step steps)
     (let* ((kind (random 100 state))
            (n (random 100 state))
            (code (cond ((< kind 12) :pointer)  ; the button goes down somewhere in the window, and the pointer is dragged
@@ -18647,8 +18912,8 @@
                        ((< n 34) (char-code (char "\";|\\" (random 4 state))))
                        ((< n 45) 10)
                        ((< n 53) 8)
-                       ((< n 58) 127)
-                       ((< n 60) 9)
+                       ((< n 55) 127)                 ; Delete; Tab below has more of its own, so every seed lays out
+                       ((< n 60) 9)                   ; lines (issue #733)
                        ((< n 66) clara.input:+up+)
                        ((< n 72) clara.input:+down+)
                        ;; Every third arrow to the side has Ctrl with it (issue #705).
@@ -18826,30 +19091,43 @@
       (when (zerop (mod step 50))
         (unless (eql (wrong-pixels) 0)
           (incf pixels)))))
-  ;; Each count below has to be more than its number. Each number is half
-  ;; of the least count or less, of the seeds 1 to 16 at 1,400 steps
-  ;; (issue #721). Only *LAID-OUT* has less room: the seed 16 lays out no
-  ;; line, and 3 is the least of the others. After a change to the keys of
-  ;; the walk, run it again with those seeds, write down each count, and set
-  ;; each number again to half of the least count. A walk that does nothing
-  ;; of a kind must still fail its check.
-  (check '(0 0 0 t) (list apart wrong pixels (> most 6)))
-  (check '(t t t) (list (> colored 3000) (> hinted 20) (> deepest 1)))
-  ;; And it came by guides, at most of its steps, and by lines that Enter
-  ;; began where a form has its next line begin.
-  (check '(t t) (list (> guided 300) (> begun 8)))
-  (check '(t t) (list (> lit 50) (> taken 20)))  ; and with something highlighted, often, which keys then took out
-  (check t (> *laid-out* 0))                     ; and Tab laid out lines that a form was open in (issue #530)
-  ;; And things were looked for: found further down, found from the start
-  ;; again, found with no other in the text, and not found, with the status
-  ;; row saying which each time.
-  (check '(0 t t t t) (list unsaid (> found 10) (> around 3) (> alone 10) (> missed 10)))
-  ;; And the one before was found, and exactly what has a capital; the row said what the answer found
-  ;; while it was typed; questions were given up, and taken as they began; the other places of what
-  ;; was found had their ground in the window; and Ctrl-R went from place to place, and replaced.
-  (check '(t t t t t t t t) (list (> backward 5) (> exact 0) (> typed 10) (> given-up 3) (> offered 1) (> placed 40)
-                                  (> replacing 5) (> replaced 5)))
-  (clara.windows:close-window (clara.emma::editor-window editor)))
+    (prog1
+        (list (cons 'apart apart) (cons 'wrong wrong) (cons 'pixels pixels) (cons 'most most)
+              (cons 'colored colored) (cons 'hinted hinted) (cons 'deepest deepest)
+              (cons 'guided guided) (cons 'begun begun) (cons 'lit lit) (cons 'taken taken)
+              (cons 'laid-out *laid-out*) (cons 'found found) (cons 'around around)
+              (cons 'alone alone) (cons 'missed missed) (cons 'unsaid unsaid)
+              (cons 'backward backward) (cons 'exact exact) (cons 'typed typed)
+              (cons 'given-up given-up) (cons 'offered offered) (cons 'placed placed)
+              (cons 'replacing replacing) (cons 'replaced replaced))
+      (clara.windows:close-window (clara.emma::editor-window editor)))))
+
+;; The walk with the seed 13 and 1,400 steps (issue #721). Each count below
+;; has to be more than its number, and each number is half of the least
+;; count or less, of the seeds 1 to 30 at 1,400 steps. APART, WRONG, PIXELS
+;; and UNSAID have to be 0: the second editor kept up with Emma at each
+;; step. After a change to the keys of the walk, run tools/host/emma-walk.lisp
+;; with the seeds 1 to 30, write down each count, and set each number again
+;; to half of the least. A walk that does nothing of a kind must still fail
+;; its check (issue #733).
+(let ((counts (emma-key-walk 13 1400)))
+  (flet ((n (name) (cdr (assoc name counts))))
+    (check '(0 0 0 t) (list (n 'apart) (n 'wrong) (n 'pixels) (> (n 'most) 5)))
+    (check '(t t t) (list (> (n 'colored) 4274) (> (n 'hinted) 17) (> (n 'deepest) 2)))
+    ;; And it came by guides, at most of its steps, and by lines that Enter
+    ;; began where a form has its next line begin.
+    (check '(t t) (list (> (n 'guided) 671) (> (n 'begun) 12)))
+    (check '(t t) (list (> (n 'lit) 108) (> (n 'taken) 51)))  ; something highlighted, often, which keys then took out
+    (check t (> (n 'laid-out) 3))                             ; and Tab laid out lines a form was open in (issue #530)
+    ;; And things were looked for: found further down, found from the start
+    ;; again, found with no other in the text, and not found, with the status
+    ;; row saying which each time.
+    (check '(0 t t t t) (list (n 'unsaid) (> (n 'found) 10) (> (n 'around) 2) (> (n 'alone) 15) (> (n 'missed) 16)))
+    ;; And the one before was found, and exactly what has a capital; the row said what the answer found
+    ;; while it was typed; questions were given up, and taken as they began; the other places of what
+    ;; was found had their ground in the window; and Ctrl-R went from place to place, and replaced.
+    (check '(t t t t t t t t) (list (> (n 'backward) 6) (> (n 'exact) 2) (> (n 'typed) 20) (> (n 'given-up) 3)
+                                    (> (n 'offered) 5) (> (n 'placed) 61) (> (n 'replacing) 9) (> (n 'replaced) 9)))))
 
 ;; The parentheses of a text. A pair has the colour of its level, the
 ;; outermost the first; one in a string, in a comment or after #\ has
@@ -20907,19 +21185,40 @@ second
   (append (mapcar (lambda (name) (cons :application name)) (clara.windows:applications))
           (mapcar (lambda (name) (cons :command name)) (clara.windows:commands))))
 
-;; How many lines the window has, and the number of the last.
-(defun setting-count ()
+;; The number of the heading "Package sources", under which a line for each
+;; source of clara.parker:*sources* follows, and then a line to add one
+;; (issue #746). The sources come after the launcher's list, at the end.
+(defun sources-base ()
   (+ 22 (length (order-lines))))
+
+;; How many lines the window has, and the number of the last. Besides the
+;; settings and the launcher's list, the window has the heading "Package
+;; sources", a line for each source, and a line to add one.
+(defun setting-count ()
+  (+ (sources-base) 2 (length clara.parker:*sources*)))
 
 (defun last-setting ()
   (1- (setting-count)))
 
+;; The text of a row in the sources block of that number: the heading, a
+;; source as its address and its key, or the line that adds one.
+(defun source-row-text (number)
+  (let ((base (sources-base)) (sources clara.parker:*sources*))
+    (cond ((= number base) (pad (concatenate 'string " " clara.settings::*sources-heading*) 62))
+          ((= number (+ base 1 (length sources))) (pad "   (add a source)" 62))
+          (t (pad (concatenate 'string "   " (clara.settings::source-words (nth (- number base 1) sources))) 62)))))
+
 ;; What the status row says of a line of that number.
 (defun setting-note (number)
-  (if (>= number 22)
-      (concatenate 'string (if (eq (car (nth (- number 22) (order-lines))) :application) "an application" "a command")
-                   ": Ctrl with the arrow up or down moves it")
-      (cdr (assoc number *setting-notes*))))
+  (let ((base (sources-base)) (n (length clara.parker:*sources*)))
+    (cond ((= number (+ base 1 n))
+           "clara.parker:*sources*: Enter adds a source, an address and a key")
+          ((and (> number base) (<= number (+ base n)))
+           "clara.parker:*sources*: Enter edits this source, Delete takes it out")
+          ((>= number 22)
+           (concatenate 'string (if (eq (car (nth (- number 22) (order-lines))) :application) "an application" "a command")
+                        ": Ctrl with the arrow up or down moves it"))
+          (t (cdr (assoc number *setting-notes*))))))
 
 ;; The rows of a window that shows all the lines, with the line of the
 ;; number PICKED picked, and its status: what the status says of that line,
@@ -20935,6 +21234,7 @@ second
                                (texts (assoc number *setting-texts*))
                                (text (cond (heading (pad (concatenate 'string " " heading) 62))
                                            (texts (text-row (second texts) (if (assoc number others) (first row) (third texts))))
+                                           ((>= number (sources-base)) (source-row-text number))
                                            ((>= number 22) (let ((line (nth (- number 22) (order-lines))))
                                                              (order-row (cdr line) (car line))))
                                            (t (setting-row (cdr (assoc number *setting-names*))
@@ -20953,6 +21253,11 @@ second
   (loop for (number . heading) in *setting-headings*
         append (heading-tints number heading)))
 
+;; The heading tints, with the "Package sources" heading, whose number
+;; follows the launcher's list (issue #746).
+(defun all-heading-tints ()
+  (append *heading-tints* (heading-tints (sources-base) clara.settings::*sources-heading*)))
+
 ;; A window of the settings that shows all its lines.
 (defun open-whole (&rest options)
   (apply #'clara.settings::open-panel :rows (setting-count) options))
@@ -20969,7 +21274,7 @@ second
   (clara.settings::render panel)
   (wrong-cells (clara.settings::panel-surface panel)
                (settings-rows (clara.settings::panel-picked panel) status others t)
-               nil *heading-tints*))
+               nil (all-heading-tints)))
 
 (defun panel-keys (panel &rest codes)
   (dolist (code codes)
@@ -21084,7 +21389,10 @@ second
              (clara.settings::happened panel (list :wheel steps))
              (clara.settings::panel-picked panel)))
       (at 1)
-      (check (list 2 3 2 1 1 (last-setting) (- (last-setting) 2) 15 17 0)
+      ;; The last line is the one that adds a source (issue #746), and the heading
+      ;; "Package sources" stands between it and the last name of the launcher's
+      ;; list, so a wheel of 2 away from the bottom passes that heading.
+      (check (list 2 3 2 1 1 (last-setting) (- (last-setting) 3) 15 17 0)
              (list (wheeled -1) (wheeled -1) (wheeled 1) (wheeled 1) (wheeled 3) (wheeled -40) (wheeled 2)
                    (progn (at 17) (wheeled 1)) (wheeled -1) (panel-all-wrong panel nil)))
       (at 14))
@@ -21434,9 +21742,12 @@ second
 (clara.windows:stop)
 (check nil (clara.windows:redraw))
 ;; Every variable that a line of the window sets is one that the system
-;; keeps (Julio's issue #217), and of the variables of *SETTINGS* only the
-;; four colours have no line (issue #214).
-(check '(nil (clara.syntax:*colors* clara.syntax:*stray* clara.syntax:*hint* clara.windows:*highlight*))
+;; keeps (Julio's issue #217). Of the variables of *SETTINGS*, the four
+;; colours (issue #214) and clara.parker:*sources* have no DEFINE-SETTING
+;; line: the sources have a line each, built in LISTED and not by
+;; DEFINE-SETTING (issue #746), and the colours have none.
+(check '(nil (clara.syntax:*colors* clara.syntax:*stray* clara.syntax:*hint* clara.windows:*highlight*
+              clara.parker:*sources*))
        (let ((listed (mapcar #'clara.windows::setting-symbol (clara.windows::setting-lines)))
              (kept (mapcar #'first (clara.system::kept-settings))))
          (list (set-difference listed kept)
@@ -21716,12 +22027,13 @@ second
   (clara.settings::resize panel (* 50 8) (* 7 16))
   (clara.settings::key panel clara.input:+end+)
   (clara.settings::render panel)
+  ;; End goes to the last line, which is the one that adds a source (issue #746).
   (check (list 50 6 (- (last-setting) 5) 0)
          (list (clara.settings::panel-columns panel) (clara.settings::panel-rows panel) (clara.settings::panel-top panel)
                (wrong-cells (clara.settings::panel-surface panel)
                             (list nil nil nil nil nil
-                                  (list (pad (format nil "   ~25A  a command" (car (last (clara.windows:commands)))) 50))
-                                  (list (pad " a command: Ctrl with the arrow up or down moves it" 50))))))
+                                  (list (pad "   (add a source)" 50))
+                                  (list (pad " clara.parker:*sources*: Enter adds a source, an address and a key" 50))))))
   (clara.settings::key panel clara.input:+home+)
   (clara.settings::render panel)
   (check (list 0 (format nil "   ~25A< ~16A >" "Time zone" "Greenwich"))
@@ -21828,6 +22140,110 @@ second
              (clara.system::setting-text nil) (clara.system::setting-text t) (clara.system::setting-text :bold)
              (clara.system::setting-text -11/2) (clara.system::setting-text #'car)
              (clara.system::setting-text (make-symbol "LOST"))))
+
+;;; The sources of packages in Settings (Julio's issue #746): a line for
+;;; each source of clara.parker:*sources*, under a heading of their own at
+;;; the end of the window, where Enter edits a source as one text, the last
+;;; line adds one, and Delete takes one out. The variable is in *SETTINGS*,
+;;; so a change is written down and goes across an upgrade (issue #117). The
+;;; tests have no disk, so nothing is written here.
+
+;; A source as the one text, and that text back as a source: an address
+;; that begins with https:// and a key of 64 digits in base sixteen. What
+;; is not of that kind is an error, as it is for Parker (lisp/parker.lisp).
+;; A source can also be a directory of a volume (issue #113): Settings
+;; takes its address as Parker does, and refuses http:// alone.
+(check (list "https://a.example/packages/ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+             (list "https://a.example/packages/" (make-string 64 :initial-element #\a))
+             (list "https://b.example/" (make-string 64 :initial-element #\b))
+             (list "2:/packages/" (make-string 64 :initial-element #\c))
+             "2:/packages/ cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+       (list (clara.settings::source-words (list "https://a.example/packages/" (make-string 64 :initial-element #\a)))
+             (clara.settings::source-of (concatenate 'string "https://a.example/packages/ " (make-string 64 :initial-element #\a)))
+             (clara.settings::source-of (concatenate 'string "  https://b.example/   " (make-string 64 :initial-element #\b) "  "))
+             (clara.settings::source-of (concatenate 'string "2:/packages/ " (make-string 64 :initial-element #\c)))
+             (clara.settings::source-words (list "2:/packages/" (make-string 64 :initial-element #\c)))))
+(check '("a source is the address of a directory and the public half of a key, with a space between them"
+         t t)
+       (list (handler-case (clara.settings::source-of "   ") (error (c) (princ-to-string c)))
+             (handler-case (progn (clara.settings::source-of (concatenate 'string "http://x.example/ " (make-string 64 :initial-element #\a))) nil)
+               (error () t))
+             (handler-case (progn (clara.settings::source-of "https://x.example/ tooshort") nil) (error () t))))
+
+(let* ((clara.system::*boot-volume* nil)
+       (clara.parker:*sources* (list (list "https://a.example/packages/" (make-string 64 :initial-element #\a))
+                                     (list "https://b.example/packages/" (make-string 64 :initial-element #\b))))
+       (panel (clara.settings::make-panel :rows 30 :columns 62 :wide 8 :high 16
+                                          :lines (clara.settings::listed) :listed t))
+       (base (position clara.settings::*sources-heading* (clara.settings::panel-lines panel) :test #'equal)))
+  (flet ((lines () (clara.settings::panel-lines panel))
+         (at (n) (setf (clara.settings::panel-picked panel) n))
+         (asked () (and (clara.settings::panel-asking panel) t))
+         (typed (text) (loop for c across text do (clara.settings::key panel (char-code c)))))
+    ;; The heading, a line for each of the two sources, then the line to add one.
+    (check (list clara.settings::*sources-heading* '(:source . 0) '(:source . 1) '(:add-source) t t)
+           (list (nth base (lines)) (nth (+ base 1) (lines)) (nth (+ base 2) (lines)) (nth (+ base 3) (lines))
+                 (clara.settings::source-line-p (nth (+ base 1) (lines)))
+                 (clara.settings::add-source-line-p (nth (+ base 3) (lines)))))
+    ;; The row of a source shows its address and its key, cut with three dots
+    ;; where it is longer than the row; the add line says what it is.
+    (check (list "   https://a.example/packages/ " t (pad "   (add a source)" 62))
+           (list (subseq (clara.settings::row-text panel (nth (+ base 1) (lines))) 0 31)
+                 (and (search "..." (clara.settings::row-text panel (nth (+ base 1) (lines)))) t)
+                 (pad (clara.settings::row-text panel (nth (+ base 3) (lines))) 62)))
+    ;; The status names what the keys do on each.
+    (check (list "clara.parker:*sources*: Enter edits this source, Delete takes it out"
+                 "clara.parker:*sources*: Enter adds a source, an address and a key")
+           (list (progn (at (+ base 1)) (clara.settings::status panel))
+                 (progn (at (+ base 3)) (clara.settings::status panel))))
+    ;; Enter on the second source edits the two as one text, and Enter there replaces it.
+    (at (+ base 2))
+    (clara.settings::key panel 13)
+    (check (list t (concatenate 'string "https://b.example/packages/ " (make-string 64 :initial-element #\b)))
+           (list (asked) (clara.settings::panel-answer panel)))
+    (loop repeat 200 do (clara.settings::key panel 8))
+    (typed (concatenate 'string "https://c.example/packages/ " (make-string 64 :initial-element #\c)))
+    (clara.settings::key panel 13)
+    (check (list nil 2 (list "https://a.example/packages/" (make-string 64 :initial-element #\a))
+                 (list "https://c.example/packages/" (make-string 64 :initial-element #\c)))
+           (list (clara.settings::panel-message panel) (length clara.parker:*sources*)
+                 (first clara.parker:*sources*) (second clara.parker:*sources*)))
+    ;; The add line adds a source at the end.
+    (at (+ base 3))
+    (clara.settings::key panel 13)
+    (loop repeat 10 do (clara.settings::key panel 8))
+    (typed (concatenate 'string "https://d.example/packages/ " (make-string 64 :initial-element #\d)))
+    (clara.settings::key panel 13)
+    (check (list nil 3 (list "https://d.example/packages/" (make-string 64 :initial-element #\d)))
+           (list (clara.settings::panel-message panel) (length clara.parker:*sources*)
+                 (third clara.parker:*sources*)))
+    ;; A text that is not a source is refused, and the sources are as they were.
+    (at (+ base 1))
+    (clara.settings::key panel 13)
+    (loop repeat 200 do (clara.settings::key panel 8))
+    (typed "http://x.example/ short")
+    (clara.settings::key panel 13)
+    (check (list t 3)
+           (list (and (search "does not begin with https://" (clara.settings::panel-message panel)) t)
+                 (length clara.parker:*sources*)))
+    ;; Delete on a source takes it out; Delete on the add line does nothing.
+    (at (+ base 1))
+    (clara.settings::key panel 127)
+    (check (list 2 (list "https://c.example/packages/" (make-string 64 :initial-element #\c)))
+           (list (length clara.parker:*sources*) (first clara.parker:*sources*)))
+    (at (position '(:add-source) (lines) :test #'equal))
+    (clara.settings::key panel 127)
+    (check 2 (length clara.parker:*sources*))))
+
+;; A source that a user set is written down in /home/settings.lisp (issue
+;; #117), because clara.parker:*sources* is in *SETTINGS*. The default here
+;; is nil, so a value that is not nil is written, as a form that reads back
+;; as the value (the form is long, so form-lines spreads it over lines).
+(let ((clara.parker:*sources* (list (list "https://a.example/packages/" (make-string 64 :initial-element #\a)))))
+  (check (list (list 'setq 'clara.parker:*sources* (list 'quote clara.parker:*sources*)) t)
+         (list (find-if (lambda (form) (and (consp form) (eq (car form) 'setq) (eq (cadr form) 'clara.parker:*sources*)))
+                        (text-forms (clara.system::settings-text)))
+               (nth-value 1 (clara.system::settings-text)))))
 
 ;; A form of more than 80 characters goes over lines of 80 at the most
 ;; (Julio's second round of #218): its head on a line, each part on one
@@ -29803,6 +30219,27 @@ second
                                            (equal (mapcar #'clara.input::input-kind (clara.input:devices)) '("a mouse")))))))
   (check nil (xhc-after-read *xhc*)))
 
+;; A second change of the same kind is lost, and does no harm (issue #735). A connect change is set at the
+;; port of the keyboard, the change that PLACE-LOOK reads. Right after the read, a mouse takes the
+;; keyboard's place, which is a second connect change. The write that takes back the change the read showed
+;; takes back the mouse's change too, so the mouse's own change is lost. LOOK does not depend on it: it
+;; departs the keyboard, which the read showed as changed, and ARRIVE, after the write, finds the mouse at
+;; the port. So the look ends with the mouse all the same.
+(let ((keyboard (usb-keyboard)) (mouse (usb-mouse)))
+  (new-usb (list keyboard))
+  (check-said (format nil "usb: the device at 00:02.0 port 1 is gone: 0627:0001 Made-up Keyboard~@
+                           usb: a device at 00:02.0 port 1: 0627:0001 Made-up Mouse~@
+                           input: 00:02.0 port 1 is a mouse, Made-up Mouse~%")
+              (said-by-all (lambda ()
+                             (sb-thread:with-recursive-lock (*usb-lock*)
+                               (let ((uport (aref (xhc-ports *xhc*) 0)))
+                                 (setf (xhc-after-read *xhc*) (cons 1 (lambda () (usb-plug *xhc* 1 mouse)))
+                                       (uport-status uport) (logior (uport-status uport) (ash 1 17)))
+                                 (xhc-event *xhc* (ash 1 24) (ash 1 24) (ash 34 10))))
+                             (eventually (lambda ()
+                                           (equal (mapcar #'clara.input::input-kind (clara.input:devices)) '("a mouse")))))))
+  (check nil (xhc-after-read *xhc*)))
+
 ;; More reports than a ring holds: the driver's ring of what it asks, and
 ;; the controller's of what it says, go round, and no move is lost.
 (let ((mouse (usb-mouse)))
@@ -32838,10 +33275,16 @@ second
 ;; The packages of the language that the tests' packages make go with the
 ;; world: the next machine is another one.
 (defun forget-world ()
-  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE"
+  (dolist (name '("PARKER.USER" "PARKER.APP" "PARKER.LIB" "PARKER.HALF" "PARKER.KIT" "PARKER.KIT.BASE" "PARKER.OUT"
                   "QL-IMPL" "QL-IMPL-UTIL" "QL-HTTP" "QLQS-HTTP" "QUICKLISP-QUICKSTART" "CLARA.QUICKLISP"))
     (when (find-package name)
       (delete-package name)))
+  ;; and the functions and variables that a test package defined in COMMON-LISP-USER (issue #114)
+  (dolist (name '("LEFT-BEHIND" "*LEFT-VAR*"))
+    (let ((symbol (find-symbol name "COMMON-LISP-USER")))
+      (when symbol
+        (when (fboundp symbol) (ignore-errors (fmakunbound symbol)))
+        (when (boundp symbol) (ignore-errors (makunbound symbol))))))
   (setq clara.parker::*loaded* nil
         *brought* nil))
 
@@ -33316,20 +33759,153 @@ needs now
 (check '(("base") (("base" "0.2") ("lib" "1.0.0")) ("lib") (("base" "0.2") ("lib" "1.1.0")))
        (list (progn (said-by (lambda () (setq *brought* (clara.parker:update "BASE")))) *brought*) (clara.parker:installed)
              (progn (said-by (lambda () (setq *brought* (clara.parker:update "lib" "base")))) *brought*) (clara.parker:installed)))
-;; A newer version that does not load has taken the older one's place by
-;; then: it stays installed, that is said, and every start tries it again.
+;; A newer version that does not load is not installed in the older one's
+;; place: the newer one is loaded before the older one's files go, so the
+;; older one stays on the disk and in the world, and the caller is told
+;; (issue #112). The start after it loads the older version, as always, and
+;; does not try the newer one. The staging directory beside the older one
+;; is in nobody's way.
 (parker-machine (append (published (list *lib*))
                         (published (list (list "lib" "2.0" '("about One that does not load" "load lib.lisp")
                                                (list (list "lib.lisp" "(error \"not this time\")"))))
                                    :at "/newer/")))
 (said-by (lambda () (clara.parker:install "lib")))
+(setq *brought* nil)
 (setq clara.parker:*sources* (list (list "https://releases.test/newer/" *public*)))
-(check '("lib 2.0 is installed in the place of 1.0.0, and did not load: not this time" (("lib" "2.0")) nil nil)
-       (list (condition-text #'clara.parker:update) (clara.parker:installed) clara.parker::*loaded* (find-package "PARKER.LIB")))
+(check '("lib 2.0 did not load, so lib 1.0.0 is kept: not this time" (("lib" "1.0.0")) ("lib" "1.0.0") t "1.0.0" t)
+       (list (condition-text #'clara.parker:update) (clara.parker:installed)
+             (let ((loaded (car clara.parker::*loaded*)))
+               (and (null (cdr clara.parker::*loaded*)) (list (clara.parker::loaded-name loaded) (clara.parker::loaded-version loaded))))
+             (and (find-package "PARKER.LIB") t)
+             (lib-on-disk) (in-order-p *machine-disk*)))
+(forget-world)
 (clara.host:set-start-state)
-(check t (and (search (format nil "packages: lib 2.0 is installed, and did not load:~%packages:   not this time~%")
-                      (said-by-all #'clara.system:start))
-              t))
+(setq *brought* nil)
+(check (list (format nil "system: this is ClaraOS 0.0.0-host~%packages: lib 1.0.0 is installed, and is loaded into this world~%")
+             '(("lib" "1.0.0")) '(:lib))
+       (list (said-by-all #'clara.system:start) (clara.parker:installed) *brought*))
+
+;; What a package's file defines outside its own packages, in
+;; COMMON-LISP-USER, goes with the package when it is taken out (issue
+;; #114): a function and a variable that were not there before.
+(defvar *outside* (list "out" "1.0" '("about Defines outside its own packages" "load out.lisp")
+                        (list (list "out.lisp" (format nil "(defun left-behind () :from-the-package)~%~
+                                                            (defvar *left-var* :from-the-package)~%")))))
+(parker-machine (published (list *outside*)))
+(check '(:from-the-package :from-the-package)
+       (progn
+         (said-by (lambda () (clara.parker:install "out")))
+         (list (funcall (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER"))
+               (symbol-value (find-symbol "*LEFT-VAR*" "COMMON-LISP-USER")))))
+(said-by (lambda () (clara.parker:uninstall "out")))
+(check '(nil nil)
+       (list (fboundp (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER"))
+             (boundp (find-symbol "*LEFT-VAR*" "COMMON-LISP-USER"))))
+;; A definition that something replaced since the package made it stays: only what the package still owns goes.
+(parker-machine (published (list *outside*)))
+(said-by (lambda () (clara.parker:install "out")))
+(setf (symbol-function (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER")) (lambda () :replaced))
+(said-by (lambda () (clara.parker:uninstall "out")))
+(check '(t :replaced nil)
+       (list (and (fboundp (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER")) t)
+             (funcall (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER"))
+             (boundp (find-symbol "*LEFT-VAR*" "COMMON-LISP-USER"))))
+;; The record outlasts a start (issue #114): install, then a new world that loads the package and keeps no
+;; world-record of what it defines, then removal, and the definitions are gone. The removal reads the record
+;; that the install left on the disk beside the package.
+(parker-machine (published (list *outside*)))
+(said-by (lambda () (clara.parker:install "out")))
+(forget-world)                                             ; a new world, as a start that makes one has
+(clara.host:set-start-state)
+(said-by-all #'clara.system:start)                         ; loads out: left-behind is defined, with no world-record of it
+(check '(:from-the-package nil t)
+       (list (funcall (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER"))
+             (clara.parker::loaded-definitions (car clara.parker::*loaded*))
+             (let ((text (on-disk *machine-disk* "/packages/out/defined")))
+               (and text (search "function LEFT-BEHIND" text) (search "variable *LEFT-VAR*" text) t))))
+(said-by (lambda () (clara.parker:uninstall "out")))
+(check '(nil nil nil)
+       (list (fboundp (find-symbol "LEFT-BEHIND" "COMMON-LISP-USER"))
+             (boundp (find-symbol "*LEFT-VAR*" "COMMON-LISP-USER"))
+             (on-disk *machine-disk* "/packages/out/defined")))
+
+;; An application's file is read to its end when the package is installed,
+;; so a file that cannot be read refuses the package there, not only when
+;; it is picked (issue #115).
+(let ((result (not-installed "late" (published (list (list "late" "1.0" '("application late.lisp Late")
+                                                           (list (list "late.lisp" "(define-application \"Late\" (lambda ()"))))))))
+  (check t (and (search "late 1.0 was fetched, and did not load, so it is not installed" (first result))
+                (equal (cdr result) (cdr (refused nil))))))
+;; A file that reads but would fail as it runs is installed all the same: it is found late, when it is picked.
+(parker-machine (published (list (list "runs" "1.0" '("application runs.lisp Runs")
+                                       (list (list "runs.lisp" "(error \"only when picked\")"))))))
+(check '(("runs") (("runs" "1.0")))
+       (let ((names nil))
+         (said-by (lambda () (setq names (clara.parker:install "runs"))))
+         (list names (clara.parker:installed))))
+
+;; "oldest <name> <version>" names the oldest version of a needed package
+;; that will do (issue #120). This Parker reads the line and keeps the need
+;; named once; a Parker from before it does not know the line and passes
+;; over it, as it passes over any line that it does not know.
+(check '(("lib" . "2.0") ("lib"))
+       (let ((entry (car (clara.parker::read-index (format nil "ClaraOS packages~%package sun 1.0.0~%needs lib~%oldest lib 2.0~%")))))
+         (list (car (clara.parker::entry-leasts entry)) (clara.parker::entry-needs entry))))
+;; and a wrong oldest line makes the whole package wrong, as a wrong needs line does.
+(check '(("after" "1")) (mapcar (lambda (entry) (list (clara.parker::entry-name entry) (clara.parker::entry-version entry)))
+                                (clara.parker::read-index (format nil "ClaraOS packages~%package sun 1.0.0~%oldest The Moon 2~%package after 1~%"))))
+;; The source meets the floor, so the needed package is installed.
+(parker-machine (published (list (list "needy" "1.0" '("needs lib" "oldest lib 1.0.0") (list (list "needy.txt" "n"))) *lib*)))
+(check '(("lib" "needy") (("lib" "1.0.0") ("needy" "1.0")))
+       (let ((names nil))
+         (said-by (lambda () (setq names (clara.parker:install "needy"))))
+         (list names (clara.parker:installed))))
+;; The source's only version is too old for the floor: the package is not installed, and that is said.
+(check (refused "lib 2.0 or newer is needed, and the newest that a source has is lib 1.0.0")
+       (not-installed "needy" (published (list (list "needy" "1.0" '("needs lib" "oldest lib 2.0") (list (list "needy.txt" "n"))) *lib*))))
+;; A needed package that is installed but too old for the floor is replaced by a newer one that meets it.
+(parker-machine (append (published (list *lib*))
+                        (published (list *lib-newer* *base*
+                                         (list "needy" "1.0" '("needs lib" "oldest lib 1.1.0") (list (list "needy.txt" "n"))))
+                                   :at "/newer/")))
+(said-by (lambda () (clara.parker:install "lib")))
+(setq clara.parker:*sources* (list (list "https://releases.test/newer/" *public*)))
+(check '(("base" "lib" "needy") (("base" "0.1") ("lib" "1.1.0") ("needy" "1.0")))
+       (let ((names nil))
+         (said-by (lambda () (setq names (clara.parker:install "needy"))))
+         (list (sort (copy-list names) #'string<) (clara.parker:installed))))
+
+;; A source can be a directory of a volume, laid out as one on a web server
+;; is, so a machine without a network installs from a disk somebody put
+;; into it (issue #113). SOURCE-NODE lays such a source out as a tree for a
+;; made-up disk, with a signed index.
+(defun source-node (packages &key (name "source"))
+  (let ((text (format nil "ClaraOS packages~%what a later Parker may say, and this one passes over~%~{~A~}"
+                      (mapcar #'entry-of packages))))
+    (list name
+          (append (list (list "index" text)
+                        (list "index.sig" (format nil "~A~%" (quick-signature *public* text))))
+                  (loop for (nm ver nil files) in packages
+                        collect (list nm (list (list ver (loop for (file contents) in files
+                                                               collect (list file contents))))))))))
+(parker-machine nil :tree (list (source-node (list *lib* *app*))))
+(setq clara.parker:*sources* (list (list "/source/" *public*)))
+(check (list '(("app" "2.1.0" "An application of the tests") ("lib" "1.0.0" "A library of the tests"))
+             (format nil "parker: lib 1.0.0 is installed~%parker: app 2.1.0 is installed, with the applications The App, One More~%")
+             '(("app" "2.1.0") ("lib" "1.0.0")) 0)
+       (let ((names nil))
+         (list (clara.parker:available)
+               (said-by (lambda () (setq names (clara.parker:install "app"))))
+               (clara.parker:installed) (asked-count))))
+(check (list *lib-file* (lib-text) "(the application)" t)
+       (list (on-disk *machine-disk* "/packages/lib/lib.lisp") (on-disk *machine-disk* "/packages/lib/package")
+             (on-disk *machine-disk* "/packages/app/app.lisp") (in-order-p *machine-disk*)))
+;; A volume source whose index is signed with another key is refused, like a web source.
+(parker-machine nil :tree (list (list "source" (list (list "index" (format nil "ClaraOS packages~%~A" (entry-of *lib*)))
+                                                     (list "index.sig" (format nil "~A~%" (quick-signature "another key" "whatever")))))))
+(setq clara.parker:*sources* (list (list "/source/" *public*)))
+(check '(nil "the index at /source/ is not signed with the key that the source is named with: nothing of it is believed" nil)
+       (list (clara.parker:installed) (condition-text (lambda () (clara.parker:install "lib"))) (clara.parker:installed)))
 
 ;; A start. A world that it made from the files loads every package that
 ;; the disk has, each after the ones that it needs, before the text of
@@ -33515,6 +34091,9 @@ needs now
   (check '(6 3 0) (view-keys view clara.input:+page-down+))
   (check '(0 0 0) (view-keys view clara.input:+home+))
   (check '(0 0 0) (view-keys view 65 clara.input:+f1+ 27))                   ; and keys that are none of its own
+  ;; Ctrl-C copies the name of the package that is picked, and the status row says so, as in Jaid (issue #162).
+  (check '((0 0 0) "copied app" "app")
+         (list (view-keys view clara.input:+home+ 3) (clara.parker::status view) (clara.windows:clipboard)))
   ;; Enter installs the package that is picked, with what it needs: the status says what was said last, and the list what
   ;; is there by then, with the same package picked.
   (check '((0 0 0) "app 2.1.0 is installed, with the applications The App, One More"
@@ -33620,13 +34199,17 @@ needs now
       (clara.windows:close-window (clara.parker::view-window said))
       (clara.windows:close-window (clara.parker::view-window console))))
   (clara.windows:close-window (clara.parker::view-window view)))
-;; The application, launched: its window lists what is installed, says
-;; whom it asks, asks, and lists what there is. Its thread is stopped
+;; The application, launched: its window opens with what is installed and
+;; asks no source until Ctrl-R does (issue #116). Nothing goes out before
+;; that key; then it asks, and lists what there is. Its thread is stopped
 ;; like any other's, and its window goes with it.
 (parker-desk (published (list *lib* *app*)) :tree (list (list "packages" (list (installed-tree *base*)))))
 (let* ((thread (clara.windows:launch "parker"))
        (window (clara.windows:focused-window)))
   (check '("Parker" "Parker" t) (list (clara.windows:window-title window) (clara:thread-name thread) (clara:thread-alive-p thread)))
+  ;; it opened with what is installed, and asked nobody
+  (check '(0 (("base" "0.1"))) (list (asked-count) (clara.parker:installed)))
+  (clara.windows:key-typed 18)                                  ; Ctrl-R asks the sources
   (check t (eventually (lambda () (= (asked-count) 2))))
   (clara.windows:key-typed clara.input:+end+)
   (clara.windows:key-typed 13)
@@ -33634,8 +34217,8 @@ needs now
   (clara.windows:key-typed 17)
   (check t (eventually (lambda () (not (clara:thread-alive-p thread)))))
   (check '(nil 0) (list (clara.windows:windows) (wrong-pixels))))
-;; With no source named it asks nobody, lists what is installed, and says
-;; in its last row why that is all.
+;; With no source named it still opens with what is installed, and its
+;; last row says which key asks the sources (issue #116). Nothing is asked.
 (parker-desk (published (list *lib*)) :tree (list (list "packages" (list (installed-tree *base*)))))
 (setq clara.parker:*sources* nil)
 (let* ((thread (clara.windows:launch "Parker"))
@@ -33645,8 +34228,9 @@ needs now
                                            (append (list (pad (clara.parker::heading) 80)
                                                          (list (pad " base             0.1      -        What the later library needs" 80)))
                                                    (loop repeat 11 collect (pad "" 80))
-                                                   (list (list (pad " no source is named, so only what is installed is listed: CLARA.PARKER:*SOURCES*"
+                                                   (list (list (pad " 1 package: Enter installs, Delete takes out, Ctrl-R asks again"
                                                                     80)))))))))
+  (check 0 (asked-count))
   (clara.windows:key-typed 17)
   (check t (eventually (lambda () (not (clara:thread-alive-p thread)))))
   (check '(0 nil) (list (asked-count) (clara.windows:windows))))
@@ -33669,7 +34253,12 @@ needs now
       (check (list (list name) t t)
              (list (mapcar #'clara.parker::entry-name entries)
                    (<= 1 (length (clara.parker::entry-about (car entries))) 44)
-                   (equal (sort (mapcar #'car (clara.parker::entry-files (car entries))) #'string<) (sort (copy-list files) #'string<)))))))
+                   (equal (sort (mapcar #'car (clara.parker::entry-files (car entries))) #'string<) (sort (copy-list files) #'string<))))
+      ;; quicklisp says in its "package" file that it needs asdf 3.3.7 or newer; the floor rides in on the
+      ;; index that tools/release.py lays out, read by the same ENTRY-LINE as any line (issue #120).
+      (when (string= name "quicklisp")
+        (check '(("asdf") (("asdf" . "3.3.7")))
+               (list (clara.parker::entry-needs (car entries)) (clara.parker::entry-leasts (car entries))))))))
 ;; Quicklisp (packages/quicklisp, issue #358). The package has no copy of
 ;; Quicklisp, so these tests have a quickstart file and a client of their
 ;; own, which are as small as they can be. The web server of these tests
@@ -35667,6 +36256,14 @@ text</textarea> <button>Press <b>me</b></button>" :width 700)))
                            (loop for i below 16 always (= 0 (clara.unsafe:memory-8 (+ page i)))))))
               (check '((nil t) (nil t))
                      (list (dropped #x50000000) (dropped (clara.net::connection-limit connection)))))
+            ;; a piece that arrives after the close begins, when the connection is frozen, is not taken, and
+            ;; its frame still gets zeros before the connection is forgotten (issue #737)
+            (setf (clara.net::connection-frozen connection) t)
+            (clara.unsafe:string-memory "p2-after-close" page)
+            (check '(nil t)
+                   (list (clara.net::take-piece connection 0 page 16)
+                         (loop for i below 16 always (= 0 (clara.unsafe:memory-8 (+ page i))))))
+            (setf (clara.net::connection-frozen connection) nil)
             (clara.unsafe:free-memory page 1))
           ;; a line that was read gets zeros also while the line behind it waits to be read
           (write-line "PRIVMSG #a :p2-first-reply" stream)

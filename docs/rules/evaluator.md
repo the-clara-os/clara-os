@@ -27,6 +27,11 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
 - **A cache of the compiler keeps only names of COMMON-LISP.** A cache that keeps objects of the compiler
   keeps their symbols, and with them the functions and values of a package that is gone. The native
   self-test counts the pieces of code and finds it (`shared-names`, `*names-made*`).
+- **A cache of the other undeletable packages gives nothing back (issue #739).** Sharing the vectors whose
+  names are all of KEYWORD, COMMON-LISP-USER, CLARA or CLARA.UNSAFE keeps no gone symbol, but the heap in
+  use at a first prompt is 5,689 KiB either way. The 9 KiB that the share of every package would reclaim is
+  in the names of deletable packages, which a cache keeps alive after they are gone. Only a hook that empties
+  the cache on DELETE-PACKAGE, in lisp/boot.lisp, could reclaim it safely.
 - **A new special form in `eval.c` gets a converter in `*special-forms*` and a generator, with the same
   count of parts.** The host tests hold the two tables against each other.
 - **The texts go through four rounds at such a boot.** First the evaluator runs them. Then the compiler

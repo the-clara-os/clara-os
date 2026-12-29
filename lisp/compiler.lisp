@@ -1619,6 +1619,18 @@
 ;; package COMMON-LISP come here. That package is never gone, so this
 ;; keeps no symbol that would go otherwise, and no function or value of
 ;; one. A table of all the names would also cost more than it gives back.
+;;
+;; Issue #739 asked whether other packages could share here too. A cache of
+;; the packages that DELETE-PACKAGE cannot delete (COMMON-LISP, KEYWORD,
+;; COMMON-LISP-USER, CLARA, CLARA.UNSAFE) would keep no symbol of a package
+;; that is gone, and stays inside this file, but it gives back nothing: the
+;; heap in use at a first prompt was 5,689 KiB both ways. The 9 KiB that the
+;; share of every package would give back (51 KiB against 42 KiB) is in the
+;; names of deletable packages, such as CLARA.WINDOWS. A cache of those
+;; keeps their symbols, functions and values after DELETE-PACKAGE, as the
+;; native self-test showed. Only a hook that empties this cache on
+;; DELETE-PACKAGE (in lisp/boot.lisp, not here) could give it back safely.
+;; So this stays as it is.
 (defvar *names-made* (make-array 512 :initial-element nil))
 (defvar *names-package* (find-package "COMMON-LISP"))
 

@@ -1,0 +1,17 @@
+> (cl:in-package "COMMON-LISP-USER")
+#<PACKAGE "COMMON-LISP-USER">
+> (list clara.net::*card* (clara.parker:installed))                     ; no network card, and nothing installed
+(NIL NIL)
+> (setq clara.parker:*sources* (list (list "2:/" "{{key}}")))           ; a source that is a directory of the second volume
+(("2:/" "{{key}}"))
+> (clara.parker:available)                                              ; read from the volume, held against its signature
+(("asdf" "3.3.7" "ASDF 3.3.7, to build and load systems") ("quicklisp" "1.0.0" "Quicklisp, to fetch and load libraries") ("sun" "1.0.0" "The sun of ClaraOS over its horizon"))
+> (clara.parker:install "sun")
+parker: sun 1.0.0 is installed, with the application Sun
+("sun")
+> (clara.parker:installed)
+(("sun" "1.0.0"))
+> (setq clara.parker:*sources* (list (list "2:/" "00000000000000000000000000000000000000000000000000000000000000ff")))
+(("2:/" "00000000000000000000000000000000000000000000000000000000000000ff"))
+> (handler-case (clara.parker:available) (error (c) (princ-to-string c))) ; a source with a wrong key is refused
+"the index at 2:/ is not signed with the key that the source is named with: nothing of it is believed"

@@ -1,4 +1,29 @@
 > (setq clara.listener:*record* nil)
 NIL
-> (list (+ 40 2) (cl::%collect-every 0))
+> (defun spin-sum () (write-line "summing now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 10)))) (setq s (+ s i) i (+ i 1)))))
+SPIN-SUM
+> (list (+ 40 2) (cl::%collect-every 1))
 (42 0)
+> (let ((clara.listener:*debugger* t)) (spin-sum)) ; CONTINUE in the debugger, with a collection at each safe point (#741)
+summing now
+^W ^summing now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(SPIN-SUM)
+^A (setf (car on) nil)
+0] (setf (car on) nil)
+NIL
+^A continue
+0] continue
+(T T)
+> (cl::%collect-every 0)
+1

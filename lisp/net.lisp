@@ -187,6 +187,11 @@
 ;; True while a frame goes out that carries bytes of a secret which a connection keeps, also in the
 ;; thread of the card, which has the global value of *SECRET*.
 (defvar *secret-frame* nil)
+;; A test may bind this to a function, so that it learns where the plain bytes of a secret send lay: the
+;; page that SAY of lisp/tls.lisp and WRITE-TEXT fill with the bytes and free when they return. It gets
+;; the address and the count of bytes, never the bytes, so the test can look at that page once it is free
+;; and see that no plain bytes stay (issue #736). NIL by default, so it costs one test and holds nothing.
+(defvar *said-plain* nil)
 
 ;; Zeros over BYTES bytes of memory at ADDRESS.
 (defun wipe-memory (address bytes)
@@ -2389,6 +2394,8 @@
            (say-bytes connection memory bytes nil))
       (when *secret*
         (wipe-memory memory bytes))
+      (when *said-plain*
+        (funcall *said-plain* memory bytes))
       (clara.unsafe:free-memory memory pages))
     (unless (eq (connection-state connection) :open)
       (gone connection))

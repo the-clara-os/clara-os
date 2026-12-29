@@ -26,17 +26,23 @@
  * A sum on integers of a hundred thousand digits takes seconds, and one on
  * a million of them minutes (Julio's issue #518). The loops that take that
  * long look up once for every row of pieces: has Ctrl-C been typed where
- * the thread reads, or has the thread been told to stop (given_up)? Then
- * the sum gives up, as it does when the heap is full, and what it made so
- * far is garbage. It is no safe point: nothing is collected, since a sum
- * holds objects that nothing else knows of. The other threads have their
- * turn there all the same, when a tick has gone by and one of them waits
- * (lisp_break_point, eval.c; issue #533), and whichever of them has made
- * so much that a collection cannot wait (lisp_heap_safe_point, heap.c)
- * waits until the sum has the runtime back. So
- * nothing that a sum reads may be something that another thread can
- * change: an integer never changes, and what the sum makes for itself
- * nobody else has seen.
+ * the thread reads, or has the thread been told to stop (given_up)? For a
+ * stop, the sum gives up, as it does when the heap is full, and what it
+ * made so far is garbage. For Ctrl-C, the keyboard interrupt calls Lisp and
+ * the debugger offers CONTINUE to go on from the row (lisp_break_point,
+ * eval.c; issue #742). That is safe because the long product
+ * (lisp_integer_multiply) and the long division (lisp_integer_divide) put
+ * their integers and their result on the value stack first, where the
+ * collector finds them: a collection during that call frees none of them,
+ * and no object ever moves, so the pieces that the sum reads stay where
+ * they are. The other threads have their turn there all the same, when a
+ * tick has gone by and one of them waits (issue #533); no collection runs
+ * in them while a sum is away (lisp_heap_hold, heap.c), and whichever of
+ * them has made so much that a collection cannot wait waits until the sum
+ * has the runtime back, so a Ctrl-C there offers ABORT only. So nothing
+ * that a sum reads may be something that another thread can change: an
+ * integer never changes, and what the sum makes for itself nobody else has
+ * seen.
  *
  * The digits of an integer look up before they make room as well. The
  * printer comes to every integer of a list, and to each of them twice,
@@ -48,11 +54,14 @@
 
 #define NIL LISP_NIL
 
-/* Between two rows of a long sum: 1 when the sum is not to go on. The
- * look is at one word for as long as nothing waits to be looked at. */
-static int given_up(void)
+/* Between two rows of a long sum: 1 when the sum is not to go on. The look
+ * is at one word for as long as nothing waits to be looked at. ASK 1 where
+ * the caller put its objects on the value stack, so Ctrl-C may call Lisp
+ * and the debugger offers CONTINUE (lisp_break_point, eval.c; issue
+ * #742); 0 where it holds them in C only, and Ctrl-C offers ABORT only. */
+static int given_up(int ask)
 {
-    return lisp_attention && !lisp_break_point();
+    return lisp_attention && !lisp_break_point(ask);
 }
 
 /* An integer as its size and its sign, whichever kind it is: the size of a
@@ -248,6 +257,7 @@ lisp lisp_integer_multiply(lisp a, lisp b)
     struct whole x, y;
     struct lisp_bignum *r;
     int64_t n;
+    lisp *base, result;
 
     if (lisp_is_fixnum(a) && lisp_is_fixnum(b) && !__builtin_mul_overflow((int64_t)a, lisp_fixnum_value(b), &n))
         return (lisp)n;
@@ -258,13 +268,24 @@ lisp lisp_integer_multiply(lisp a, lisp b)
     r = room_for(x.used + y.used);
     if (!r)
         return NIL;
+    /* The two integers and the result go where the collector finds them, on the value stack, so that
+     * Ctrl-C at a row can call Lisp and a collection is safe (issue #742). No object moves, so the pieces
+     * that x, y and r point at stay put across a collection. Early in the start, before the value stack is
+     * set up (lisp_stack is NULL), there is no keyboard and nothing to root: the sum runs as it did. */
+    base = lisp_stack();
+    if (base && (!lisp_push(a) || !lisp_push(b) || !lisp_push((lisp)(uintptr_t)r | LISP_TAG_OBJECT))) {
+        lisp_stack_drop(base);
+        return NIL;
+    }
     for (uint64_t i = 0; i < x.used; i++) {
         uint64_t carry = 0, by = x.piece[i];
 
         if (!by)
             continue;
-        if (given_up())
+        if (given_up(base != NULL)) {
+            lisp_stack_drop(base);
             return NIL;
+        }
         for (uint64_t j = 0; j < y.used; j++) {
             carry += by * y.piece[j] + r->piece[i + j];
             r->piece[i + j] = (uint32_t)carry;
@@ -272,7 +293,9 @@ lisp lisp_integer_multiply(lisp a, lisp b)
         }
         r->piece[i + y.used] = (uint32_t)carry;
     }
-    return made(r, x.used + y.used, x.negative != y.negative);
+    result = made(r, x.used + y.used, x.negative != y.negative);
+    lisp_stack_drop(base);
+    return result;
 }
 
 /* A size divided by one piece, in place: the quotient is where the size
@@ -299,13 +322,13 @@ static uint32_t divide_by_piece(uint32_t *piece, uint64_t used, uint32_t by)
  * divisor times the guess is taken away, and put back once when that was
  * too much. The quotient has m - n + 1 pieces, and what is left over is in
  * the dividend's lowest n, still moved up. Says 0 when it gave up. */
-static int divide_sizes(uint32_t *quotient, uint32_t *u, uint64_t m, const uint32_t *v, uint64_t n)
+static int divide_sizes(uint32_t *quotient, uint32_t *u, uint64_t m, const uint32_t *v, uint64_t n, int ask)
 {
     for (uint64_t j = m - n + 1; j-- > 0;) {
         uint64_t top = (uint64_t)u[j + n] << 32 | u[j + n - 1];
         uint64_t guess = top / v[n - 1], rest = top % v[n - 1], carry = 0, borrow = 0, piece;
 
-        if (given_up())
+        if (given_up(ask))
             return 0;
         while (guess >> 32 || guess * v[n - 2] > (rest << 32 | u[j + n - 2])) {
             guess--;
@@ -391,6 +414,7 @@ int lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainde
             rest = lisp_fixnum(x.negative ? -(int64_t)left : (int64_t)left);
         } else {
             unsigned bits = (unsigned)__builtin_clz(y.piece[y.used - 1]);
+            lisp *base;
 
             q = room_for(x.used - y.used + 1);
             u = q ? room_for(x.used + 1) : NULL;
@@ -399,8 +423,20 @@ int lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainde
                 return 0;
             move_up(u->piece, x.piece, x.used, bits);
             move_up(v->piece, y.piece, y.used, bits);
-            if (!divide_sizes(q->piece, u->piece, x.used, v->piece, y.used))
+            /* The two integers and the scratch go where the collector finds them, on the value stack, so
+             * that Ctrl-C at a row can call Lisp and a collection is safe (issue #742). No object moves.
+             * Before the value stack is set up (lisp_stack is NULL), there is nothing to root. */
+            base = lisp_stack();
+            if (base && (!lisp_push(a) || !lisp_push(b) || !lisp_push((lisp)(uintptr_t)q | LISP_TAG_OBJECT) ||
+                         !lisp_push((lisp)(uintptr_t)u | LISP_TAG_OBJECT) ||
+                         !lisp_push((lisp)(uintptr_t)v | LISP_TAG_OBJECT))) {
+                lisp_stack_drop(base);
                 return 0;
+            }
+            if (!divide_sizes(q->piece, u->piece, x.used, v->piece, y.used, base != NULL)) {
+                lisp_stack_drop(base);
+                return 0;
+            }
             if (bits) /* what is left over, moved down again */
                 for (uint64_t i = 0; i < y.used; i++)
                     u->piece[i] = u->piece[i] >> bits | u->piece[i + 1] << (32 - bits);
@@ -408,6 +444,7 @@ int lisp_integer_divide(lisp a, lisp b, int down, lisp *quotient, lisp *remainde
                 u->piece[i] = 0;
             whole = made(q, x.used - y.used + 1, x.negative != y.negative);
             rest = made(u, y.used, x.negative);
+            lisp_stack_drop(base);
         }
         if (down && rest != lisp_fixnum(0) && (lisp_integer_sign(rest) < 0) != (lisp_integer_sign(b) < 0)) {
             whole = lisp_integer_subtract(whole, lisp_fixnum(1));
@@ -713,7 +750,7 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
     while (i < length) {
         uint64_t scale = 1, carry = 0;
 
-        if (given_up())
+        if (given_up(0))
             return NIL;
         for (; i < length && scale * base <= 0xffffffffULL; i++) {
             carry = carry * base + (digits[i] <= '9' ? digits[i] - '0' : (digits[i] | 0x20u) - 'a' + 10u);
@@ -764,7 +801,7 @@ static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bign
     while (2u << bits <= base)
         bits++; /* a digit says that many bits at the least */
     room = w.used * 32 / bits + 1;
-    if (given_up()) /* before there is room for anything: a thread on its way out makes nothing */
+    if (given_up(0)) /* before there is room for anything: a thread on its way out makes nothing */
         return NIL;
     rest = room_for(w.used);
     if (!rest)
@@ -778,7 +815,7 @@ static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bign
     memcpy(rest->piece, w.piece, w.used * sizeof w.piece[0]);
     used = w.used;
     while (used) {
-        if (given_up()) {
+        if (given_up(0)) {
             lisp_give_back(text);
             lisp_give_back(rest);
             return NIL;

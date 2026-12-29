@@ -64,6 +64,8 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
     tools/trial.txt). Each has the disk of another system beside its own.
   - aarch64-network: it fetches a signed release of another system by HTTPS from a web server on this
     computer, and upgrades to it (tools/network.txt).
+  - aarch64-packages: it installs each package of `packages/` from the same server, launches each of its
+    applications, and takes it out (build/packages.txt, made by `site/build.py --packages`, issue #119).
   - manual and manual-again: the boots for the user manual. They get what the manual shows of the prompt.
   - aarch64-volumes: a machine with two volumes (tools/volumes.txt).
   - x86_64-objects: the object system, in the world that the first x86_64 session saved (tools/objects.txt).
@@ -86,6 +88,12 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   the kernel of the last build.
 - **The session of aarch64-volumes runs on the disk of the first boot.** So a planted error in
   lisp/boot.lisp needs a new first boot before aarch64-volumes can find it (issue #723).
+- **The aarch64-packages boot types a made session, build/packages.txt (issue #119).** `python3 -I
+  site/build.py --packages build/packages.txt` writes it from `packages/`, the way `--sessions` writes the
+  manual's. For each package, in an order where a needed package comes first, it installs the package,
+  launches each of its applications, and at the end takes them out in reverse. The answers follow from each
+  file `package`, so a package that you add to `packages/` gets the boot with no hand-editing. The boot
+  reuses the aarch64-network server and its test root, so it asks no host outside this computer.
 
 ## The parts of `make test` and the Makefile
 
@@ -147,6 +155,16 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   runs them among the processor's.
 - **In tools/stress.txt, define and translate a function before `(cl::%collect-every 1)`.** Under a
   collection at each safe point, the DEFUN of `stress-sum` took 25 s and its translation 39 s (issue #725).
+- **tools/stress.txt runs CONTINUE after Ctrl-C in one function, `quick-stress-sum` (code for the
+  processor).** Two functions cost the boot more under the collection at each safe point (issue #750). The
+  machine's code is still stressed by the evaluator half.
+- **The evaluator half (tools/stress-evaluator.txt) tests CONTINUE in the debugger under the collection at
+  each safe point.** One such entry adds about 27 s on this Mac, under the 60 s that a step may add (issue
+  #741). The compiled half tests CONTINUE through a handler, which is quicker. The evaluator half has the
+  most room, so the debugger entry goes there.
+- **tools/boottest.sh writes a time at each entry of a session to build/times-<name>.txt.** The seconds are
+  counted from the kernel's first read. It is how to see where a long boot spends its seconds, entry by
+  entry (issue #750).
 - **The first form of tools/stress.txt tells the listener to record nothing (`clara.listener:*record*`).** A
   form that goes into `/home/defined.lisp` with a collection at every safe point takes twenty seconds on an
   emulated machine, and a minute on CI.
@@ -253,10 +271,28 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **tools/resumed.txt has no `^K`.** The second boot of each machine starts in the window manager.
 - **Send one pointer step at a time and wait for it (`pointer-at`, `until`, in tools/session.txt).** QEMU
   sends a button through another device than a mouse move, each with its own thread.
+- **`until` is 400 turns of `clara:wait-event` on `clara.input:pointer-changed`, 50 ms each, so about 20 s
+  (tools/session.txt).** At a kernel `pointer-changed` carries 0 signals at rest and 2 at most after quick
+  pointer moves, because QEMU joins pointer moves into few events. So the turns do not run out early, and the
+  20 s stands (a trial of #749 measured this). A NEVER is a window that did not reach its state in 20 s, not
+  turns spent on pending signals.
+- **The `pasted` and `followed` entries say what they saw when a wait ends with NEVER (tools/session.txt,
+  issue #749).** `waited` keeps `(FOLLOWED OK)` for a boot that passes, and on NEVER adds the wait in ms, the
+  first cells of the row by `cell-char`, and the cursor's columns, so a CI log says why. The cause of the
+  rare FOLLOWED NEVER is not found; #749 stays open.
+- **A session that stops a thread in a window waits for the thread to end, not for the window to close.** A
+  debugger window closes as its thread leaves, in the UNWIND-PROTECT of `window-debugger`, so the window can
+  be gone while `clara:thread-alive-p` is still true. `(until (not (clara:thread-alive-p ...)))`, as the #728
+  entries do, and read the window count after (tools/session.txt, issue #751).
 - **The session first moves the pointer into the corner.** The screens differ: 1280 by 800 on x86_64 and 800
   by 600 on AArch64.
 - **A line that a session waits for must be the only one with its text.** That is why a word in a list
   tells those lines apart.
+- **A name that tools/session.txt defines reaches each later boot of that disk.** The work kept as text
+  loads the definition again. A helper `seen` of the first session made `defclass` fail in
+  tools/objects.txt, which has an accessor `seen` (issue #749, 2026-12-28). Before you add a DEFUN, a
+  DEFMACRO or a DEFVAR to a session, `grep` the name in `tools/*.txt`. Run the boots of that disk too, not
+  only the first boot.
 - **A line typed into any window of a session goes into the history.** tools/resumed.txt and
   tools/upgrade.txt check that history. The `0` that tools/session.txt types in a debugger window has an
   entry after it that takes the line out again (issue #454).
@@ -669,6 +705,11 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **A test with random floats is the same kind of trap.** FORMAT.E.26 writes 20 such floats with `~E`. It
   failed in approximately one run in three from 0.0.249 to 0.0.263 (issue #635). To find the failure rate of
   such a test, run its body 300 times in the program from one state of RANDOM.
+- **A test that fails on an unlucky draw is drawn again, three draws at most (rt.lisp, `attempt`,
+  `flaky-draw-p`, issue #748).** ENCODE-UNIVERSAL-TIME.1 draws a day and a time zone before 1900 began in
+  Greenwich about once in seventy runs, which the language refuses. The redraw is narrow: it fires only for
+  the exact words of that error, so a real failure still fails. Add a test to `flaky-draw-p` only for a draw
+  that the language is right to refuse, never to hide a defect.
 - **A test that fills the heap no longer needs a guard in `run`.** Eight tests ended with a
   STORAGE-CONDITION until 0.0.258, because SUBTYPEP filled the heap (issue #490). Until 0.0.286 the kernel
   refused each long object after a full heap, until the next collection. So the next tests did not get the

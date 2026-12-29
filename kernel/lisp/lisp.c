@@ -334,6 +334,13 @@ static const struct {
     { "a\xc2\xa0", "|A\xc2\xa0|" },
     { "a\xc2\xb2", "|A\xc2\xb2|" },
     { "a\xc2\xa9", "A\xc2\xa9" },
+    /* a name with a digit and a sign or a point and a letter above U+00FF that has a case gets bars, as a
+       name that SBCL takes for a number by its count: a capital N with a tilde, a capital A with an inverted
+       breve, a capital B with a line below. A Han character has no case, so a digit and it get none (#734) */
+    { "0\xc3\x91", "|0\xc3\x91|" },
+    { ".0\xc8\x82", "|.0\xc8\x82|" },
+    { "+\xe1\xb8\x86" "0", "|+\xe1\xb8\x86" "0|" },
+    { "0\xe4\xb8\xad", "0\xe4\xb8\xad" },
     /* above U+00FF, a name with a character that the normal form NFKC changes gets bars, as SBCL writes it (issue
        #685): the ligature IJ, the long s, the ligature fi, a subscript w that Unicode 17 does not have yet, and
        U+2FA1D, the last of the table. A capital A with a macron, a capital L with a caron between two ranges of the

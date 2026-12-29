@@ -1433,6 +1433,8 @@
                (clara.net::wipe-memory (+ (session-page session) +out+) (+ bytes 22)))))
       (when clara.net:*secret*
         (clara.net::wipe-memory page bytes))
+      (when clara.net::*said-plain*
+        (funcall clara.net::*said-plain* page bytes))
       (clara.unsafe:free-memory page 1))))
 
 ;; A stream read the first TAKEN bytes of the decrypted text

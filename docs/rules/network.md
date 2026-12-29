@@ -67,6 +67,10 @@ section "The network" of `DESIGN.md` has the decisions.
   zeros over its record and the plain bytes, and the connection over its bytes when the other side has them
   (`secret` of the connection, issue #703). The program still overwrites its own strings. Violet's `send`
   binds it, and no other caller does.
+- **`*said-plain*` lets a test learn where the plain bytes of a secret send lay.** `say` of lisp/tls.lisp
+  and `write-text` call it with the address and byte count of the page they fill and free, when it is not
+  NIL (issue #736). It holds only the address, never the bytes, and NIL costs one test. A boot binds it to
+  look at the freed page and see that no plain bytes stay (tools/network.txt, the entries of #719).
 - **A new path that sends bytes of the out memory of a connection binds `*secret-frame*`.** `pump` and
   `again` do so, or the frame of a secret is not noted in `card-hushed` (issue #718).
 - **A path that hands a packet of the machine itself on binds `*secret-frame*` from the entry.** `take` does

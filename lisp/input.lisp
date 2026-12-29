@@ -793,3 +793,12 @@
   (when (null *inputs*)
     (format t "input: no keyboard and no mouse that has a driver here: the serial port is where to type~%"))
   *inputs*)
+
+;; The console (lisp/console.lisp) is loaded before this file and knows no
+;; CLARA.INPUT. It echoes a line for itself at the first prompt, where the
+;; arrows move the cursor and bring back lines (issues #318, #167, #147), so
+;; this hands it the codes of the keys that type no character and the bits
+;; that Ctrl and Alt add.
+(clara.console::provide-keys :left +left+ :right +right+ :up +up+ :down +down+
+                            :home +home+ :end +end+ :page-up +page-up+ :page-down +page-down+
+                            :control +control+ :alt +alt+)

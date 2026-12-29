@@ -49,6 +49,9 @@
 ;; (Julio's issue #215).
 (defvar *order-heading* "The list under Applications")
 
+;; The heading of the part that lists the sources of packages (issue #746).
+(defvar *sources-heading* "Package sources")
+
 ;; What the window lists, from its first row down: each heading of the
 ;; lines of Settings, a string, in the order in which its first line was
 ;; defined, with its lines under it; and last the heading of the
@@ -69,6 +72,13 @@
       (setq found (cons (cons :application name) found)))
     (dolist (name (clara.windows:commands))
       (setq found (cons (cons :command name) found)))
+    ;; The sources of packages, under their own heading at the end (issue
+    ;; #746): a line for each source of CLARA.PARKER:*SOURCES*, so the count
+    ;; follows the list, and a line to add one.
+    (setq found (cons *sources-heading* found))
+    (dotimes (i (length clara.parker:*sources*))
+      (setq found (cons (cons :source i) found)))
+    (setq found (cons (list :add-source) found))
     (reverse found)))
 
 (defun setting-p (line)
@@ -79,9 +89,72 @@
 (defun pickable-p (line)
   (or (setting-p line) (consp line)))
 
-;; A setting that takes a text, and not one of a few values.
+;;; The sources of packages (Julio's issue #746)
+;;;
+;;; CLARA.PARKER:*SOURCES* is a list of sources, each an address and a key.
+;;; Settings lists a line for each one, under the heading "Package sources"
+;;; at the end of the window, and a line to add a source. A source line is
+;;; (:source . number), the number into the list, and the add line is
+;;; (:add-source). A line is edited as a line of a text is (TEXT-P, ASK,
+;;; ANSWER-KEY, TEXT-OF): Enter opens the last row with the address and the
+;;; key as one text, with a space between them, and Enter there sets or
+;;; adds the source. Delete takes the picked source out. A change writes
+;;; /home/settings.lisp (CLARA.WINDOWS::KEEP), and *SOURCES* goes across an
+;;; upgrade, because it is in CLARA.SYSTEM::*SETTINGS* (issue #117).
+
+(defvar *sources-heading* "Package sources")
+
+(defun source-line-p (line) (and (consp line) (eq (car line) :source)))
+(defun add-source-line-p (line) (and (consp line) (eq (car line) :add-source)))
+
+;; A name of the launcher's list, which Ctrl with an arrow moves.
+(defun name-line-p (line) (and (consp line) (member (car line) '(:application :command))))
+
+;; A source as the one text that its line shows and is edited as: its
+;; address and its key, with a space between them.
+(defun source-words (source)
+  (if (and (consp source) (stringp (first source)))
+      (concatenate 'string (first source) " " (if (stringp (second source)) (second source) ""))
+      (format nil "~S" source)))
+
+;; That text back as a source, (address key); or an error that says why
+;; not. The checks are Parker's own (lisp/parker.lisp, ASK), so a source
+;; that Settings takes is one that Parker fetches from: a web server whose
+;; address begins with https://, or a directory of a volume, such as
+;; 2:/packages/ (issue #113). An address that begins with http:// is refused.
+(defun source-of (text)
+  (let* ((text (clara.system::trimmed text))
+         (space (position #\Space text))
+         (address (if space (subseq text 0 space) text))
+         (key (clara.system::trimmed (if space (subseq text space) ""))))
+    (cond ((= (length address) 0)
+           (error "a source is the address of a directory and the public half of a key, with a space between them"))
+          ((and (not (clara.net::secure-address-p address)) (clara.system::starts-with "http://" address))
+           (error "~A does not begin with https://: packages are fetched over a connection that is kept closed, and over no other" address))
+          ((not (and (= (length key) 64) (every (lambda (digit) (digit-char-p digit 16)) key)))
+           (error "a source is named with the public half of a key, 64 digits in base sixteen, and ~S is not that" key))
+          (t (list address key)))))
+
+;; The source of that number is replaced, or added when NUMBER is the
+;; count. ATTEMPT calls CLARA.WINDOWS::KEEP after it, which writes
+;; /home/settings.lisp.
+(defun set-source (number source)
+  (setq clara.parker:*sources*
+        (append (subseq clara.parker:*sources* 0 number)
+                (list source)
+                (nthcdr (1+ number) clara.parker:*sources*))))
+
+(defun remove-source (number)
+  (setq clara.parker:*sources*
+        (append (subseq clara.parker:*sources* 0 number)
+                (nthcdr (1+ number) clara.parker:*sources*))))
+
+;; A setting that takes a text, and not one of a few values; and a line of
+;; a package source, which is edited the same way.
 (defun text-p (line)
-  (and (setting-p line) (clara.windows::setting-read line) t))
+  (or (and (setting-p line) (clara.windows::setting-read line) t)
+      (source-line-p line)
+      (add-source-line-p line)))
 
 ;;; A step from one value to the next
 
@@ -182,6 +255,12 @@
 (defun row-text (panel line)
   (cond ((stringp line)
          (concatenate 'string " " line))
+        ((source-line-p line)
+         (concatenate 'string (subseq *blank* 0 +name+)
+                      (fit-text (source-words (nth (cdr line) clara.parker:*sources*))
+                                (- (panel-columns panel) +name+))))
+        ((add-source-line-p line)
+         (concatenate 'string (subseq *blank* 0 +name+) "(add a source)"))
         ((consp line)
          (concatenate 'string (fit (concatenate 'string (subseq *blank* 0 +name+) (cdr line)) +back+)
                       "  " (if (eq (car line) :application) "an application" "a command")))
@@ -212,6 +291,10 @@
           ((setting-p line)
            (concatenate 'string (written (clara.windows::setting-variable line)) ": "
                         (clara.windows::setting-note line)))
+          ((source-line-p line)
+           "clara.parker:*sources*: Enter edits this source, Delete takes it out")
+          ((add-source-line-p line)
+           "clara.parker:*sources*: Enter adds a source, an address and a key")
           ((consp line)
            (concatenate 'string (if (eq (car line) :application) "an application" "a command")
                         ": Ctrl with the arrow up or down moves it"))
@@ -339,31 +422,40 @@
 ;; picked.
 (defun shift (panel up)
   (let ((line (nth (panel-picked panel) (panel-lines panel))))
-    (when (consp line)
+    (when (name-line-p line)
       (attempt panel (lambda ()
                        (if up
                            (clara.windows:move-up (cdr line) (car line))
                            (clara.windows:move-down (cdr line) (car line)))))
       (refresh panel))))
 
-;; The text that a line of a text begins with when it is asked for.
+;; The text that a line of a text begins with when it is asked for. A
+;; source line begins with its address and its key, and the add line with
+;; nothing.
 (defun text-of (line value)
-  (cond ((clara.windows::setting-text line) (funcall (clara.windows::setting-text line) value))
+  (cond ((source-line-p line) (source-words (nth (cdr line) clara.parker:*sources*)))
+        ((add-source-line-p line) "")
+        ((clara.windows::setting-text line) (funcall (clara.windows::setting-text line) value))
         ((null value) "")
         ((stringp value) value)
         (t (format nil "~S" value))))
 
 ;; Enter on a line of a text: the status row asks for it, beginning with
 ;; what the variable holds. The file of an application whose variable it
-;; is gets loaded first.
+;; is gets loaded first. A source line and the add line of the package
+;; sources are asked for the same way (issue #746), with no file to load.
 (defun ask (panel line)
   (setf (panel-message panel)
         (handler-case
             (progn
-              (when (and (clara.windows::setting-application line) (null (clara.windows::setting-symbol line)))
-                (clara.windows:load-application (clara.windows::setting-application line)))
-              (setf (panel-asking panel) line
-                    (panel-answer panel) (text-of line (clara.windows::setting-now line)))
+              (cond ((or (source-line-p line) (add-source-line-p line))
+                     (setf (panel-asking panel) line
+                           (panel-answer panel) (text-of line nil)))
+                    (t
+                     (when (and (clara.windows::setting-application line) (null (clara.windows::setting-symbol line)))
+                       (clara.windows:load-application (clara.windows::setting-application line)))
+                     (setf (panel-asking panel) line
+                           (panel-answer panel) (text-of line (clara.windows::setting-now line)))))
               nil)
           (error (condition)
             (format nil "~A" condition)))))
@@ -375,8 +467,13 @@
   (let ((line (panel-asking panel)) (answer (panel-answer panel)))
     (cond ((or (= code 10) (= code 13))
            (setf (panel-asking panel) nil)
-           (attempt panel (lambda ()
-                            (clara.windows::setting-set line (funcall (clara.windows::setting-read line) answer)))))
+           (cond ((source-line-p line)
+                  (attempt panel (lambda () (set-source (cdr line) (source-of answer)))))
+                 ((add-source-line-p line)
+                  (attempt panel (lambda () (set-source (length clara.parker:*sources*) (source-of answer)))))
+                 (t
+                  (attempt panel (lambda ()
+                                   (clara.windows::setting-set line (funcall (clara.windows::setting-read line) answer)))))))
           ((or (= code 27) (= code 3))
            (setf (panel-asking panel) nil))
           ((or (= code 8) (= code 127))
@@ -399,8 +496,11 @@
              (line (nth picked (panel-lines panel)))
              (plain (clara.input:plain-arrow code)))
         (setf (panel-message panel) nil)
-        (cond ((and (consp line) (= code (logior clara.input:+control+ clara.input:+up+))) (shift panel t))
-              ((and (consp line) (= code (logior clara.input:+control+ clara.input:+down+))) (shift panel nil))
+        (cond ((and (name-line-p line) (= code (logior clara.input:+control+ clara.input:+up+))) (shift panel t))
+              ((and (name-line-p line) (= code (logior clara.input:+control+ clara.input:+down+))) (shift panel nil))
+              ((and (= code 127) (source-line-p line)) ; Delete takes a source out (issue #746)
+               (attempt panel (lambda () (remove-source (cdr line))))
+               (pick panel picked t))
               ((= plain clara.input:+up+) (pick panel (1- picked) t))
               ((= plain clara.input:+down+) (pick panel (1+ picked) nil))
               ((= plain clara.input:+page-up+) (pick panel (- picked (1- (panel-rows panel))) nil))

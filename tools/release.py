@@ -24,8 +24,9 @@ files and a file "package" that says what it is:
 
     package sun 1.0.0                 its name, which is the directory's, and its version
     about The sun, in a window        what it is, in a line of 44 characters at the most
-    system 0.0.52                     the oldest ClaraOS that it is for; this line and the next three are as many as are wanted
+    system 0.0.52                     the oldest ClaraOS that it is for; this line and the next ones are as many as are wanted
     needs another                     a package that is installed with it
+    oldest another 2.0                the oldest version of a needed package that will do; an older Parker passes over it
     load disc.lisp                    a file that is loaded when it is installed, and into every world after that
     application sun.lisp Sun          a name for the launcher's list, and the file that defines the application
 
@@ -220,7 +221,7 @@ def described(directory, name):
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", first[2]) or len(first[2]) > 24:
         wrong("%s is no version: numbers with dots between them" % first[2])
     said = {"about": 0}
-    needs, titles = [], []
+    needs, titles, leasts = [], [], {}
     for line in lines[1:]:
         word, _, rest = line.partition(" ")
         if word == "about":
@@ -232,16 +233,28 @@ def described(directory, name):
             pass
         elif word == "needs" and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", rest) and rest != name and rest not in needs:
             needs.append(rest)
+        elif word == "oldest":
+            parts = rest.split(" ")
+            if len(parts) == 2 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", parts[0]) and parts[0] != name \
+                    and re.fullmatch(r"[0-9]+(\.[0-9]+)*", parts[1]) and len(parts[1]) <= 24 and parts[0] not in leasts:
+                leasts[parts[0]] = parts[1]
+            else:
+                wrong("\"%s\" is no line of a package: \"oldest <name> <version>\" names a package and the oldest "
+                      "version of it that will do, each name once and no package its own" % line)
         elif word == "load" and rest in files:
             pass
         elif word == "application" and rest.partition(" ")[0] in files and 0 < len(rest.partition(" ")[2]) <= 40 \
                 and not rest.partition(" ")[2].startswith(" ") and rest.partition(" ")[2].lower() not in titles:
             titles.append(rest.partition(" ")[2].lower())
         else:
-            wrong("\"%s\" is no line of a package: about, system, needs, load and application are, each with what it "
-                  "names, and a file that is named is one of the directory's" % line)
+            wrong("\"%s\" is no line of a package: about, system, needs, oldest, load and application are, each with "
+                  "what it names, and a file that is named is one of the directory's" % line)
     if said["about"] != 1:
         wrong("it has to say what the package is, once: \"about ...\"")
+    for nm, version in leasts.items():
+        if nm not in needs:
+            wrong("\"oldest %s %s\" names a package that no \"needs\" line names: a floor is for a needed "
+                  "package, so write \"needs %s\" too" % (nm, version, nm))
     return lines, files
 
 

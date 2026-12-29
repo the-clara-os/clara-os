@@ -106,8 +106,9 @@ scratch=build/scratch-$name.img
 boot=build/boot-$name.img
 wav=build/sound-$name.wav
 packets=build/packets-$name.pcap
+times=build/times-$name.txt
 mkdir -p build
-rm -f "$shot" "$sock" "$keys" "$orders" "$answers" "$heard" "$asked" "$typing".* "$scratch" "$wav" "$packets"
+rm -f "$shot" "$sock" "$keys" "$orders" "$answers" "$heard" "$asked" "$typing".* "$scratch" "$wav" "$packets" "$times"
 
 # What the machine plays goes into a file, at the pace that its card plays
 # at, so that the file has the numbers that the machine sent and no others.
@@ -354,6 +355,13 @@ type_part() {
     fi
     [ ! -f "$typing.$part.monitor" ] || cat "$typing.$part.monitor" >&4
     [ ! -f "$typing.$part" ] || cat "$typing.$part" >&3
+    # A time at each entry, to see where a long boot spends its seconds: the
+    # seconds since the kernel began to read, and the start of what this part
+    # types (a control character of a step, such as Ctrl-C, left out).
+    mark=
+    [ ! -f "$typing.$part" ] || mark=$(LC_ALL=C tr -d '\001\003\004\r\n' < "$typing.$part" | cut -c1-72)
+    [ -n "$mark" ] || { [ ! -f "$typing.$part.after" ] || mark="(after: $(head -n1 "$typing.$part.after" | cut -c1-60))"; }
+    printf '%6ss\tpart %s\t%s\n' "$((i / 4))" "$part" "$mark" >> "$times"
     part=$((part + 1))
 }
 

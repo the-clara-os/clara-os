@@ -255,6 +255,24 @@ T
             (list (apply #'still-holds "p2-secure-word" (list :tls page 8192) (card-pages connection))
                   (loop for i below 40 always (= 0 (clara.unsafe:memory-8 (+ page clara.tls::+out+ i)))))))) ; and the record is zeros
 (":irc.test 001 hush :Welcome to the IRC server of the rig, hush" "PING :rig" T ":echo!e@rig PRIVMSG #rig :you said: p2-secure-word" (NIL T))
+> (clara.net:with-connection (stream "releases.test" {{irc-plain}})       ; the freed page of the plain bytes:
+    (write-line "NICK hush" stream)                                      ; *SAID-PLAIN* notes where WRITE-TEXT
+    (write-line "USER hush 0 * :hush" stream)                            ; put them, and the page is zeros once
+    (let ((pages nil))                                                   ; the call frees it (issue #736)
+      (list (read-line stream) (read-line stream)
+            (let ((clara.net::*said-plain* (lambda (address bytes) (push (list :said address bytes) pages))))
+              (let ((clara.net:*secret* t)) (write-line "PRIVMSG #rig :p2-freed-word" stream)) t)
+            (read-line stream) (and (consp pages) t) (apply #'still-holds "p2-freed-word" pages))))
+(":irc.test 001 hush :Welcome to the IRC server of the rig, hush" "PING :rig" T ":echo!e@rig PRIVMSG #rig :you said: p2-freed-word" T NIL)
+> (clara.net:with-connection (stream "releases.test" {{irc}} :secure t)   ; the freed page of the plain bytes of
+    (write-line "NICK hush" stream)                                      ; a TLS send: SAY of lisp/tls.lisp fills
+    (write-line "USER hush 0 * :hush" stream)                            ; it for each piece of WRITE-SECURE, and
+    (let ((pages nil))                                                   ; it is zeros once the call frees it (#736)
+      (list (read-line stream) (read-line stream)
+            (let ((clara.net::*said-plain* (lambda (address bytes) (push (list :said address bytes) pages))))
+              (let ((clara.net:*secret* t)) (write-line "PRIVMSG #rig :p2-freed-secure" stream)) t)
+            (read-line stream) (and (consp pages) t) (apply #'still-holds "p2-freed-secure" pages))))
+(":irc.test 001 hush :Welcome to the IRC server of the rig, hush" "PING :rig" T ":echo!e@rig PRIVMSG #rig :you said: p2-freed-secure" T NIL)
 > (clara.windows:load-application "Violet")
 "Violet"
 > (progn
@@ -335,7 +353,7 @@ net: this machine is 10.0.2.15 on its network, 10.0.2.2 is the way out, 10.0.2.3
 net: by IPv6 it is fec0::5054:ff:fe12:3456, fe80::2 is the way out
 (("{{version}}-other/" "clara.image") "10.0.2.15")
 > (list (clara.parker:installed) (clara.windows:applications) (fboundp 'sun:disc) clara.parker:*sources*)
-((("sun" "9.0.0")) ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Sun") T (("https://claraos.org/packages/" "2c67792528bac0b3570bb966e176e9b60ee04bfa0084ce50676db6cd8fca8dc6")))
+((("sun" "9.0.0")) ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Sun") T (("https://releases.test:{{secure}}/newer/" "{{key}}")))
 > (list (clara.parker:uninstall "sun") (clara.parker:installed) (clara.fat:names "/packages/") (find-package "SUN") (clara.windows:applications))
 parker: sun 9.0.0 is no longer installed
 ("sun" NIL NIL NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker"))
