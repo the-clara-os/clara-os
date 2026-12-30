@@ -3,6 +3,7 @@
 
 usage: python3 -I site/build.py [out-dir]      (default: build/site)
        python3 -I site/build.py --sessions <dir>
+       python3 -I site/build.py --packages <file>
 
 The pages are site/index.html, site/manual.html, the user manual, and
 site/milestones.html, the list of every version, with their {{...}} marks
@@ -261,6 +262,39 @@ def sessions(manual):
                         ("^A " + html.unescape(re.sub(r"<[^>]+>", "", answer.group(1)))).rstrip())
                 out["again" if which else "first"].append(html.unescape(re.sub(r"<[^>]+>", "", line)))
     return out
+
+
+def check_lines(manual):
+    """Every form line of a <pre> block of the manual must be 84 characters
+    at most, because a box shows that much of a line. A form line is one you
+    type at the prompt: a line that begins with the prompt "> ", or a line
+    that continues such a form with two spaces. A line that the kernel or a
+    tool prints is not a form you type, so the build leaves it alone: you
+    cannot break it without changing what the machine showed. The build
+    stops and names each form line that is too long, measured with the HTML
+    tags taken out and each entity as one character."""
+    problems = []
+    for block in re.finditer(r'(?m)^<pre( class="session( again)?")?>(.*?)</pre>', manual, flags=re.S):
+        ids = re.findall(r'id="([^"]+)"', manual[:block.start()])
+        where = f'under id "{ids[-1]}"' if ids else "before the first id"
+        base = manual.count("\n", 0, block.start())
+        form = False
+        for n, line in enumerate(block.group(3).split("\n"), 1):
+            text = html.unescape(re.sub(r"<[^>]+>", "", line))
+            if text.strip() == "Ctrl-C":
+                continue
+            if text.startswith("> "):
+                form = True
+            elif text.startswith("  ") and form:
+                pass
+            else:
+                form = False
+                continue
+            if len(text) > 84:
+                problems.append(f"the form line {base + n} of the block {where} has {len(text)} characters:\n    {text}")
+    if problems:
+        sys.exit("site/build.py: the manual has form lines longer than 84 characters. Break each one, because a box\n"
+                 "  shows only that much. A form that goes on has two spaces before its next line:\n  " + "\n  ".join(problems))
 
 
 def milestones(roadmap):
@@ -528,6 +562,139 @@ def pieces_html(items):
     return "\n    ".join(out)
 
 
+PACKAGES_REPO = "https://github.com/the-clara-os/clara-os/tree/main/packages"
+
+
+def packages_list():
+    """The packages of packages/ as HTML, built from the repository so the
+    page cannot fall behind what Parker installs (issue #118). Each package
+    shows its name, its version, what it is, the oldest ClaraOS it is for,
+    the packages it needs, the applications it brings, and a link to its
+    files in the repository. The lines of a file "package" are what
+    lisp/parker.lisp and tools/release.py (described) read."""
+    base = os.path.join(ROOT, "packages")
+    names = sorted(name for name in os.listdir(base)
+                   if os.path.isdir(os.path.join(base, name)) and not name.startswith("."))
+    out = ['<div class="packages">']
+    for name in names:
+        package = parse_package(name)
+        rows = []
+        if package["system"]:
+            rows.append(("For", f"ClaraOS {html.escape(package['system'])} and newer"))
+        if package["needs"]:
+            rows.append(("Needs", ", ".join(html.escape(need) for need in package["needs"])))
+        if package["applications"]:
+            rows.append(("Applications", ", ".join(html.escape(title) for title in package["applications"])))
+        rows.append(("Files", f'<a href="{PACKAGES_REPO}/{name}">{", ".join(html.escape(f) for f in package["files"])}</a>'))
+        table = "".join(f"<tr><th>{label}</th><td>{value}</td></tr>" for label, value in rows)
+        out.append(f'<div class="package"><h3>{html.escape(name)} <span class="version">{html.escape(package["version"])}</span></h3>'
+                   f'<p>{html.escape(package["about"])}</p><table><tbody>{table}</tbody></table></div>')
+    out.append("</div>")
+    return "\n    ".join(out)
+
+
+def parse_package(name):
+    """The file "package" of a package as a dict, and its files. The lines
+    are what lisp/parker.lisp and tools/release.py (described) read."""
+    directory = os.path.join(ROOT, "packages", name)
+    files = sorted(entry for entry in os.listdir(directory)
+                   if entry != "package" and not entry.startswith("."))
+    lines = read("packages", name, "package").rstrip("\n").split("\n")
+    first = lines[0].split(" ") if lines else []
+    if len(first) != 3 or first[0] != "package" or first[1] != name:
+        sys.exit(f"site/build.py: packages/{name}/package does not begin with \"package {name} <version>\"")
+    package = {"name": name, "version": first[2], "about": "", "system": None,
+               "needs": [], "applications": [], "files": files}
+    for line in lines[1:]:
+        word, _, rest = line.partition(" ")
+        if word == "about":
+            package["about"] = rest
+        elif word == "system":
+            package["system"] = rest
+        elif word == "needs":
+            package["needs"].append(rest)
+        elif word == "application":
+            package["applications"].append(rest.partition(" ")[2])
+    return package
+
+
+def all_packages():
+    """Every package of packages/, in the order of their names."""
+    base = os.path.join(ROOT, "packages")
+    names = sorted(name for name in os.listdir(base)
+                   if os.path.isdir(os.path.join(base, name)) and not name.startswith("."))
+    return [parse_package(name) for name in names]
+
+
+def ordered_packages(packages):
+    """The packages so that each comes after the ones it needs, so that a
+    needed package is installed first and a machine never installs one with
+    its dependency missing."""
+    done, order, pending = set(), [], list(packages)
+    while pending:
+        ready = [p for p in pending if all(need in done for need in p["needs"])]
+        if not ready:                      # a ring of dependencies: take the rest as they are
+            order.extend(pending)
+            break
+        for package in ready:
+            order.append(package)
+            done.add(package["name"])
+            pending.remove(package)
+    return order
+
+
+def installed_words(package):
+    """What parker says when it installs a package (INSTALLED-LINE in
+    lisp/parker.lisp): the name, the version, and the applications."""
+    titles = package["applications"]
+    head = f"{package['name']} {package['version']} is installed"
+    if len(titles) == 1:
+        return f"{head}, with the application {titles[0]}"
+    if len(titles) > 1:
+        return f"{head}, with the applications {', '.join(titles)}"
+    return head
+
+
+def packages_session():
+    """A session for tools/boottest.sh that installs each package of
+    packages/ from the test's web server, launches each of its
+    applications, and takes it out, with the answers from its file "package"
+    (issue #119). The build makes it, so a package that somebody adds to
+    packages/ gets this test with no hand-editing. It runs on the server of
+    the aarch64-network machine, and asks no host outside this computer."""
+    order = ordered_packages(all_packages())
+    out = ['> (list (clara.net:station) (clara.net:address))',
+           'net: this machine is 10.0.2.15 on its network, 10.0.2.2 is the way out, 10.0.2.3 knows names',
+           'net: by IPv6 it is fec0::5054:ff:fe12:3456, fe80::2 is the way out',
+           '("52:54:00:12:34:56" "10.0.2.15")',
+           '> (setq clara.net:*name-server* "10.0.2.2" clara.net:*name-port* {{port}})',
+           '{{port}}',
+           '> (length (let ((clara.fat:*volume* (second (clara.fat:volumes)))) (clara.tls:trust "/root.pem")))',
+           '1',
+           '> (clara.net:fetch-text "https://releases.test:{{secure}}/latest")',
+           'tls: this system trusts {{roots}} certificates to say who a machine is',
+           '"{{version}}-other',
+           '"',
+           '> (length (setq clara.parker:*sources* (list (list "https://releases.test:{{secure}}/packages/" "{{key}}"))))',
+           '1',
+           '> (clara.windows:start)',
+           'T']
+    for package in order:
+        out.append(f'> (clara.parker:install "{package["name"]}")')
+        out.append(f'parker: {installed_words(package)}')
+        out.append(f'("{package["name"]}")')
+    for package in order:
+        for title in package["applications"]:
+            out.append(f'> (list (clara:threadp (clara.windows:launch "{title}")) '
+                       f'(and (member "{title}" (clara.windows:applications) :test #\'string=) t))')
+            out.append('(T T)')
+    for package in reversed(order):
+        out.append(f'> (clara.parker:uninstall "{package["name"]}")')
+        out.append(f'parker: {package["name"]} {package["version"]} is no longer installed')
+        out.append(f'"{package["name"]}"')
+    return "\n".join(out) + "\n"
+
+
 def main():
     manual = read("site", "manual.html")
     if sys.argv[1:2] == ["--screenshot"] and len(sys.argv) == 4:
@@ -541,9 +708,15 @@ def main():
             with open(os.path.join(sys.argv[2], f"manual-{name}.txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
         return
+    if sys.argv[1:2] == ["--packages"] and len(sys.argv) == 3:
+        with open(sys.argv[2], "w", encoding="utf-8") as f:
+            f.write(packages_session())
+        return
     check_names(manual)
+    check_lines(manual)
     index = read("site", "index.html")
-    pages = {"index.html": index, "manual.html": manual, "milestones.html": read("site", "milestones.html")}
+    pages = {"index.html": index, "manual.html": manual, "milestones.html": read("site", "milestones.html"),
+             "packages.html": read("site", "packages.html")}
     for name, page in pages.items():
         check_anchors(name, page, pages)
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "site")
@@ -589,6 +762,7 @@ def main():
         "latest": f"{done[-1][0]}, {done[-1][1]}",
         "roadmap": roadmap_html(groups),
         "since": pieces_html(since),
+        "packages": packages_list(),
     }
     values["style"] = re.search(r"<style>\n(.*?)</style>", index, flags=re.S).group(1)
     os.makedirs(out, exist_ok=True)

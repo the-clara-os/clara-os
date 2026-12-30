@@ -2645,3 +2645,10 @@
           (format t "windows: the window manager has the screen again, as it had when the world was saved~%")
           (format t "windows: this world was saved with the window manager running, and this machine has no screen~%")))
     (running-p)))
+
+;; The console (lisp/console.lisp) is loaded before this file and knows no
+;; CLARA.WINDOWS. It types what was copied last at Ctrl-V, at the first
+;; prompt and once the window manager has gone (issue #163), and Ctrl-K and
+;; Ctrl-W there copy as they do in a window (issue #318), so this hands it
+;; the clipboard to read and to set.
+(clara.console::provide-clipboard #'clipboard (lambda (text) (setf (clipboard) text)))

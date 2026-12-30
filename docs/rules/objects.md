@@ -116,6 +116,11 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   #453).** The debugger then offers ABORT and no CONTINUE. Thus a Ctrl-C in a REPL window stops in the
   debugger. A test that presses it waits until the form runs, and leaves the debugger with `top`. Else the
   form binds `clara.listener:*debugger*` to NIL, as `calm` does in tools/resumed.txt.
+- **A Ctrl-C at a long product or division offers CONTINUE now (issue #742).** `lisp_integer_multiply` and
+  `lisp_integer_divide` put their integers and their result on the value stack and pass ASK 1 to
+  `lisp_break_point` (eval.c), so the keyboard interrupt calls Lisp there and a collection is safe: no object
+  moves. The reader, the printer and a thread that waits in `attend` for another thread's sum pass ASK 0 and
+  offer ABORT only. `(long-product)` in tools/resumed.txt shows the CONTINUE restart.
 - **A thread of the system is made with `clara::%own-thread`, not `clara:make-thread`.** `thread-start` gives
   no debugger window to a thread with that mark. Only a program's `clara:make-thread`, `launch` and
   `run-command` make threads without it (issue #454).
@@ -140,6 +145,26 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 - **Debugger commands are in `*commands*`, and `*help*` names each.** A host test holds `*help*` to that. A
   new command can begin like the name of a restart. A prefix that both can mean is then ambiguous. The manual
   says which prefixes are enough (`c` for CONTINUE, `abort`).
+- **`step`, `next` and `out` step from one safe point to the next (issue #740).** A safe point is a call of
+  a function in Lisp and a jump backwards. `step` stops at the next one, whatever the call; `next` stops at
+  the next one of the frame that is looked at, over its calls; `out` goes on until the frame returns, and
+  shows the values. They work at the granularity of the calls that `g_call` has, the compiled ones, as
+  `return` and `restart-frame` do.
+- **A step needs the restart CONTINUE to go on (issue #740).** Ctrl-C and BREAK offer one, a plain error does
+  not. `step-on` (lisp/listener.lisp) looks for one and says so when there is none, then calls `cl::%step`
+  with the mode and the frame and invokes CONTINUE. The substrate brings the thread back at the safe point
+  that stops the step, through `CLARA::%STEPPED` (lisp/boot.lisp), as Ctrl-C comes back through
+  `CLARA::%INTERRUPTED`.
+- **The step stops in no resume function (issue #740).** `step` descends into a called function, but the
+  path back from the debugger (BREAK, `%GIVE-UP`, `%STEPPED`, `%INTERRUPTED`) has safe points of its own as
+  it returns by CONTINUE. `step_resuming` (vm.c) keeps the step out of those four, and `g_step_from` keeps it
+  out of the debugger's own frame. Without both, `step` stepped the resume and never reached the callee, and
+  `calls` (which cuts the chain at BREAK) showed the caller. The set is the one that `calls` leaves out.
+- **The step costs a plain call nothing (issue #740).** A thread that does not step sets nothing and looks at
+  nothing new: the safe points already look at `lisp_attention`, which `cl::%step` sets. So `out` stays at the
+  safe points too: it stops at the first safe point after the frame returns, in the caller, and does not show
+  the values the frame returned. Showing them needs a look at every return, which the path of a plain call
+  cannot pay.
 - **The debugger under SBCL (`to-debugger`, `debugged`).** lisp/host/clara.lisp puts `to-debugger` into
   `sb-ext:*invoke-debugger-hook*`. It does what INVOKE-DEBUGGER does here: the function in `*DEBUGGER-HOOK*`,
   then the debugger, then SBCL's own, which ends a script. SBCL calls that function with the variable bound to

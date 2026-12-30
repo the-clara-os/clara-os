@@ -566,6 +566,57 @@ static const uint32_t nfkc_changes[][2] = {
     { 0x1FBF0, 0x1FBF9 }, { 0x2F800, 0x2FA1D },
 };
 
+/* The letters beyond ASCII that have an upper or a lower case, as ranges
+ * from the first to the last, in order (issue #734). The first is U+00C0,
+ * a capital A with a grave accent. SBCL counts such a letter as a number
+ * marker in a name that could be a number, as in |0Ñ|, where this printer
+ * wrote none. A letter with no case, such as a Han character, is not here:
+ * SBCL counts it as no marker, and leaves 0中 without bars. This printer
+ * makes a capital of a letter of ASCII only (issue #205), so a small
+ * letter here still reads back as itself, and as_sbcl_counts asks this
+ * table only for a name that could be a number. tools/cased.py makes the
+ * table from SBCL. */
+/* 2806 cased letters beyond ASCII in 145 ranges, by tools/cased.py and SBCL 2.6.10 */
+static const uint32_t cased_letters[][2] = {
+    { 0xC0, 0xD6 }, { 0xD8, 0xDE }, { 0xE0, 0xF6 }, { 0xF8, 0x12F },
+    { 0x132, 0x137 }, { 0x139, 0x148 }, { 0x14A, 0x17E }, { 0x180, 0x18C },
+    { 0x18E, 0x1A9 }, { 0x1AC, 0x1B9 }, { 0x1BC, 0x1BD }, { 0x1BF, 0x1BF },
+    { 0x1C4, 0x1C4 }, { 0x1C6, 0x1C7 }, { 0x1C9, 0x1CA }, { 0x1CC, 0x1EF },
+    { 0x1F1, 0x1F1 }, { 0x1F3, 0x220 }, { 0x222, 0x233 }, { 0x23A, 0x254 },
+    { 0x256, 0x257 }, { 0x259, 0x259 }, { 0x25B, 0x25C }, { 0x260, 0x261 },
+    { 0x263, 0x266 }, { 0x268, 0x26C }, { 0x26F, 0x26F }, { 0x271, 0x272 },
+    { 0x275, 0x275 }, { 0x277, 0x277 }, { 0x27C, 0x27D }, { 0x280, 0x280 },
+    { 0x282, 0x283 }, { 0x287, 0x28C }, { 0x292, 0x292 }, { 0x29D, 0x29E },
+    { 0x370, 0x373 }, { 0x376, 0x377 }, { 0x37B, 0x37D }, { 0x37F, 0x37F },
+    { 0x386, 0x386 }, { 0x388, 0x38A }, { 0x38C, 0x38C }, { 0x38E, 0x38F },
+    { 0x391, 0x3A1 }, { 0x3A3, 0x3AF }, { 0x3B1, 0x3C1 }, { 0x3C3, 0x3CF },
+    { 0x3D7, 0x3EF }, { 0x3F2, 0x3F3 }, { 0x3F7, 0x3FB }, { 0x3FD, 0x481 },
+    { 0x48A, 0x52F }, { 0x531, 0x556 }, { 0x561, 0x586 }, { 0x10A0, 0x10C5 },
+    { 0x10C7, 0x10C7 }, { 0x10CD, 0x10CD }, { 0x10D0, 0x10FA }, { 0x10FD, 0x10FF },
+    { 0x13A0, 0x13F5 }, { 0x13F8, 0x13FD }, { 0x1C89, 0x1C8A }, { 0x1C90, 0x1CBA },
+    { 0x1CBD, 0x1CBF }, { 0x1D79, 0x1D79 }, { 0x1D7D, 0x1D7D }, { 0x1D8E, 0x1D8E },
+    { 0x1E00, 0x1E95 }, { 0x1EA0, 0x1F15 }, { 0x1F18, 0x1F1D }, { 0x1F20, 0x1F45 },
+    { 0x1F48, 0x1F4D }, { 0x1F51, 0x1F51 }, { 0x1F53, 0x1F53 }, { 0x1F55, 0x1F55 },
+    { 0x1F57, 0x1F57 }, { 0x1F59, 0x1F59 }, { 0x1F5B, 0x1F5B }, { 0x1F5D, 0x1F5D },
+    { 0x1F5F, 0x1F7D }, { 0x1FB0, 0x1FB1 }, { 0x1FB8, 0x1FBB }, { 0x1FC8, 0x1FCB },
+    { 0x1FD0, 0x1FD1 }, { 0x1FD8, 0x1FDB }, { 0x1FE0, 0x1FE1 }, { 0x1FE5, 0x1FE5 },
+    { 0x1FE8, 0x1FEC }, { 0x1FF8, 0x1FFB }, { 0x2132, 0x2132 }, { 0x214E, 0x214E },
+    { 0x2183, 0x2184 }, { 0x2C00, 0x2C70 }, { 0x2C72, 0x2C73 }, { 0x2C75, 0x2C76 },
+    { 0x2C7E, 0x2CE3 }, { 0x2CEB, 0x2CEE }, { 0x2CF2, 0x2CF3 }, { 0x2D00, 0x2D25 },
+    { 0x2D27, 0x2D27 }, { 0x2D2D, 0x2D2D }, { 0xA640, 0xA66D }, { 0xA680, 0xA69B },
+    { 0xA722, 0xA72F }, { 0xA732, 0xA76F }, { 0xA779, 0xA787 }, { 0xA78B, 0xA78D },
+    { 0xA790, 0xA794 }, { 0xA796, 0xA7AE }, { 0xA7B0, 0xA7DD }, { 0xA7E2, 0xA7E2 },
+    { 0xA7F5, 0xA7F6 }, { 0xAB4B, 0xAB4C }, { 0xAB53, 0xAB53 }, { 0xAB6C, 0xAB6D },
+    { 0xAB70, 0xABBF }, { 0xFF21, 0xFF3A }, { 0xFF41, 0xFF5A }, { 0x10400, 0x1044F },
+    { 0x104B0, 0x104D3 }, { 0x104D8, 0x104FB }, { 0x10570, 0x1057A }, { 0x1057C, 0x1058A },
+    { 0x1058C, 0x10592 }, { 0x10594, 0x10595 }, { 0x10597, 0x105A1 }, { 0x105A3, 0x105B1 },
+    { 0x105B3, 0x105B9 }, { 0x105BB, 0x105BC }, { 0x10C80, 0x10CB2 }, { 0x10CC0, 0x10CF2 },
+    { 0x10D50, 0x10D65 }, { 0x10D70, 0x10D85 }, { 0x118A0, 0x118DF }, { 0x16E40, 0x16E7F },
+    { 0x16EA0, 0x16EB8 }, { 0x16EBB, 0x16ED3 }, { 0x1DF40, 0x1DF41 }, { 0x1DF48, 0x1DF4B },
+    { 0x1DF4D, 0x1DF4E }, { 0x1DF51, 0x1DF52 }, { 0x1DF68, 0x1DF6F }, { 0x1DF72, 0x1DF7F },
+    { 0x1E900, 0x1E943 },
+};
+
 /* SBCL writes bars around a name that NFKC changes, also when each of its
  * characters stays as it is alone (issues #700 and #720): an E and U+0301
  * become one character, and the marks U+0301 and U+0323 change places, in
@@ -1026,6 +1077,14 @@ static int changed_by_nfkc(uint32_t c)
     return in_ranges(nfkc_changes, sizeof nfkc_changes / sizeof nfkc_changes[0], c);
 }
 
+/* Whether c beyond ASCII has a case, by cased_letters: SBCL counts such a
+ * letter as a number marker (issue #734). The letters of ASCII have their
+ * own two cases in as_sbcl_counts, so this answers for the rest. */
+static int cased_letter(uint32_t c)
+{
+    return c > 0x7f && in_ranges(cased_letters, sizeof cased_letters / sizeof cased_letters[0], c);
+}
+
 static int joins_under_nfkc(uint32_t c)
 {
     return in_ranges(nfkc_joins, sizeof nfkc_joins / sizeof nfkc_joins[0], c);
@@ -1218,10 +1277,12 @@ static int needs_bars(const uint32_t *s, uint64_t length, enum lisp_letters lett
  * digit do not end the count there, as they do in the standard's rule:
  * +.AF5S and .+SA2 get bars. This function is that table, state for state.
  * It answers 1 for a name that SBCL takes for a number by its count. A
- * character that the table has no word for ends the count with 0: the
- * caller has looked at each such character before. The one exception is
- * a ^ or a _ after a letter that is a digit in a base above 10: SBCL
- * writes bars there, and so does this function.
+ * letter counts as a number marker: a letter of ASCII, and a letter above
+ * U+00FF that cased_letter names, which SBCL counts as well, so that 0Ñ
+ * gets bars (issue #734). A character that the table has no word for ends
+ * the count with 0: the caller has looked at each such character before.
+ * The one exception is a ^ or a _ after a letter that is a digit in a base
+ * above 10: SBCL writes bars there, and so does this function.
  *
  * The caller asks the standard's rule first, in base 10 and in the base
  * of the printer, and this table after it. In base 10 the answer is
@@ -1237,7 +1298,11 @@ static int as_sbcl_counts(const uint32_t *s, uint64_t length, enum lisp_letters 
     for (uint64_t i = 0; i < length; i++) {
         uint32_t c = s[i];
         int capital = c >= 'A' && c <= 'Z', small = c >= 'a' && c <= 'z';
-        int letter = letters == LISP_UPCASE ? capital : letters == LISP_DOWNCASE ? small : capital || small;
+        /* A letter above U+00FF counts whatever the readtable's case: SBCL takes a capital for a marker
+           under :UPCASE, and a small one reads back as itself here, where the printer writes none of its own
+           case (issue #734, issue #205). */
+        int letter = (letters == LISP_UPCASE ? capital : letters == LISP_DOWNCASE ? small : capital || small) ||
+                     cased_letter(c);
         unsigned weight = c >= '0' && c <= '9' ? c - '0' : capital ? c - 'A' + 10 : small ? c - 'a' + 10 : 99;
         int digit = weight < base, number = c >= '0' && c <= '9', other = is_one_of(c, "!@$%&*=~[]{}?<>");
         int sign = c == '+' || c == '-', extension = c == '^' || c == '_', dot = c == '.', slash = c == '/';

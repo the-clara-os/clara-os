@@ -73,6 +73,16 @@
 ;; is the one that it is taken from.
 (defvar *sources* (list (list "https://claraos.org/packages/" clara.system:*release-key*)))
 
+;; A source that a user adds is kept and goes across an upgrade (issue
+;; #117). *SOURCES* joins CLARA.SYSTEM::*SETTINGS*, the variables that the
+;; system keeps of what a user set, so /home/settings.lisp has it and CARRY
+;; takes it to the next system, as they do for CLARA.SYSTEM:*RELEASES*. The
+;; system file is loaded before this one, so this adds the variable with
+;; the value that the system comes with, which is the default of *SETTINGS*.
+(unless (assoc '*sources* clara.system::*settings*)
+  (setq clara.system::*settings*
+        (append clara.system::*settings* (list (cons '*sources* *sources*)))))
+
 ;; What a source says of a package, or the disk of one that is installed.
 (defstruct entry
   name          ; "hello"
@@ -80,6 +90,7 @@
   (about "")    ; a line of words
   system        ; the oldest ClaraOS that it is for, as "0.0.52", or NIL
   needs         ; the names of the packages that are installed with it
+  leasts        ; the oldest version of a needed package that will do: (name . version) each (issue #120)
   loads         ; the files that are loaded, in this order
   applications  ; what it has for the launcher's list: (name . file) each
   files         ; its files: (name bytes sum) each
@@ -94,7 +105,8 @@
   applications  ; the names that it put into the launcher's list
   features      ; what loading its files added to *FEATURES*,
   modules       ; to *MODULES*,
-  providers)    ; and to CLARA:*MODULE-PROVIDER-FUNCTIONS*
+  providers     ; and to CLARA:*MODULE-PROVIDER-FUNCTIONS*
+  definitions)  ; the functions, macros and variables that its files made outside its own packages (issue #114)
 
 (defun say (control &rest arguments)
   (fresh-line)
@@ -148,6 +160,13 @@
          (if (name-p (subseq line 6))
              (setf (entry-needs entry) (append (entry-needs entry) (list (subseq line 6))))
              (setf (entry-wrong entry) t)))
+        ;; "oldest <name> <version>": the oldest version of a needed package that will do. A Parker from
+        ;; before this one does not know the line and passes over it, and installs what a source has.
+        ((clara.system::starts-with "oldest " line)
+         (let ((fields (clara.system::words (subseq line 7) 1)))
+           (if (and (= (length fields) 2) (name-p (first fields)) (version-p (second fields)))
+               (setf (entry-leasts entry) (append (entry-leasts entry) (list (cons (first fields) (second fields)))))
+               (setf (entry-wrong entry) t))))
         ((clara.system::starts-with "load " line)
          (if (file-name-p (subseq line 5))
              (setf (entry-loads entry) (append (entry-loads entry) (list (subseq line 5))))
@@ -220,6 +239,31 @@
       (write-line line out))))
 
 ;;; What the sources have
+;;;
+;;; A source is the address of a directory. It is a web server reached over
+;;; HTTPS, or a directory of a volume of this machine, laid out the same way
+;;; (issue #113): a machine without a network installs from a disk that
+;;; somebody put into it, as it takes the system itself from one
+;;; (lisp/system.lisp, FROM-VOLUME). Either way the index is held against
+;;; its signature and every file against the index, so a disk is only
+;;; another road and not another set of rules about what is believed.
+
+;; Is the address of a source a directory of a volume, and not a web server?
+(defun volume-source-p (base)
+  (not (clara.net::secure-address-p base)))
+
+;; The bytes of a file of a source, from the web server or from the volume:
+;; (memory size pages), the caller's to give back.
+(defun source-fetch (base address &key limit)
+  (if (volume-source-p base)
+      (clara.system::on-volume ((clara.system:boot-volume)) (clara.fat:read-file address))
+      (clara.net:fetch address :limit limit)))
+
+;; The text of a file of a source, from the web server or from the volume.
+(defun source-fetch-text (base address &key limit)
+  (if (volume-source-p base)
+      (clara.system::on-volume ((clara.system:boot-volume)) (clara.fat:file-text address))
+      (clara.net:fetch-text address :limit limit)))
 
 ;; What a source says that it has: its index, fetched, and held against its
 ;; signature with the key that the source is named with. Without a key
@@ -228,12 +272,12 @@
   (unless (and (consp source) (stringp (first source)))
     (error "a source is the address of a directory and the public half of a key, two strings in a list, and ~S is not that" source))
   (let ((base (first source)) (key (second source)))
-    (unless (clara.net::secure-address-p base)
+    (when (and (not (clara.net::secure-address-p base)) (clara.system::starts-with "http://" base))
       (error "~A does not begin with https://: packages are fetched over a connection that is kept closed, and over no other" base))
     (unless (and (stringp key) (= (length key) 64))
       (error "the source ~A is named without the public half of a key, 64 digits: what it has could be held against nothing" base))
-    (let ((signature (clara.system::trimmed (clara.net:fetch-text (clara.system::at-address base "index.sig") :limit 4096))))
-      (multiple-value-bind (memory size pages) (clara.net:fetch (clara.system::at-address base "index") :limit 1048576)
+    (let ((signature (clara.system::trimmed (source-fetch-text base (clara.system::at-address base "index.sig") :limit 4096))))
+      (multiple-value-bind (memory size pages) (source-fetch base (clara.system::at-address base "index") :limit 1048576)
         (unwind-protect
              (progn
                (unless (clara.unsafe:ed25519 memory size signature key)
@@ -301,18 +345,56 @@
         (setq ordered (append ordered (list ready))
               left (remove ready left))))))
 
-;; What the disk has of the package of a name is no more: the file that
-;; says that it is installed first.
+;; Everything in the directory SUB of /packages is no more, the file that
+;; says that a package is installed first, then the rest, then the directory
+;; itself: a stop leaves a directory that says of no package that it is
+;; installed, never one that says so and lacks a file. The volume that names
+;; are looked up on is already the right one.
+(defun erase-tree (sub)
+  (let ((directory (concatenate 'string "/packages/" sub "/")))
+    (when (clara.system::there-p "/packages/" sub)
+      (when (clara.system::there-p directory "package")
+        (clara.fat:remove-file (concatenate 'string directory "package")))
+      (dolist (file (clara.fat:names directory))
+        (clara.fat:remove-file (concatenate 'string directory file)))
+      (clara.fat:remove-directory directory))))
+
+;; What the disk has of the package of a name is no more.
 (defun erase (name)
-  (let ((volume (clara.system:boot-volume)) (directory (place name)))
+  (let ((volume (clara.system:boot-volume)))
     (when volume
       (clara.system::on-volume (volume)
-        (when (clara.system::there-p "/packages/" name)
-          (when (clara.system::there-p directory "package")
-            (clara.fat:remove-file (concatenate 'string directory "package")))
-          (dolist (file (clara.fat:names directory))
-            (clara.fat:remove-file (concatenate 'string directory file)))
-          (clara.fat:remove-directory directory))))))
+        (erase-tree name)))))
+
+;; A directory beside a package's own, where a newer version's files are
+;; written and loaded before the older one's files go (issue #112). Its
+;; name ends in a character that NAME-P refuses, so ON-DISK never takes it
+;; for a package of its own.
+(defun staging (name)
+  (concatenate 'string name "+"))
+
+;; HAD is written into the directory SUB of /packages, every file, and the
+;; file "package" of ENTRY last: a stop before that last file leaves a
+;; directory that says of no package that it is installed. The volume is
+;; already the right one.
+(defun write-tree (sub had entry)
+  (let ((directory (concatenate 'string "/packages/" sub "/")))
+    (unless (clara.system::there-p "/" "packages")
+      (clara.fat:make-directory "/packages"))
+    (clara.fat:make-directory directory)
+    (dolist (one had)
+      (clara.fat:write-file (concatenate 'string directory (first one)) (second one) (third one)))
+    (clara.system::write-text (concatenate 'string directory "package") (entry-text entry))))
+
+;; The disk has room for the files of a package and a little over, or an
+;; error that gives both sizes. The volume is already the right one.
+(defun room-for (had name version)
+  (let ((needed 65536))
+    (dolist (one had)
+      (setq needed (+ needed (third one) 4096)))
+    (let ((free (clara.fat:free-bytes)))
+      (when (< free needed)
+        (error "the disk has ~D KiB free, and ~A ~A takes ~D" (floor free 1024) name version (floor needed 1024))))))
 
 ;;; What a world has
 
@@ -348,17 +430,135 @@
         clara:*module-provider-functions*
         (remove-if (lambda (provider) (member provider providers)) clara:*module-provider-functions*)))
 
+;; The symbols that COMMON-LISP-USER has of its own which have a function,
+;; and the ones which have a value, each in a table of its own: what that
+;; package has before the files of a package load (issue #114). A package's
+;; files load with COMMON-LISP-USER as *PACKAGE*, so what they define
+;; outside their own packages goes there. Only the symbols that the package
+;; has of its own are looked at, not the ones it borrows from another, and
+;; not the symbols of every package of the world: that keeps the look cheap
+;; on each of the many loads that a start and the tests do.
+(defmacro do-own-symbols ((symbol package) &body body)
+  (let ((more (gensym)) (found (gensym)) (home (gensym)) (pkg (gensym)))
+    `(let ((,pkg ,package))
+       (with-package-iterator (,found ,pkg :internal :external)
+         (loop
+           (multiple-value-bind (,more ,symbol ,home) (,found)
+             (declare (ignore ,home))
+             (unless ,more
+               (return))
+             (when (eq (symbol-package ,symbol) ,pkg)
+               ,@body)))))))
+
+(defun bound-now ()
+  (let ((functions (make-hash-table :test #'eq)) (values (make-hash-table :test #'eq)))
+    (do-own-symbols (symbol (find-package "COMMON-LISP-USER"))
+      (when (fboundp symbol) (setf (gethash symbol functions) t))
+      (when (boundp symbol) (setf (gethash symbol values) t)))
+    (cons functions values)))
+
+;; What the load of a package defined in COMMON-LISP-USER: a function or a
+;; macro, or a variable, that a symbol homed there did not have before BOUND
+;; said so. Each as (symbol :function function) or (symbol :variable value),
+;; so that UNLOAD can take it back, unless something has replaced it since.
+;; This is for what a file defines outside its own packages, which go with
+;; the package themselves (issue #114).
+(defun defined-outside (bound made)
+  (declare (ignore made))
+  (let ((functions (car bound)) (values (cdr bound)) (found nil))
+    (do-own-symbols (symbol (find-package "COMMON-LISP-USER"))
+      (when (and (fboundp symbol) (not (gethash symbol functions)))
+        (setq found (cons (list symbol :function (symbol-function symbol)) found)))
+      (when (and (boundp symbol) (not (keywordp symbol)) (not (gethash symbol values)))
+        (setq found (cons (list symbol :variable (symbol-value symbol)) found))))
+    found))
+
+;; The functions, macros and variables that a package made outside its own
+;; packages go with it, each unless something has put another in its place:
+;; a definition that replaced an older one stays (issue #114). A constant
+;; cannot be made unbound, so an error there is let pass.
+(defun take-back-definitions (definitions)
+  (dolist (one definitions)
+    (destructuring-bind (symbol kind object) one
+      (case kind
+        (:function (when (and (fboundp symbol) (eq (symbol-function symbol) object))
+                     (ignore-errors (fmakunbound symbol))))
+        (:variable (when (and (boundp symbol) (eql (symbol-value symbol) object))
+                     (ignore-errors (makunbound symbol))))))))
+
+;; What an install noted of COMMON-LISP-USER goes onto the disk beside the
+;; package, a line for each: its kind and the symbol's name. So a removal
+;; takes it back even when the world of the install is long gone, after a
+;; start that loaded the package made no record of it (issue #114).
+(defun definitions-text (definitions)
+  (with-output-to-string (out)
+    (dolist (one definitions)
+      (destructuring-bind (symbol kind object) one
+        (declare (ignore object))
+        (write-line (concatenate 'string (string-downcase (symbol-name kind)) " " (symbol-name symbol)) out)))))
+
+(defun write-defined (name definitions)
+  (when definitions
+    (clara.system::on-volume ((clara.system:boot-volume))
+      (clara.system::write-text (concatenate 'string "/packages/" name "/defined") (definitions-text definitions)))))
+
+;; What the file "defined" of a package names is taken back by name: each
+;; symbol of COMMON-LISP-USER that it names loses its function or its value,
+;; unless it is gone already. This is the record that a start cannot keep in
+;; the world, read at the removal, not at any load (issue #114).
+(defun take-back-disk-definitions (name)
+  (let ((volume (clara.system:boot-volume)) (users (find-package "COMMON-LISP-USER")))
+    (when volume
+      (clara.system::on-volume (volume)
+        (when (clara.system::there-p (concatenate 'string "/packages/" name "/") "defined")
+          (dolist (line (clara.system::lines (clara.fat:file-text (concatenate 'string "/packages/" name "/defined"))))
+            (let ((fields (clara.system::words line 1)))
+              (when (= (length fields) 2)
+                (let ((symbol (find-symbol (second fields) users)))
+                  (when symbol
+                    (cond ((string= (first fields) "function")
+                           (when (fboundp symbol) (ignore-errors (fmakunbound symbol))))
+                          ((string= (first fields) "variable")
+                           (when (and (boundp symbol) (not (keywordp symbol))) (ignore-errors (makunbound symbol)))))))))))))))
+
+;; A file of a package is read to its end, and nothing in it is evaluated:
+;; a file that cannot be read so is refused before the package is installed
+;; (issue #115). It is read as the launcher reads an application's file, as
+;; COMMON-LISP-USER and the standard's reader find it.
+(defun read-whole (name)
+  (let ((text (clara.fat:file-text name)) (*package* (find-package "COMMON-LISP-USER")))
+    (clara:with-standard-reader
+      (let ((start 0) (end (list 'end)))
+        (loop
+          (multiple-value-bind (form position) (read-from-string text nil end :start start)
+            (when (eq form end)
+              (return))
+            (setq start position)))))))
+
 ;; A package that the disk has comes into this world: its files that are to
 ;; be loaded are, in their order, and its applications are in the launcher's
 ;; list from then on, each with its file, which the launcher loads when the
 ;; application is first picked. The packages of the language that are there
 ;; afterwards and were not before are the package's, and so is what its
 ;; files added to *FEATURES*, to *MODULES* and to
-;; CLARA:*MODULE-PROVIDER-FUNCTIONS*; when a file fails, they go again,
-;; and nothing of the package is in the world.
-(defun bring (entry)
+;; CLARA:*MODULE-PROVIDER-FUNCTIONS*, and what they defined outside those
+;; packages (issue #114); when a file fails, they go again, and nothing of
+;; the package is in the world.
+;;
+;; FROM is where its files are read from. It is the package's own directory
+;; at a start, and a directory beside it while a newer version is loaded
+;; before the older one's files go (issue #112); either way the launcher is
+;; told where the files will be, which is the package's own directory.
+;;
+;; With VERIFY, an application's file is read to its end too, so that a file
+;; that cannot be read refuses the package as it is installed, and is not
+;; found only when it is picked (issue #115).
+(defun bring (entry &key (from (place (entry-name entry))) verify)
   (let ((before (list-all-packages)) (directory (place (entry-name entry))) (made nil) (done nil)
-        (features *features*) (modules *modules*) (providers clara:*module-provider-functions*))
+        (features *features*) (modules *modules*) (providers clara:*module-provider-functions*)
+        ;; an install looks for what the load defines outside its own packages, so that a later uninstall
+        ;; takes it back; a start follows the disk and takes nothing back, so it does not look (issue #114)
+        (bound (and verify (bound-now))) (outside nil))
     (dolist (application (entry-applications entry))
       (when (member (car application) (clara.windows:applications) :test #'string-equal)
         (error "the launcher's list has an application ~A already, which is not this package's" (car application))))
@@ -368,21 +568,27 @@
            ;; and as COMMON-LISP-USER and the standard's reader find them, whatever a prompt set (issue #510)
            (dolist (file (entry-loads entry))
              (let ((*package* (find-package "COMMON-LISP-USER")))
-               (clara:with-standard-reader (funcall *load* (concatenate 'string directory file)))))
+               (clara:with-standard-reader (funcall *load* (concatenate 'string from file)))))
+           (when verify
+             (dolist (application (entry-applications entry))
+               (read-whole (concatenate 'string from (cdr application)))))
            (setq done t))
       (setq made (remove-if (lambda (package) (member package before)) (list-all-packages))
             features (added *features* features)
             modules (added *modules* modules)
-            providers (added clara:*module-provider-functions* providers))
+            providers (added clara:*module-provider-functions* providers)
+            outside (and verify (defined-outside bound made)))
       (unless done
         (delete-packages (mapcar #'package-name made))
-        (take-back features modules providers)))
+        (take-back features modules providers)
+        (take-back-definitions outside)))
     (dolist (application (entry-applications entry))
       (clara.windows:install-application (car application) (concatenate 'string directory (cdr application))))
     (setq *loaded* (cons (make-loaded :name (entry-name entry) :version (entry-version entry)
                                       :packages (mapcar #'package-name made)
                                       :applications (mapcar #'car (entry-applications entry))
-                                      :features features :modules modules :providers providers)
+                                      :features features :modules modules :providers providers
+                                      :definitions outside)
                          *loaded*))
     entry))
 
@@ -406,6 +612,12 @@
          (let ((variable (clara.windows::setting-variable line)))
            (and (symbolp variable) (null (symbol-package variable))))))
       (take-back (loaded-features loaded) (loaded-modules loaded) (loaded-providers loaded))
+      ;; and the functions, macros and variables that its files made outside its own packages (issue #114):
+      ;; from the world's own record when this world made it at the install, or from the disk when a start
+      ;; loaded the package and made no record
+      (if (loaded-definitions loaded)
+          (take-back-definitions (loaded-definitions loaded))
+          (take-back-disk-definitions name))
       (setq *loaded* (remove loaded *loaded*)))))
 
 ;; The beginning of a text, for a line of the report: 84 characters of its
@@ -541,8 +753,8 @@
          (progn
            (dolist (file (entry-files entry))
              (multiple-value-bind (memory bytes pages)
-                 (clara.net:fetch (clara.system::at-address base (entry-name entry) "/" (entry-version entry) "/" (first file))
-                                  :limit (max 4096 (second file)))
+                 (source-fetch base (clara.system::at-address base (entry-name entry) "/" (entry-version entry) "/" (first file))
+                               :limit (max 4096 (second file)))
                (setq had (cons (list (first file) memory bytes pages) had))
                (unless (and (= bytes (second file)) (string= (clara.unsafe:sha-512 memory bytes) (third file)))
                  (error "the file ~A of ~A ~A is not what the index at ~A says it is" (first file) (entry-name entry)
@@ -556,38 +768,73 @@
   (dolist (one had)
     (clara.unsafe:free-memory (second one) (fourth one))))
 
-;; A package that a source has is on the disk: its files are fetched, all
-;; of them, before the disk is touched; then what this world and the disk
-;; have of an older one goes, its directory is made, its files are written,
-;; and the file that says that it is installed last. When the disk fails on
-;; the way, the world is brought into line with whatever it holds by then:
-;; the older one, when that is still whole, or nothing of the package.
-(defun take (entry base)
+;; The volume that a package goes on, or an error when the machine was not
+;; started from a disk that is known here; and the package held against
+;; this ClaraOS's version.
+(defun package-volume (entry)
   (let ((volume (or (clara.system:boot-volume)
-                    (error "the machine was not started from a disk that is known here, so there is nowhere to put a package")))
-        (name (entry-name entry)))
+                    (error "the machine was not started from a disk that is known here, so there is nowhere to put a package"))))
     (when (too-new-p entry)
-      (error "~A ~A is for ClaraOS ~A and newer, and this is ~A" name (entry-version entry) (entry-system entry) (clara.system:system)))
-    (let ((had (fetch-files entry base)) (needed 65536) (begun nil) (written nil))
+      (error "~A ~A is for ClaraOS ~A and newer, and this is ~A" (entry-name entry) (entry-version entry)
+             (entry-system entry) (clara.system:system)))
+    volume))
+
+;; A package that no older version is on the disk for is put there: its
+;; files are fetched, all of them, before the disk is touched; then its
+;; directory is made, its files are written, and the file that says that it
+;; is installed last. When the disk fails on the way, the world is brought
+;; into line with whatever it holds by then.
+(defun put-fresh (entry base)
+  (let ((volume (package-volume entry)) (name (entry-name entry)))
+    (let ((had (fetch-files entry base)) (begun nil) (written nil))
       (unwind-protect
            (clara.system::on-volume (volume)
-             (dolist (one had)
-               (setq needed (+ needed (third one) 4096)))
-             (let ((free (clara.fat:free-bytes)))
-               (when (< free needed)
-                 (error "the disk has ~D KiB free, and ~A ~A takes ~D" (floor free 1024) name (entry-version entry) (floor needed 1024))))
+             (room-for had name (entry-version entry))
              (setq begun t)
              (unload name)
-             (erase name)
-             (unless (clara.system::there-p "/" "packages")
-               (clara.fat:make-directory "/packages"))
-             (clara.fat:make-directory (place name))
-             (dolist (one had)
-               (clara.fat:write-file (concatenate 'string (place name) (first one)) (second one) (third one)))
-             (clara.system::write-text (concatenate 'string (place name) "package") (entry-text entry))
+             (erase-tree name)
+             (write-tree name had entry)
              (setq written t))
         (give-back had)
         (when (and begun (not written))
+          (ignore-errors (follow)))))
+    entry))
+
+;; A newer version takes the place of OLDER on the disk, without taking the
+;; older one with it should the newer one fail to load (issue #112). Every
+;; file is fetched; then the newer version is written into a directory
+;; beside the older one's, so the files of both are on the disk; the older
+;; one leaves this world, and the newer one is loaded from beside it. When
+;; that went well the newer version takes the older one's place on the disk,
+;; and the staging directory goes. When it did not, the older version is put
+;; back into the world from its files, which are where they were, and the
+;; caller is told that the newer one did not load. When the disk fails
+;; during the last step, the world is brought into line with what the disk
+;; holds by then.
+(defun put-newer (entry base older)
+  (let* ((volume (package-volume entry)) (name (entry-name entry)) (stage (staging name)))
+    (let ((had (fetch-files entry base)) (unloaded nil) (loaded nil) (committed nil))
+      (unwind-protect
+           (progn
+             (clara.system::on-volume (volume)
+               (room-for had name (entry-version entry))
+               (erase-tree stage)
+               (write-tree stage had entry))
+             (clara.system::on-volume (volume) (unload name))
+             (setq unloaded t)
+             (handler-case (progn (bring entry :from (concatenate 'string "/packages/" stage "/") :verify t)
+                                  (setq loaded t))
+               (error (condition)
+                 (clara.system::on-volume (volume) (ignore-errors (bring older)))
+                 (error "~A ~A did not load, so ~A ~A is kept: ~A" name (entry-version entry)
+                        name (entry-version older) condition)))
+             (clara.system::on-volume (volume)
+               (erase-tree name)
+               (write-tree name had entry))
+             (setq committed t))
+        (give-back had)
+        (clara.system::on-volume (volume) (ignore-errors (erase-tree stage)))
+        (when (and unloaded loaded (not committed))
           (ignore-errors (follow)))))
     entry))
 
@@ -601,43 +848,58 @@
            (format nil "~A ~A is installed, with the applications ~A" (entry-name entry) (entry-version entry) names))
           (t (format nil "~A ~A is installed, with the application ~A" (entry-name entry) (entry-version entry) names)))))
 
-;; A package that a source has is taken, and loaded into this world. One
-;; that does not load is not installed: the disk has nothing of it
-;; afterwards. Unless it took the place of an OLDER one, which is gone by
-;; then: it stays, and every start tries it again.
+;; A package that a source has is taken, and loaded into this world. When
+;; it takes the place of an OLDER one, the older one stays installed and
+;; loaded should the newer one fail to load (issue #112). When it is new,
+;; one that does not load is not installed: the disk has nothing of it
+;; afterwards.
 (defun settle-in (entry base older)
-  (take entry base)
-  (handler-case (bring entry)
-    (error (condition)
-      (cond (older
-             (error "~A ~A is installed in the place of ~A, and did not load: ~A" (entry-name entry) (entry-version entry)
-                    (entry-version older) condition))
-            (t
-             (erase (entry-name entry))
-             (error "~A ~A was fetched, and did not load, so it is not installed: ~A" (entry-name entry) (entry-version entry)
-                    condition)))))
+  (if older
+      (put-newer entry base older)
+      (progn
+        (put-fresh entry base)
+        (handler-case (bring entry :verify t)
+          (error (condition)
+            (erase (entry-name entry))
+            (error "~A ~A was fetched, and did not load, so it is not installed: ~A"
+                   (entry-name entry) (entry-version entry) condition)))))
+  ;; the record of what the load defined in COMMON-LISP-USER goes on the disk, so a removal after a start
+  ;; takes it back (issue #114)
+  (let ((loaded (find-loaded (entry-name entry))))
+    (when loaded
+      (write-defined (entry-name entry) (loaded-definitions loaded))))
   (say "~A" (installed-line entry)))
 
 ;; What has to be taken for the package of a name to be there: its offer,
 ;; after the offers of what it needs and the disk has not, each once. TRAIL
 ;; are the packages on whose account this one is looked at.
-(defun plan (name offers installed trail)
-  (let ((offer (find-offer name offers)))
-    (cond ((find-entry name installed) nil)
+;; LEAST, when there is one, is the oldest version of NAME that will do,
+;; which a package that needs it said (issue #120).
+(defun plan (name offers installed trail &optional least)
+  (let ((offer (find-offer name offers)) (there (find-entry name installed)))
+    (cond ((and there (or (null least) (not (clara.system::newer-p least (entry-version there)))))
+           nil)
           ((member name trail :test #'string-equal)
            (error "the packages ~A and ~A need each other, so neither can be installed first" (car trail) name))
           ((and (null offer) trail)
-           (error "~A needs the package ~A, which is not installed, and which no source has" (car trail) name))
+           (if there
+               (error "~A needs ~A ~A or newer, and ~A is installed, which no source has a newer one of"
+                      (car trail) name least (entry-version there))
+               (error "~A needs the package ~A, which is not installed, and which no source has" (car trail) name)))
           ((null offer)
            (error "there is no package ~A: ~A" name
                   (cond ((null *sources*) "no source is named, CLARA.PARKER:*SOURCES*")
                         ((null offers) "the sources have none at all")
                         (t (format nil "the sources have ~S" (sort (mapcar (lambda (one) (entry-name (car one))) offers)
                                                                    #'string-lessp))))))
+          ((and least (clara.system::newer-p least (entry-version (car offer))))
+           (error "~A ~A or newer is needed, and the newest that a source has is ~A ~A"
+                  name least name (entry-version (car offer))))
           (t
            (let ((before nil))
              (dolist (need (entry-needs (car offer)))
-               (dolist (one (plan need offers installed (cons (entry-name (car offer)) trail)))
+               (dolist (one (plan need offers installed (cons (entry-name (car offer)) trail)
+                                  (cdr (assoc need (entry-leasts (car offer)) :test #'string-equal))))
                  (unless (member one before)
                    (setq before (append before (list one))))))
              (append before (list offer)))))))
@@ -655,8 +917,10 @@
              nil)
             (t
              (let ((wanted (plan name (offered) installed nil)))
+               ;; a needed package that is installed but too old for a floor is replaced (issue #120); a fresh
+               ;; one has no older version, so it is installed anew
                (dolist (offer wanted)
-                 (settle-in (car offer) (cdr offer) nil))
+                 (settle-in (car offer) (cdr offer) (find-entry (entry-name (car offer)) (on-disk))))
                (mapcar (lambda (offer) (entry-name (car offer))) wanted)))))))
 
 ;; The package of that name is taken out: of this world, and from the
@@ -699,8 +963,9 @@
             (let ((offer (find-offer (entry-name entry) offers)))
               (when (and offer (clara.system::newer-p (entry-version (car offer)) (entry-version entry)))
                 (dolist (need (entry-needs (car offer)))
-                  (dolist (more (plan need offers (on-disk) (list (entry-name entry))))
-                    (settle-in (car more) (cdr more) nil)))
+                  (dolist (more (plan need offers (on-disk) (list (entry-name entry))
+                                      (cdr (assoc need (entry-leasts (car offer)) :test #'string-equal))))
+                    (settle-in (car more) (cdr more) (find-entry (entry-name (car more)) (on-disk)))))
                 (settle-in (car offer) (cdr offer) entry)
                 (setq taken (cons (entry-name entry) taken)))))))
       (reverse taken))))
@@ -927,6 +1192,11 @@
                     (setf (view-doomed view) (row-name row)))
                    (t
                     (setf (view-message view) (format nil "~A is not installed" (row-name row)))))))
+          ((= code 3)                   ; Ctrl-C: the name of the package that is picked is what was copied last, for every window
+           (let ((name (picked-name view)))
+             (when name
+               (setf (clara.windows:clipboard) name
+                     (view-message view) (concatenate 'string "copied " name)))))
           ((= code 18)                  ; Ctrl-R
            (ask-sources view))
           ((= code 17)                  ; Ctrl-Q
@@ -994,13 +1264,12 @@
     (relist view)
     view))
 
-;; The sources are asked once, as the window opens, which the status row
-;; says while it is done, and with no source named it says that; then what
-;; happens to the window is done to the list, and the window shows what
-;; came of it, until it is to close.
+;; The window opens with what is installed, and asks no source until Ctrl-R
+;; does (issue #116): nothing goes out over the network, or to a disk that
+;; is a source, before the user asks for it. What happens to the window is
+;; done to the list, and the window shows what came of it, until it is to
+;; close.
 (defun run (view)
-  (render view)
-  (ask-sources view)
   (loop
     (render view)
     (when (view-done view)

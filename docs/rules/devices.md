@@ -129,6 +129,11 @@ section "Devices" of `DESIGN.md` has the decisions.
   change. A second change before the read hides the state between the two. A second change after the read
   goes with the write that takes back the first. The comments in `place-look` and in each `port-look` say
   so for each controller (issue #717). Keep them true when you change one.
+- **The lost change does no harm, because `look` reads the present bit and `arrive` runs after the write.**
+  A test makes the second change with `(xhc-after-read xhc)`, which fires between the read and the write
+  (issue #735). A connect change at a port with the keyboard, and a mouse put there right after the read, so
+  the write takes back the mouse's change too. `look` departs the keyboard and `arrive` finds the mouse all
+  the same, because it talks to the port as it is after the write.
 
 ## EHCI and UHCI, lisp/ehci.lisp and lisp/uhci.lisp
 

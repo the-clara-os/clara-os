@@ -404,7 +404,10 @@ ansi: $(ANSI)/clara
 # the system, the one that it takes and the world that it saved, a kernel
 # has to find room next to the one it replaces, and that world is up to
 # 3 MiB longer from one build to the next, by where a collection falls
-# (issue #539). Then the user
+# (issue #539). Then another machine installs every package of packages/
+# from the same server, launches each application and takes the package
+# out, from a session that the build makes (aarch64-packages,
+# build/packages.txt, site/build.py --packages, issue #119). Then the user
 # manual: what it shows of
 # the prompt (site/manual.html) is typed at a machine, which saves its
 # world, and at the same machine started again. The first of those two
@@ -584,6 +587,16 @@ define AFTER_AARCH64
 	NAME=aarch64-network SERVE=$(BUILD)/releases CERTS=$(BUILD)/certs WORK=$(BUILD)/trusted.img KEY=$$(cat $(BUILD)/release-key.public) \
 		SESSION=tools/network.txt TIMEOUT=300 MKDISK="--size 48" \
 		EXPECT='^random: .* makes numbers that nobody can guess;;^ClaraOS: starting the system that is to be tried;;^system: .*-other has come to its prompt;;^packages: sun 9.0.0 is installed, and is loaded into this world;;^world: 1 variable has the value that it had come to;;^world: it is saved as it is now' \
+		tools/boottest.sh aarch64 -machine gic-version=3
+	python3 -I site/build.py --packages $(BUILD)/packages.txt
+	NAME=aarch64-packages SERVE=$(BUILD)/releases CERTS=$(BUILD)/certs WORK=$(BUILD)/trusted.img KEY=$$(cat $(BUILD)/release-key.public) \
+		SESSION=$(BUILD)/packages.txt TIMEOUT=300 MKDISK="--size 48" \
+		EXPECT='^parker: .* is installed;;^parker: .* is no longer installed' \
+		tools/boottest.sh aarch64 -machine gic-version=3
+	python3 -I tools/mkdisk.py $(BUILD)/releases/packages $(BUILD)/packages-vol.img
+	NAME=aarch64-volume-source NET= DISK=$(BUILD)/boot-aarch64.img WORK=$(BUILD)/packages-vol.img \
+		SESSION=tools/volume-source.txt KEY=$$(cat $(BUILD)/release-key.public) \
+		EXPECT='^lisp: the heap is an image' \
 		tools/boottest.sh aarch64 -machine gic-version=3
 	python3 -I site/build.py --sessions $(BUILD)
 	rm -rf $(BUILD)/empty && mkdir -p $(BUILD)/empty && python3 -I tools/mkdisk.py $(BUILD)/empty $(BUILD)/work.img

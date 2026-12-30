@@ -146,16 +146,20 @@ of any length".
   either kind. The error is DIVISION-BY-ZERO, or a STORAGE-CONDITION when the heap has no room (`room_for`).
   `lisp_integer_divide` says 0 instead. Check each result before the next step, as `sum_of` in builtin.c does.
 - **Make a result as long as it can be, and cut it with `lisp_shorten`.**
-- **Keep safe points out of integer.c.** Nothing there reaches a safe point, so it holds on to nothing. Add a
-  safe point only after you make each pointer in the file safe.
+- **Keep full safe points out of integer.c.** Nothing there collects of its own, so it holds on to nothing.
+  The long product and division reach a break point that may call Lisp (CONTINUE), but only after they put
+  their objects on the value stack where the collector finds them (issue #742). Add such a point only after
+  you make each pointer in the loop safe that way.
 
 ## Integers: threads during a long sum
 
 - **Other threads run during a long sum since 0.0.291 (issue #533).** A long loop comes to `lisp_break_point`
   (eval.c) one time for each row. There a thread that waits for the runtime gets it if a tick went by
   (`lisp_thread_turn`, thread.c).
-- **The collector does not run during a sum (`lisp_heap_hold`, heap.c).** The sum has objects in C
-  variables.
+- **The collector does not run of its own during a sum (`lisp_heap_hold`, heap.c).** A sum away in another
+  thread has objects in C variables, so the other threads do not collect. The long product and the long
+  division put their objects on the value stack, so a collection in their own thread, after a Ctrl-C calls
+  Lisp, is safe (issue #742).
 - **A sum must not read data that another thread can change.** Keep the value of a variable that all threads
   share across the turn. `lisp_break_point` does this for `g_division`.
 - **A thread waits for the sum only after it made two times the bytes for a collection.** See
@@ -168,12 +172,19 @@ of any length".
 
 ## Integers: Ctrl-C and long loops
 
-- **A long loop of integer.c asks `given_up()` once a row.** These loops go through one integer for each piece
-  of another: `lisp_integer_multiply`, `divide_sizes`, `lisp_integer_read` and `digits_of`. A new loop of that
-  kind asks too.
-- **When `given_up()` says yes, return as after a failure.** Ctrl-C at the console, or a stop, sends the
-  thread on its way out (`lisp_break_point` in eval.c, which is no safe point). A thread on its way out gets
-  a yes at once, because the printer goes through an object two times.
+- **A long loop of integer.c asks `given_up(ask)` once a row.** These loops go through one integer for each
+  piece of another: `lisp_integer_multiply`, `divide_sizes`, `lisp_integer_read` and `digits_of`. A new loop
+  of that kind asks too.
+- **ASK 1 only where the loop put its objects on the value stack (issue #742).** The long product and the
+  long division push their two integers and their result or scratch, so Ctrl-C there calls Lisp and the
+  debugger offers CONTINUE. No object moves, so the pieces stay put across a collection. The reader
+  (`lisp_integer_read`) and the printer (`digits_of`) hold their objects in C only, so they pass ASK 0 and
+  offer ABORT only. A loop that roots its objects must guard the push: before the value stack is set up,
+  early in the start, `lisp_stack()` is NULL and there is nothing to root.
+- **When `given_up()` says yes, return as after a failure.** A stop, or Ctrl-C where ASK is 0, sends the
+  thread on its way out (`lisp_break_point` in eval.c). Ctrl-C where ASK is 1 may instead go on (CONTINUE),
+  and the loop keeps its row. A thread on its way out gets a yes at once, because the printer goes through an
+  object two times.
 - **A function that makes megabytes before its loop asks first.** `digits_of` asks before it makes room.
   Nothing is collected inside a primitive, and the printer continues to the next integer of a list after one
   gave up. A list of a hundred long integers left hundreds of megabytes, and x86_64 could not save its world.

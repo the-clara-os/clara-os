@@ -182,14 +182,27 @@ section "The world and the system" of `DESIGN.md` has the decisions.
 - **Parker is the last file of `world`.** Its application is defined there like the REPL's, and it is the
   last of the system's applications in the launcher's list. It is the package CLARA.PARKER, for Julio's
   issue #43. `DESIGN.md` has what was decided.
-- **Parker takes a package as `take` takes a release.** It uses HTTPS only, holds the index against its
-  signature, and holds every file against the index (`ask`, `fetch-files`).
+- **Parker takes a package as `take` takes a release.** It holds the index against its signature and every
+  file against the index (`ask`, `fetch-files`). A source is HTTPS or a directory of a volume (issue #113):
+  `volume-source-p` tells them apart, and `source-fetch`/`source-fetch-text` read either. A volume read is in
+  `(clara.system::on-volume ((clara.system:boot-volume)) ...)`, so a bare path finds the boot disk and a
+  `N:/` path its own volume. The signature check is the same for both roads.
 - **Only add to the form of the index.** Every ClaraOS that there has been reads it. `entry-line` passes
   over a line that it does not know. A package with a line that it knows and that is wrong is left out
   (`whole-p`). `described` in `tools/release.py` holds what is published to the same rules, so a change to
-  what a line may say is a change to both.
-- **On the disk, write the file `package` last and delete it first (`take`, `erase`).** Fetch every file
-  before you write the first.
+  what a line may say is a change to both. `oldest <name> <version>` is such a later line (issue #120): a
+  Parker from before it does not start with "needs ", so it passes over it; this one reads a floor into
+  `entry-leasts`, and `plan` holds a needed package to it.
+- **On the disk, write the file `package` last and delete it first (`write-tree`, `erase-tree`).** Fetch
+  every file before you write the first. A stop then leaves a directory that says of no package that it is
+  installed, never one that says so and lacks a file. `put-fresh` writes a package that no older one is on
+  the disk for; `put-newer` replaces an older one (issue #112).
+- **A newer version loads before the older one's files go (issue #112, `put-newer`).** It is written into
+  `/packages/<name>+/` (a name `name-p` refuses, so `on-disk` never takes it for a package), loaded from
+  there, and only then put in the older one's place: `erase-tree` the real directory, `write-tree` the
+  fetched memory into it. A load that fails re-brings the older version from its untouched files and says
+  the newer one did not load. The real directory goes 1.0.0 to absent to the new version, never a half one,
+  so the `stops-while` check still holds. Needing room for both copies at once is the cost of the road.
 - **A world follows what the disk says is installed (`follow`).** `lisp/system.lisp` calls it at every
   start, before the text of `/home`, through `clara.system::*parker*`. `lisp/parker.lisp` sets that
   variable as it loads. The call gives `:start`, with `:made`, `:resumed` or `:bare`, and `:packages`.
@@ -204,6 +217,29 @@ section "The world and the system" of `DESIGN.md` has the decisions.
 - **A language package stays only when a package that is not the installed package's uses it.** Parker
   says so. The host test package `kit` makes two language
   packages, a feature, a module and a function for REQUIRE.
+- **`*sources*` is kept, like a line of Settings (issue #117).** `lisp/parker.lisp` adds it to
+  `clara.system::*settings*` as it loads, with the value that the system comes with. So a source that a user
+  adds goes into /home/settings.lisp and across an upgrade, as `clara.system:*releases*` does, and `carry`
+  and `arrive` need no change. Settings has a line for each source (issue #746, `docs/rules/windows.md`).
+- **An install notes what it defines in COMMON-LISP-USER, on the disk beside the package (issue #114).**
+  `bring` takes `:verify`, true only from `settle-in`. Under it, `bound-now` and `defined-outside` find each
+  function, macro or variable that a symbol of COMMON-LISP-USER's own did not have before; `settle-in`
+  writes them to `/packages/<name>/defined` with `write-defined`. A removal reads that file
+  (`take-back-disk-definitions`) and makes each name unbound, so the record outlasts the install's world: a
+  removal after a start that reloaded the package still takes the definitions back. Only the install looks
+  for new definitions, not each start's load: `with-package-iterator` over COMMON-LISP-USER's own present
+  symbols, not every package of the world, because a scan of them all on each of a start's loads cost the
+  host tests about a quarter of their time (that package grows over a run). `unload` prefers the world's own
+  record (`take-back-definitions`, by the function object, so a replaced definition stays) when this world
+  made it, and the disk file otherwise. A definition qualified into another package is not tracked.
+- **An install reads each application's file to its end; a start does not (issue #115).** The same `:verify`
+  of `bring`: `read-whole` reads the file with the standard reader in COMMON-LISP-USER and evaluates nothing,
+  so a file that cannot be read refuses the package at the install, not only at the pick.
+- **Parker's window asks at Ctrl-R, not on open (issue #116).** `run` no longer calls `ask-sources` as it
+  starts; the window opens with what is installed, and the status row's "Ctrl-R asks again" tells the user.
+  `open-view` never asked, so only the application's own loop and the launch tests changed.
+- **Ctrl-C in Parker's window copies the picked package's name (issue #162).** Into
+  `clara.windows:clipboard`, as Jaid does; the status row says "copied <name>".
 
 ## The tests of Parker: "Parker" in `lisp/host/tests.lisp`
 
@@ -213,17 +249,23 @@ section "The world and the system" of `DESIGN.md` has the decisions.
   a network, started as its state says. `not-installed` is what a refusal leaves, which must be nothing,
   on the disk and in the world.
 - **Name in `forget-world` each language package that a test package makes.** Under SBCL one world serves
-  all machines, and `forget-world` takes those packages away between machines.
+  all machines, and `forget-world` takes those packages away between machines. It also makes unbound the
+  symbols of COMMON-LISP-USER that a test package defined there (`LEFT-BEHIND`, `*LEFT-VAR*`, issue #114).
+- **`source-node` lays a volume source out as a disk tree (issue #113).** A directory `source` with `index`,
+  `index.sig` and `<name>/<version>/<file>`, signed the tests' quick way; set `clara.parker:*sources*` to
+  `(("/source/" *public*))`. Nothing is asked of the network, so `asked-count` stays 0.
 - **No host test loads the file of an application.** LOAD there is the host's, so `clara.parker::*load*`
   gets a function that reads the machine's disk. The launcher loads an application's file with LOAD.
 - **The boot tries applications, in `tools/network.txt`.** It installs `sun` from the test's web server and
   launches its application. It replaces it with a newer version (`packages-newer` in the Makefile, the same
-  package under a higher number). It upgrades the system and takes the package out. Give each package that
-  you add to `packages/` its lines there.
+  package under a higher number). It upgrades the system and takes the package out.
+- **A package that you add to `packages/` needs no hand-written lines in a session (issue #119).** The
+  aarch64-packages boot types build/packages.txt, which `site/build.py --packages` makes from `packages/`:
+  it installs, launches and takes out each package. `docs/rules/testing.md` has it.
 - **No test asks the place where packages are published.** `lisp/host/tests.lisp` takes
   `clara.parker:*sources*` away once it has looked at it. Set that variable before you type
-  `clara.parker:available`, `install` or `update`, or launch Parker, whose window asks as it opens. Or use
-  the test's name server, which knows no name outside this computer.
+  `clara.parker:available`, `install` or `update`, or type Ctrl-R in Parker's window, which is what asks now
+  (issue #116). Or use the test's name server, which knows no name outside this computer.
 
 ## Packages at claraos.org: `packages/`
 

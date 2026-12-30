@@ -602,3 +602,34 @@ Infrastructure, done:
 - **The colours go across an upgrade** (2026-12-27, version 0.0.426).
 - **The Settings window takes other sizes** (2026-12-27, version 0.0.427).
 - **The letters of the bar up to 24 pixels** (2026-12-27, version 0.0.428).
+- **Wait for the Faulty thread to end, not for its window to close** (2026-12-28, issue #751; the system is as it was).
+- **Draw ENCODE-UNIVERSAL-TIME.1 again on a pre-1900 draw** (2026-12-28, issue #748; the system is as it was).
+- **More Tab in the walk of Emma's keys, so every seed lays out lines** (2026-12-28, issue #733; the system is as it was).
+- **Bars around a name of a digit and a cased letter beyond ASCII** (2026-12-28, version 0.0.429).
+- **A test that a lost USB change does no harm** (2026-12-28, issue #735; the system is as it was).
+- **A boot looks at the freed page of a secret send** (2026-12-28, version 0.0.430).
+- **A test that a piece after a close begins gets zeros** (2026-12-28, issue #737; the system is as it was).
+- **The manual's transcript lines fit the box** (2026-12-28, issue #747; the system is as it was).
+- **The GC stress boot of compiled code reads its forms from a variable of texts** (2026-12-28, issue #750; the system is as it was).
+- **The GC stress boot of the evaluator tests CONTINUE in the debugger** (2026-12-28, issue #741; the system is as it was).
+- **Ctrl-C at a long product or division offers CONTINUE** (2026-12-28, version 0.0.431).
+- **The compiler shares names of COMMON-LISP only** (2026-12-28, issue #739; the system is as it was).
+- **The debugger steps from call to call** (2026-12-28, version 0.0.432).
+- **A newer version that fails to load keeps the older one** (2026-12-28, version 0.0.433).
+- **A source can be a directory of a volume** (2026-12-28, version 0.0.434).
+- **What a package defines outside its own packages goes with it** (2026-12-28, version 0.0.435).
+- **An application's file is read when the package is installed** (2026-12-28, version 0.0.436).
+- **Parker's window asks the sources at Ctrl-R** (2026-12-28, version 0.0.437).
+- **A package can need a version of another** (2026-12-28, version 0.0.438).
+- **Ctrl-C copies the name of a package in Parker** (2026-12-28, version 0.0.439).
+- **Parker's sources are kept** (2026-12-28, version 0.0.440).
+- **A line in Settings for each package source** (2026-12-28, version 0.0.441).
+- **A page that lists the packages** (2026-12-28, issue #118; the system is as it was).
+- **The build makes a session that tries each package** (2026-12-28, issue #119; the system is as it was).
+- **One key signs the systems and the packages** (2026-12-28, issue #111; the system is as it was).
+- **The cursor at the first prompt** (2026-12-28, version 0.0.442).
+- **Paste at the first prompt** (2026-12-28, version 0.0.443).
+- **Emoji at the first prompt** (2026-12-28, version 0.0.444).
+- **The console keeps one copy of the line helpers** (2026-12-28, version 0.0.445).
+- **The console keeps the rows that leave the screen** (2026-12-28, version 0.0.446).
+- **A line that goes on begins where its form has it** (2026-12-28, version 0.0.447).

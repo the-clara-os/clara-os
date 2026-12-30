@@ -1344,6 +1344,99 @@ static const lisp *call_at(lisp place)
     return NULL;
 }
 
+/* Whether the call at the place FRAME is one that the thread is in the
+ * middle of, at or below the innermost call: the debugger's step is over the
+ * calls that such a frame makes, and stops once it has returned (issue
+ * #740). Calls lie on the value stack above the ones they came from, so the
+ * way is down the chain from the innermost, as in CLARA:BACKTRACE. */
+static int step_inside(lisp frame)
+{
+    for (const lisp *locals = g_call; locals;) {
+        const lisp *code;
+
+        if ((lisp)(uintptr_t)locals == frame)
+            return 1;
+        code = lisp_as_vector(lisp_as_function(locals[-1])->code)->items;
+        locals = (const lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    }
+    return 0;
+}
+
+/* Whether the innermost call is one of the functions that bring a thread
+ * back from the debugger: BREAK and %GIVE-UP, and %STEPPED and %INTERRUPTED,
+ * which the substrate calls for a step and for Ctrl-C. A step must not stop
+ * in these while they return from the debugger by their CONTINUE, or it
+ * would step the resume itself and never reach the computation (issue #740).
+ * CLARA:BACKTRACE leaves the same functions out (`calls`, lisp/listener.lisp). */
+static int step_resuming(void)
+{
+    lisp fn = g_call ? g_call[-1] : LISP_NIL, sym;
+
+    if (!lisp_is(fn, LISP_FUNCTION))
+        return 0;
+    sym = lisp_symbol_in(lisp_roots.common_lisp, "BREAK", 0);
+    if (sym && lisp_as_symbol(sym)->function == fn)
+        return 1;
+    sym = lisp_symbol_in(lisp_roots.common_lisp, "%GIVE-UP", 0);
+    if (sym && lisp_as_symbol(sym)->function == fn)
+        return 1;
+    sym = lisp_symbol_in(lisp_roots.clara, "%STEPPED", 0);
+    if (sym && lisp_as_symbol(sym)->function == fn)
+        return 1;
+    sym = lisp_symbol_in(lisp_roots.clara, "%INTERRUPTED", 0);
+    if (sym && lisp_as_symbol(sym)->function == fn)
+        return 1;
+    return 0;
+}
+
+/* Does this safe point stop the thread's step (issue #740)? Mode 1 (STEP)
+ * stops at the next safe point, whatever the call: so the step goes into a
+ * function that the frame calls. Mode 2 (NEXT) stops at the next safe point
+ * of the frame g_step_frame, or once that frame has returned, so it goes
+ * over the calls that the frame makes. Mode 3 (OUT) stops only once the
+ * frame has returned. The safe points are a call of a function in Lisp and
+ * a jump backwards, for the machine and for code for the processor alike. */
+int lisp_step_here(void)
+{
+    if (!g_step_mode)
+        return 0;
+    /* Not while the frame that armed the step is still there: that is the debugger's own, and its CONTINUE
+     * passes through safe points of its own (the call of INVOKE-RESTART) before the computation goes on. The
+     * step fires once that frame is gone, so after the debugger has left and the computation goes on again. */
+    if (step_inside(g_step_from))
+        return 0;
+    /* Nor while a function that brings the thread back from the debugger returns by its CONTINUE: the step
+     * would step the resume itself (issue #740). It fires at the first safe point of the computation after. */
+    if (step_resuming())
+        return 0;
+    switch (g_step_mode) {
+    case 1:
+        return 1;
+    case 2:
+        return (lisp)(uintptr_t)g_call == g_step_frame || !step_inside(g_step_frame);
+    case 3:
+        return !step_inside(g_step_frame);
+    }
+    return 0;
+}
+
+/* (%step mode place): the running thread steps (issue #740). MODE is 0 to
+ * step no more, 1 to stop at the next safe point, 2 to stop at the next one
+ * of the call at PLACE or above it, and 3 to stop once that call has
+ * returned. The frame that calls this is the debugger's own, kept so the
+ * step does not fire in it (g_step_from, lisp_step_here). The next safe
+ * point is looked at (lisp_attention). */
+LISP_PRIMITIVE(lisp_p_step)
+{
+    (void)argc;
+    g_step_mode = (int)lisp_fixnum_value(argv[0]);
+    g_step_frame = argv[1];
+    g_step_from = (lisp)(uintptr_t)g_call;
+    if (g_step_mode)
+        lisp_attention = 1;
+    return LISP_NIL;
+}
+
 /* (%call-places): the places of the calls, the innermost first. */
 LISP_PRIMITIVE(lisp_p_call_places)
 {

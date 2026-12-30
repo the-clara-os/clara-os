@@ -1001,9 +1001,10 @@ void lisp_unbind(unsigned to);
 #define lisp_attention lisp_machine.attention
 int  lisp_safe_point(void);                 /* for C that has waited: the evaluator's safe point. 0: return, an exit is
                                                under way */
-int  lisp_break_point(void);                /* for a long sum in C that holds objects: was the thread told to stop, or
-                                               Ctrl-C typed? 0: return, an exit is under way. Nothing is collected,
-                                               and a thread that waits gets a turn (lisp_thread_turn) */
+int  lisp_break_point(int ask);             /* for a long sum in C: was the thread told to stop, or Ctrl-C typed?
+                                               0: return, an exit is under way. ASK 1 where the sum put its objects
+                                               on the value stack, so Ctrl-C may call Lisp (CONTINUE); 0 otherwise.
+                                               A thread that waits gets a turn (lisp_thread_turn) */
 int  lisp_unwinding(void);
 lisp lisp_fail(const char *control, ...);   /* an error: ~S and ~A take a lisp, ~X an integer for hexadecimal, ~Z a C
                                                string. Returns NIL, to be returned */
@@ -1210,6 +1211,7 @@ LISP_PRIMITIVE(lisp_p_call_variables);
 LISP_PRIMITIVE(lisp_p_call_variable);
 LISP_PRIMITIVE(lisp_p_set_call_variable);
 LISP_PRIMITIVE(lisp_p_leave_call);
+LISP_PRIMITIVE(lisp_p_step);
 LISP_PRIMITIVE(lisp_p_native_layout);
 LISP_PRIMITIVE(lisp_p_install_native_code);
 LISP_PRIMITIVE(lisp_p_native_code_bytes);

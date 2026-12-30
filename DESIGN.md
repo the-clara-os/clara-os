@@ -299,10 +299,12 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 
 ### The collector during a long sum
 
-- The sum holds objects in variables of C, so `lisp_heap_hold` tells the heap.
-- `lisp_collect` does nothing until the sum has the runtime again.
-- With no collection during a sum, no pointer of the sum needs a place where the collector finds it.
-- During a long sum `(cl::%collect)` frees nothing.
+- A sum away in another thread holds objects in variables of C, so `lisp_heap_hold` tells the heap, and
+  `lisp_collect` does nothing until the sum has the runtime again.
+- The long product and the long division put their integers and their result on the value stack, so a
+  collection in the running thread, after a Ctrl-C calls Lisp, is safe (issue #742). No object moves, so the
+  pieces that the sum reads stay where they are.
+- During a long sum in another thread `(cl::%collect)` frees nothing.
 
 ### Images
 
@@ -319,6 +321,11 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 - The names of the variables make the heap in use at a first prompt 179 KiB larger: 5,531 KiB against 5,352
   KiB without them.
 - Without `shared-names` and the GENSYM rule they cost 429 KiB, and 500 collections took 8.7% longer.
+- `shared-names` shares only the vectors whose names all belong to COMMON-LISP (issue #739). A cache of the
+  other packages that DELETE-PACKAGE cannot delete (KEYWORD, COMMON-LISP-USER, CLARA, CLARA.UNSAFE) stays
+  inside the compiler and keeps no symbol of a gone package, but it gives back nothing: the heap in use at a
+  first prompt was 5,689 KiB both ways. The 9 KiB that the share of every package would give back is in the
+  names of deletable packages, which a cache keeps alive after they are gone. So the names stay as they are.
 - A saved world can hold floats, bignums, ratios and complex numbers, and the shadowing list of each package.
 - Only the system that saved a world starts it.
 - A world that an older kernel saved is made anew from the files.
@@ -397,8 +404,11 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - `attend` sets the word again on its returns for a keyboard interrupt or a stop, while
   `lisp_collecting_every` (kernel/lisp/heap.c) holds.
 - `lisp_break_point` (kernel/lisp/eval.c) is the part of a safe point that a sum can come to.
-- At a break point the thread stops or is interrupted, and another thread can run, but nothing is collected.
-- The reason: a sum holds objects that the collector does not know of.
+- At a break point the thread stops or is interrupted, and another thread can run, but no collection runs on
+  its own.
+- The long product and the long division root their objects on the value stack and pass ASK 1, so Ctrl-C
+  there calls Lisp and the debugger offers CONTINUE (issue #742). The reader and the printer pass ASK 0,
+  because they hold objects that the collector does not know of.
 - `lisp_thread_told` (kernel/lisp/thread.c) is that part of `lisp_thread_safe_point`, taken out.
 
 ### The compiler and its machine
@@ -1240,6 +1250,12 @@ lisp/pprint.lisp.
 - One letter after digits makes a potential number: `|AG|` and `|DEEP|` under base 16. SBCL goes by the count
   of such digits.
 - ClaraOS writes `|7.5|` in base 2 where SBCL writes `7.5`, which its reader takes for a number.
+- SBCL also writes bars around a name that its own count of states takes for a number, such as `+.AF5S`.
+  `as_sbcl_counts` is that count, state for state (kernel/lisp/print.c).
+- A letter beyond ASCII that has a case counts as a number marker in that count, as a letter of ASCII does,
+  so `0Ñ` gets bars as SBCL writes them (issue #734). `cased_letters` is the table of such letters, from
+  SBCL, that tools/cased.py makes. A letter with no case, such as a Han character, is no marker, and `0中`
+  keeps none.
 
 ### Bars around characters that NFKC changes
 
@@ -2029,16 +2045,19 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
 
 ### A long sum
 
-- integer.c has no safe point. The collector does not run during a sum of integers.
+- integer.c has a break point, not a full safe point. The collector does not run of its own during a sum.
 - The long loops of kernel/lisp/integer.c (product, division, printer, reader) check `given_up` once each row.
 - The check reads one word, `lisp_attention`, which a tick of the timer sets. So Ctrl-C stops a long sum.
+- The long product and the long division put their integers and their result on the value stack, where the
+  collector finds them, and pass ASK 1 to `given_up`. So Ctrl-C there calls Lisp and the debugger offers
+  CONTINUE (issue #742). No object moves, so the pieces that the sum reads stay put across a collection.
 - A sum that gives up returns NIL with the error under way, as on a full heap.
 - The break point leaves `lisp_attention` set while a thread unwinds. So every later sum on that way gives up
   at its first row.
 - Other threads wait for a long sum. The manual says what waits.
 - A thread that makes little runs during the sum, and the window manager is such a thread.
-- The 33 functions of kernel/lisp/integer.c hold their objects in variables of C.
-- A collector during a sum needs each of those functions to give its objects to the collector.
+- The reader and the printer hold their objects in C only. They pass ASK 0, so a Ctrl-C at one of them offers
+  ABORT only, and a thread that waits in `attend` for another thread's sum does too.
 
 ### The digits of an integer
 
@@ -3017,8 +3036,11 @@ the debugger, with C in kernel/lisp/builtin.c.
   puts them back.
 - Only the first `told` of `attend` takes ASK 1. Each safe point that comes there holds what it has on the
   value stack or where the collector finds it.
-- The long sum (`lisp_break_point`) and the loop over `lisp_thread_pass` have ASK 0. Their debugger offers
-  ABORT only, because a long sum holds objects that the collector does not know of.
+- The long product and the long division pass ASK 1 to `lisp_break_point`, because they put their integers
+  and their result on the value stack, where the collector finds them. So Ctrl-C there offers CONTINUE too
+  (issue #742).
+- The reader, the printer and the loop over `lisp_thread_pass` pass ASK 0. Their debugger offers ABORT only,
+  because they hold objects that the collector does not know of.
 - Where `%INTERRUPTED` is not there yet, as early in the boot, Ctrl-C signals CLARA:KEYBOARD-INTERRUPT as an
   error with no CONTINUE.
 - `calls` leaves out the call of `%INTERRUPTED`, so frame 0 is the call that Ctrl-C stopped.
@@ -3152,8 +3174,31 @@ the debugger, with C in kernel/lisp/builtin.c.
   the object of the call.
 - Calls that the evaluator walks are not in the list of calls, so they cannot be left by name. Only the texts
   of the self-test are walked.
-- The debugger does not step: there is no `step`, `next` or `out`. A look at each call would add work to the
-  path of a plain call.
+- `step`, `next` and `out` step from one safe point to the next (issue #740). A safe point is a call of a
+  function in Lisp and a jump backwards, in the machine and in code for the processor. A plain call costs no
+  more, because a thread that does not step sets nothing and looks at nothing new.
+- `step` stops at the next safe point, whatever the call, so it goes into a function that the frame calls.
+  `next` stops at the next safe point of the frame that is looked at, or once that frame has returned, so it
+  goes over the calls that the frame makes. `out` goes on until the frame returns, and stops in the caller.
+- A step needs the restart CONTINUE to go on from where the computation stopped: Ctrl-C and BREAK offer one,
+  and a plain error does not. Without it, the debugger says that there is nothing to step.
+- `cl::%step` sets the thread's step: a mode (1 for `step`, 2 for `next`, 3 for `out`) and the place of the
+  frame, kept with the thread (`g_step_mode`, `g_step_frame`, eval.h). It asks the next safe points to be
+  looked at (`lisp_attention`). `lisp_step_here` (vm.c) says which safe point stops the step.
+- The step stops in no frame that brings the thread back from the debugger. `g_step_from`, the frame that
+  armed the step, keeps it out of the debugger's own call of INVOKE-RESTART. `step_resuming` (vm.c) keeps it
+  out of BREAK, `%GIVE-UP`, `%STEPPED` and `%INTERRUPTED` while they return by their CONTINUE, so `step`
+  descends into the called function instead of stepping the resume itself. `calls` leaves out the same
+  functions, so what the debugger shows and where the step stops agree.
+- At the safe point that stops the step, `attend` calls `CLARA::%STEPPED`, as Ctrl-C calls `CLARA::%INTERRUPTED`:
+  the values of the last form, a division and the function in C last called are kept across the call and put
+  back. `%STEPPED` enters the debugger inside a RESTART-CASE with CONTINUE, so the thread steps on or goes on.
+- `out` runs until the frame returns, then stops at the first safe point after it, which is in the caller.
+  The step stays at the safe points, so it adds nothing to the path of a return. Showing the exact values
+  that the frame returned needs a look at every return, which the path of a plain call cannot pay, so `out`
+  shows the caller where control came back, not the values (issue #740, "Left" of the report).
+- The step tracks the calls that `g_call` has, which are the compiled ones, as `return` and `restart-frame`
+  do. In a world the prompt compiles what it reads, so these are the calls that a user sees.
 
 ### What a method of PRINT-OBJECT sees
 
@@ -4160,6 +4205,9 @@ in lisp/tls.lisp and the trusted roots in lisp/roots.pem.
 - A session of TLS has a lock, because one thread reads and another writes.
 - With `clara.net:*secret*`, `say` writes zeros over the record in the session page after `send-record`.
 - It also writes zeros over the plain bytes in the page that it allocates, before it frees the page.
+- A test may bind `clara.net::*said-plain*` to a function, which `say` and `write-text` call with the
+  address and byte count of that page before they free it, so a boot can look at the freed page and see
+  that no plain bytes stay (issue #736). It is NIL at first, costs one test, and holds no bytes.
 - A connection that ends without the close of TLS is an error for READ-LINE.
 - On TLS, a file of unknown length needs the close word from the other side, or it is not taken.
 
@@ -4285,10 +4333,12 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
 - The time zone goes across an upgrade as `(:time-zone 5)`. The account is read after the text of `/home`.
 - The function of the clock does not go across, because the text may define it.
 - `lisp/system.lisp` lists 11 variables besides the time zone (`clara.system::*settings*`), with their values
-  at load time.
+  at load time. `lisp/parker.lisp` adds `clara.parker:*sources*` to the list as it loads (issue #117), for
+  12 in all.
 - `carry` takes its list from `kept-settings`: those of `*settings*`, then the variable of each line of
   Settings with its default. It skips a symbol that has no package.
-- `clara.system:*releases*` goes across, because it is a line of Settings. `*release-key*` does not.
+- `clara.system:*releases*` goes across, because it is a line of Settings. `clara.parker:*sources*` goes
+  across, because it is in `*settings*`. `*release-key*` does not.
 - A world that leaves writes those that changed, as `(:name "CLARA.SOUND" "*VOLUME*" :variable)` and
   `(:value "CLARA.SOUND" "*VOLUME*" "35")`.
 - `arrive` sets the variable, says that a value that was no text is as this system makes it, and draws the
@@ -4385,19 +4435,32 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
   (`clara.system::*parker*`).
 - Packages are at `https://claraos.org/packages/`, from `packages/` of the repository, signed by the release
   workflow with the release key.
-- Whether packages get a key of their own is open.
+- One key signs the systems and the index of packages (issue #111). One repository and one workflow publish
+  both, and each package that `packages/` takes in gets the review that the system gets. A manifest begins
+  "ClaraOS system: " and an index "ClaraOS packages", so neither reader takes the other's text. Give packages
+  a key of their own when they come from other people, or when they move to a repository of their own.
 - A source is an address and a public key. `clara.parker:*sources*` can name several. Of two with one package
   name, the first wins.
+- `clara.parker:*sources*` is kept (issue #117): it is in `*settings*`, so it goes into /home/settings.lisp
+  and across an upgrade, as `clara.system:*releases*` does. A source that a user adds is there again in a
+  world that is made anew. Settings has a line for each source (issue #746).
+- A source's address is a web server (`https://`) or a directory of a volume, such as `2:/packages/`, laid out
+  the same way (issue #113). A machine without a network installs from a disk, as it takes the system from one
+  (`from-volume`). `volume-source-p` tells the two apart, `source-fetch` and `source-fetch-text` read either.
 - A package has the whole machine, so what is trusted is a source's key.
-- A machine takes packages by HTTPS only. It checks the index signature, and each file by length and SHA-512.
+- A machine takes packages by HTTPS or from a volume. It checks the index signature, and each file by length
+  and SHA-512, for both roads.
 - A manifest begins "ClaraOS system: " and an index "ClaraOS packages". Each reader takes only its own first
   line.
 - The index is lines of words, read without the Lisp reader, which would intern what arrives.
 - Parker passes over unknown lines, so the index form only gets additions.
+- `needs <name>` names a package to install with this one. `oldest <name> <version>` names the oldest version
+  of a needed one that will do (issue #120). A Parker from before the line passes over it and installs what a
+  source has; this one reads it, in `entry-line`, and `plan` holds a needed package to the floor.
 - A package with a wrong known line or a missing file is not shown. `tools/release.py` refuses to publish it.
 - Files are published at `<name>/<version>/<file>`, so an index never names another version's files.
-- Parker's window asks the sources when it opens, and its last row names them first. Nothing asks while it is
-  closed.
+- Parker's window asks the sources at Ctrl-R, not when it opens (issue #116): the window opens with what is
+  installed, and its last row says which key asks. Nothing goes out before that key.
 
 ### Packages on the machine
 
@@ -4411,16 +4474,28 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
 - A package loads in a thread of its own, like a file of `/home`. After two starts that did not reach a
   prompt, no package loads.
 - Load files load at install. An application's file loads at first pick, installed with its full file name.
+  At install Parker reads each application's file to its end and evaluates nothing, so a file that it cannot
+  read refuses the package there, not only at the pick (issue #115, `bring` with `:verify`, `read-whole`).
 - Parker loads the files of a package inside CLARA:WITH-STANDARD-READER (`bring`), with `*PACKAGE*` bound to
   COMMON-LISP-USER.
 - The world remembers the packages of the language that each package made. Removal deletes them and its
   applications.
-- Definitions in a package of the language that existed before stay after removal.
+- An install notes what a package's files define in COMMON-LISP-USER, a function, a macro or a variable that
+  was not there before, writes the record on the disk beside the package (`/packages/<name>/defined`), and
+  removal takes those back (issue #114, `defined-outside`, `write-defined`, `take-back-disk-definitions`).
+  The record on the disk outlasts the install's world, so a removal after a start that reloaded the package
+  still takes the definitions back. The look for new definitions runs at the install only, on
+  COMMON-LISP-USER's own symbols, where a load's unqualified definitions go: a look on every package, on each
+  of a start's many loads, cost the host tests a quarter of their time, because that package grows over a run.
+  The install's own world removes by the function object, so a definition that something replaced since
+  stays; a later world removes the recorded names. A definition qualified into another package is not tracked.
 - `delete-packages` tries again while a pass deletes a package.
 - `unload` removes what `bring` recorded in `*FEATURES*` and `*MODULES*`.
 - A package that fails at install is not installed. One that fails at a start stays installed, is reported,
   and retries next start.
-- A newer version that fails leaves no older one.
+- A newer version is loaded before the older one's files go (issue #112, the second way): `put-newer` writes
+  it into a directory beside the older one's, loads it from there, and only then puts it in the older one's
+  place. A newer version that fails to load leaves the older one installed and loaded, and says so.
 
 ### ASDF and the Quicklisp package
 
@@ -4598,6 +4673,19 @@ are the windows of text and their parts.
 - A world saved while the window manager ran starts in it. A variable of the world records this.
 - The substrate calls RESUME at every boot. It forgets old windows and pixels and starts with one REPL.
 - A world made from the files starts at the console.
+- The console draws an emoji as a picture in two cells, once lisp/draw.lisp and lisp/type.lisp have handed it
+  `emoji-p` and a drawer (`provide-emoji`, called in `clara.draw:start`, issue #253). A code under #x2000
+  asks nothing more, so a line of ASCII costs what it did.
+- The screen draws the emoji picture, and the serial port stays as it is: it sends the UTF-8 bytes it always
+  sent, and the terminal at the other end draws them.
+- Backspace and the other line keys take an emoji by both of its cells, and the cursor stands where the
+  emoji began (issue #253, `line-cells`). The screen path counts cells, not characters, so an edit or a cut
+  that takes an emoji back takes both of them. Backspace, Delete, Ctrl-K and Ctrl-W over an emoji at the end
+  of a line go to the screen path for this, and the serial port still sends its one rubout, byte for byte.
+- An emoji that wraps to a new row from the last column of the screen leaves a cell of the row above blank.
+  The cursor cannot return across that blank cell until the console keeps its rows (issue #147), so after a
+  key takes such an emoji back the cursor stays on the wrapped row. Both of its cells still go. At the first
+  prompt a line rarely reaches the last column.
 
 ### The line of the console
 
@@ -4605,9 +4693,35 @@ are the windows of text and their parts.
   filled.
 - When the line fills its row, the next row starts for the cursor.
 - `*begun*` records that the row started only for the cursor, so Enter makes no empty row there.
-- An escape sequence is one key, and the console drops it. The console has no history and no cursor in its
-  line.
-- The first prompt and the serial port keep the old Delete, which removes the last character.
+- An escape sequence is one key, and the console drops it on the serial port, so the arrows there do nothing.
+- With a screen, the console echoes the line for itself and the cursor moves (issue #318, `console-echo`,
+  `line-recall`, `read-text-line`). The arrows left and right, Home and End, Ctrl-A, Ctrl-E and the word
+  moves place it, Ctrl-K and Ctrl-W cut, and a character goes in where the cursor stands.
+- The screen shows the line and a bar where the cursor is. The serial port stays as before: it rubs the line
+  out from where it changed and types the new end, a rubout and a character at a time (`serial-edit`).
+- A key that moves the cursor to the end of a line (the arrow right, End, Ctrl-E, a word move) changes no
+  text, so `becomes` writes nothing and draws the bar at the end on the screen alone; the serial port gets
+  nothing and keeps its bytes (issue #318).
+- `provide-keys` (from lisp/input.lisp) hands the console the codes of the arrows and the other keys, which
+  load after it. Without them, and with no screen, the line stays as it was: the cursor at the end.
+- Delete at the cursor removes the character there (issue #319). On the serial port, which has no cursor, and
+  with no screen, Delete removes the last character, as before.
+- Ctrl-V types what was copied last (issue #163, `paste`). lisp/windows.lisp hands the console the clipboard
+  with `provide-clipboard`, for a world that had the window manager and left it.
+- The console draws a line in the one ink, with no parenthesis colours (issue #150), because a scan of the
+  line at each key would slow the GC stress boot that types through this console.
+- The console keeps the rows that leave the top of its screen, in a ring of page frames (issue #147). Page
+  Up and Page Down show the rows before and after the screen, as a REPL window does. The grid of the cells
+  and the ring are page frames, not the Lisp heap, so they do not grow the saved world. `show` keeps a cell
+  with one store, and `scroll` keeps a row that leaves with one `copy-memory`, so the GC stress boot does
+  not feel it. What the substrate drew before Lisp ran is not kept, and shows as blanks once it leaves the
+  top. A line that reflows past the top still loses those rows of it.
+- The first prompt keeps no history (issue #167). A line that goes on inside a form begins where the
+  convention has it when the keyboard typed the form, and keeps the serial port's own blanks otherwise
+  (issue #531). The serial port stays byte for byte as it was for each of these.
+- The console and the terminal put a line together with one `read-edited-line`, and share the one copy of
+  `alike`, `word-character-p`, `word-start` and `word-end`, which the console has since it loads first
+  (issue #756). `leftwards`, `rightwards` and `cut-out` differ between them and stay apart.
 - An Escape with nothing after it types nothing.
 - A sequence is over after a quarter of a second with no byte.
 - One wait for the event of the port does not end a sequence, because a byte that was taken before can set the
@@ -4957,6 +5071,9 @@ are the windows of text and their parts.
 - Three presses select a line, with all the rows that the line has in the window.
 - Ctrl-A selects all only in Emma. A REPL window keeps as many as 100,000 rows.
 - Known limit: no keyboard highlight, since Shift with an arrow has no code. The first prompt has no pointer.
+- The first prompt has no pointer, so it highlights and copies nothing, but Ctrl-V types what was copied last
+  (issue #163, `clara.console::paste`), for a world that had the window manager and left it with
+  `(clara.windows:stop)`. lisp/windows.lisp hands the console the clipboard with `provide-clipboard`.
 
 ### Parentheses
 
@@ -4989,7 +5106,9 @@ are the windows of text and their parts.
 - The colours are `clara.syntax:*colors*`, `*stray*` and `*hint*`, each red, green and blue. NIL turns one
   off.
 - Five of the six colours have a contrast of 7 to 1 or more against the paper. The purple has 6.96 to 1.
-- The first prompt and the serial port show none of this.
+- The first prompt and the serial port show none of this (issue #150). The first prompt now echoes its line
+  for itself (issue #318), but in the one ink: a scan of the line at each key would slow the GC stress boot
+  that types through this console.
 
 ### Indentation of a form
 
@@ -5026,8 +5145,12 @@ are the windows of text and their parts.
   that line loses its given blanks.
 - Ctrl-D in a line that holds only its given blanks means that no more input is coming, as at the start of a
   line.
-- The serial console and the screen of the first prompt give a line no blanks. A serial line cannot tell a
-  paste from typing.
+- The serial port gives a line no blanks, since a serial line cannot tell a paste from typing. The screen of
+  the first prompt gives the blanks to a line that the keyboard types inside a form (issue #531), by the
+  indentation in columns, since every line there sits behind a two-column prompt. `read-text-line` passes
+  them as BEGIN only when the keyboard began the form (`*form-from-keyboard*`). The console hands the work to
+  a function that lisp/terminal.lisp gives it (`provide-indent`), because syntax loads after the console. A
+  line that wraps is the rare case it does not adjust for.
 
 ### Indent guides
 
@@ -5060,8 +5183,9 @@ are the windows of text and their parts.
   echo it is dropped.
 - Ctrl-Left and Ctrl-Right go by a word, as Alt-Left and Alt-Right do (RECALL in `read-text-line`).
 - Ctrl-Up and Ctrl-Down are Up and Down: the history, in a listener's line only.
-- `read-edited-line` gives a code past `char-code-limit` to RECALL. Without RECALL, at the first prompt and
-  the serial port, a Ctrl arrow does nothing.
+- `read-edited-line` gives a code past `char-code-limit` to RECALL. The first prompt has a RECALL of its own
+  with a screen (`line-recall`, issue #318). On the serial port, and with no screen, there is none, so a Ctrl
+  arrow does nothing.
 - A click on a character of the line puts the cursor before it. A click behind the end, in a row of the line,
   puts it at the end (`clicked-place`).
 - The mouse thread hands the place to the reader as the key `+placed+`. The reader takes it only while the
@@ -5208,7 +5332,12 @@ are the windows of text and their parts.
   variable has no package.
 - Colours have no line. `clara.syntax:*colors*`, `*stray*`, `*hint*` and `clara.windows:*highlight*` are in
   `*settings*`, so they go into settings.lisp and across an upgrade.
-- `clara.parker:*sources*` has no line, because one text does not give back a list of (address key) lists.
+- `clara.parker:*sources*` has a line for each source, under the heading "Package sources" at the end of the
+  window (issues #746 and #117). A source line shows its address and its key, and Enter edits the two as one
+  text, "address key". A line "(add a source)" adds one, and Delete takes the picked source out. The lines
+  are built in `listed` from `clara.parker:*sources*`, not by `define-setting`, so the count follows the
+  list. The list goes into /home/settings.lisp and across an upgrade, because `*sources*` is in `*settings*`,
+  and each change writes the file (`keep`).
 - The last part, "The list under Applications", lists each application and then each command, with
   "an application" or "a command" after the name.
 - Ctrl+Up and Ctrl+Down move the picked name in its kind, and the name stays picked. On any other line, Ctrl
@@ -5712,9 +5841,12 @@ runs the suite. The CI workflows are in .github/workflows.
   has 300 s (`TIMEOUT=300` in the Makefile), and CI is slower than the Mac.
 - tools/stress.txt tests CONTINUE through a handler of KEYBOARD-INTERRUPT, because a debugger under a
   collection at every safe point is too slow for a boot.
-- It defines `quick-stress-sum` (code for the processor) and `stress-sum` (the machine) before
-  `(cl::%collect-every 1)`. One form runs both, the handler makes a list of 5 lists, and the answer is
-  `((T 5) (T 5))`.
+- It defines `quick-stress-sum` (code for the processor) before `(cl::%collect-every 1)`. One form runs it,
+  the handler makes a list of 5 lists, and the answer is `(T 5)`. It ran the machine's `stress-sum` as well
+  until issue #750: one form in place of two makes the boot shorter, and the evaluator's half of the boot
+  stresses the machine. Its reader, compiler and evaluator forms are texts in a variable, set before the
+  collection is on; one typed form reads and evaluates them with `read-from-string` and `eval`, so the
+  console reads few keys under the collection, whose time follows the heap, which grew (issue #750).
 - A session function made with `*translate*` NIL is translated before the end of tools/session.txt, or
   `translate-all` in tools/resumed.txt answers more than 0.
 - The entries of tools/resumed.txt come after its `translate-all`, and they translate their functions of the
@@ -5771,14 +5903,15 @@ runs the suite. The CI workflows are in .github/workflows.
 - A walk of 1,400 random keys in Emma, with the seed 13, holds the editor against a second editor of the tests
   (`ref`).
 - The walk picks a Ctrl arrow by the step number, so it draws the same random numbers as without it.
-- Each threshold of the walk is half of the least count of the seeds 1 to 16 or less, at 1,400 steps. A
-  comment above the checks says how to set them again after a change to the keys of the walk.
+- Each threshold of the walk is half of the least count of the seeds 1 to 30 or less, at 1,400 steps. A
+  comment above the checks, and `tools/host/emma-walk.lisp`, say how to set them again after a change to the
+  keys of the walk. The walk is `emma-key-walk`, a function of the seed and the step count.
 - One planted error for each counter makes its kind of step do nothing, and its check fails.
 - `hinted` counts the steps with a hint (`+hint+`), not each step with a fourth of a tint. The fourth is also
   `+highlight+` and `+places+`, so a walk without hints could not fail the old count.
 - `colored` must be above 3000, because a walk with no parenthesis, string or comment typed still gives 1616.
-- The seed 16 lays out no line in 1,400 steps, so it fails `(> *laid-out* 0)`. The other 15 seeds pass each
-  check.
+- Tab has five of its hundred steps, so each seed from 1 to 30 lays out at least seven lines (issue #733).
+  Before, Tab had two, and the seed 16 laid out none, so it failed `(> *laid-out* 0)` (issue #721).
 - `editor-tints` is the reference of Emma's colours: the hint by SBCL's reader, the other places by SBCL's
   SEARCH.
 - `history-writes` counts the calls of `add-to-file` and `write-counted` while typed lines go into
@@ -6017,6 +6150,10 @@ runs the suite. The CI workflows are in .github/workflows.
 - tools/ansi/run.py counts "later" as a pass, and the summary lists the tests.
 - A test gets no second run for other failures. Reason: a second run makes OPEN.IO.30 pass from the file of
   its first run.
+- The one exception is a flaky draw (`flaky-draw-p` in rt.lisp): ENCODE-UNIVERSAL-TIME.1 draws a day and a
+  time zone before 1900 began in Greenwich about once in seventy runs, which the language refuses. `attempt`
+  draws that test again, three draws at most, so a sound run does not fail the job (issue #748). The check is
+  the exact words of the error, so only that draw is drawn again.
 - When the process of the harness starts again, the runner gives the owed tests to the new process.
   The runner also gives it the tests of the earlier chapters.
 - The new process reads the record of each owed test again and keeps the test.
@@ -6050,6 +6187,9 @@ manual, README, the community files and DESIGN.md.
 - site/build.py builds the manual, site/manual.html. `make test` types its prompt sessions at a kernel.
 - The build compares the lists of definitions in the manual with the kernel tables in both directions.
   It stops on a difference.
+- The build holds every form line of a `<pre>` block to 84 characters (`check_lines`, issue #747), because
+  a box shows that much. A form line is one you type: the prompt `&gt; ` or a two-space continuation. A line
+  that the kernel or a tool prints is not checked, because you cannot break it.
 - A manual line ends with the answer in `<kbd class="answer">` (site/build.py), so `make test` asks the
   question.
 - The manual launches a lesson of Sara and closes it with Ctrl-Q through `clara.windows:key-typed`.

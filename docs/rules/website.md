@@ -41,6 +41,18 @@ section "The website and the documents" of `DESIGN.md` has the decisions.
 - **A link to another page of the site must name a page that `make site` builds.** Otherwise `make site`
   stops, as it does for a missing id.
 
+## The packages page, site/packages.html
+
+- **site/packages.html lists the packages, built from `packages/` (issue #118).** `site/build.py` fills
+  `{{packages}}` with a card for each package, from its file `package`: the name, the version, what it is,
+  the oldest ClaraOS it is for, the packages it needs, the applications it brings, and a link to its files in
+  the repository. So the page cannot fall behind what Parker installs. `parse_package` reads a file
+  `package`, the way `described` in `tools/release.py` does, and `packages_list` makes the cards.
+- **The front page and the manual's chapter on packages link to it.** `check_anchors` holds those links, so
+  the page is in the `pages` that `make site` builds.
+- **`site/build.py --packages <file>` writes the aarch64-packages session (issue #119).** It is a test
+  session, not a page. `docs/rules/testing.md` has it. It uses the same `parse_package`.
+
 ## The user manual, site/manual.html
 
 - **Change the manual in the same pull request.** The manual is the second page of the website. Julio
@@ -69,6 +81,14 @@ section "The website and the documents" of `DESIGN.md` has the decisions.
 - **How to write a transcript line.** Write `&lt;`, `&gt;` and `&amp;` as in any HTML. A form that goes on
   has two spaces before its next line. Break a line that would be longer than 84 characters, because a box
   shows that much of a line.
+- **`make site` refuses a form line longer than 84 characters.** `check_lines` in site/build.py holds every
+  form line of a `<pre>` block to the limit, with the HTML tags taken out and each entity as one character.
+  A form line is one you type: a line that begins with the prompt `&gt; `, or a line that continues such a
+  form with two spaces. The build stops and names each line that is too long (issue #747). Break it the way
+  above: a form that goes on has two spaces before its next line.
+- **A line that the kernel or a tool prints is not held to 84 characters.** You cannot break it without
+  changing what the machine showed, so `check_lines` leaves it alone. A message or a value that is too long
+  overflows its box, and the box shows the first 84 characters. The machine says what it says.
 - **`<kbd>Ctrl-C</kbd>` alone on a line is the key.** It comes after a form that the whole manual types one
   time.
 - **`<kbd class="answer">` is an answer.** A machine line can end with text in `<kbd class="answer">`.

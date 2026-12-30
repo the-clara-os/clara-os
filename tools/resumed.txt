@@ -544,7 +544,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (NIL :SLEPT)
 > (defun long-product () (let ((x (1- (ash 1 2800000)))) (write-line "multiplying now") (integer-length (* x x))))
 LONG-PRODUCT
-> (let ((clara.listener:*debugger* t)) (long-product))                   ; A long product offers ABORT only.
+> (let ((clara.listener:*debugger* t)) (long-product))                   ; A long product now offers CONTINUE too (#742).
 multiplying now
 ^W ^multiplying now
 ^C
@@ -555,9 +555,176 @@ debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
 Type HELP for debugger help.
 
 restarts (invokable by number or by possibly-abbreviated name):
- 0: [ABORT] Give up what was typed and go back to the prompt.
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
 
 (LONG-PRODUCT)
+^A top
+0] top
+> (defun st-sum (n) (break "summing") (let ((s 0)) (dotimes (i n s) (setq s (+ s i)))))  ; step, next and out (issue #740)
+ST-SUM
+> (defun st-plus (x) (+ x 100))
+ST-PLUS
+> (defun st-run (n) (st-plus (st-sum n)))
+ST-RUN
+> (list (clara.native:translate 'st-sum) (clara.native:translate 'st-plus) (clara.native:translate 'st-run))
+(ST-SUM ST-PLUS ST-RUN)
+> (let ((clara.listener:*debugger* t)) (st-run 4))                       ; next walks the frame, out leaves it
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ summing
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(ST-SUM 4)
+^A next
+0] next
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(ST-SUM 4)
+^A l
+0] l
+N = 4
+S = 0
+I = 1
+^A next
+0] next
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(ST-SUM 4)
+^A l
+0] l
+N = 4
+S = 1
+I = 2
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the call returned, and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(ST-RUN 4)
+^A continue
+0] continue
+106
+> (setq clara.native:*translate* nil)                                    ; step goes into a call (issue #740): the machine
+NIL
+> (defun mdeep (y) (let ((s 0)) (dotimes (i 2 s) (setq s (+ s y)))))
+MDEEP
+> (defun mshallow () (break "in the machine") (+ 1 (mdeep 10)))
+MSHALLOW
+> (setq clara.native:*translate* t)                                      ; and code for the processor
+T
+> (defun pdeep (y) (let ((s 0)) (dotimes (i 2 s) (setq s (+ s y)))))
+PDEEP
+> (defun pshallow () (break "in the processor") (+ 1 (pdeep 20)))
+PSHALLOW
+> (list (clara.native:translated-p 'mshallow) (clara.native:translated-p 'pshallow))
+(NIL T)
+> (let ((clara.listener:*debugger* t)) (mshallow))
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ in the machine
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(MSHALLOW)
+^A step
+0] step
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(MSHALLOW)
+^A step
+0] step
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(MDEEP 10)
+^A top
+0] top
+> (let ((clara.listener:*debugger* t)) (pshallow))
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ in the processor
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(PSHALLOW)
+^A step
+0] step
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(PSHALLOW)
+^A step
+0] step
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+ the step stopped at the next safe point
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(PDEEP 20)
 ^A top
 0] top
 > (mapcar #'clara.native:translate '(slow-stage slow-spin-sum))          ; code for the processor again, as the resumed world expects

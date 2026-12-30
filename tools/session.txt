@@ -1694,6 +1694,16 @@ abcdef
   ((row clara.console::*row*)) (show 10) (push (append (state) (list (- clara.console::*row* row))) seen))
   (reverse seen)))))
 ((2 0) (0 1 T) (1 0 NIL) (0 0 NIL 0))
+> (clara:with-lock-held (clara.console::*lock*) (if (null clara.console::*screen*) (list (and clara.console::*draw-emoji* t) 2 1) (let ((a clara.console::*column*)) (clara.console::show #x1F680) (let ((b clara.console::*column*)) (clara.console::show 65) (list (and clara.console::*draw-emoji* t) (- b a) (- clara.console::*column* b))))))
+(T 2 1)
+> (list (eql clara.console::*key-left* clara.input:+left+) (eql clara.console::*key-up* clara.input:+up+) (and clara.console::*clipboard* t) (multiple-value-list (clara.console::line-recall clara.input:+left+ "abc" 3)) (multiple-value-list (clara.console::line-recall clara.input:+end+ "abc" 0)))
+(T T T ("abc" 2) ("abc" 3))
+> (progn (setf (clara.windows:clipboard) "xy") (let ((clara.console::*reading* t)) (clara.console:key-typed 22)) (prog1 (copy-list clara.console::*keys*) (clara:with-lock-held (clara.console::*keys-lock*) (setq clara.console::*keys* nil)) (setf (clara.windows:clipboard) "")))
+(120 121)
+> (let ((cols clara.console::*columns*) (rows clara.console::*rows*)) (clara:with-lock-held (clara.console::*lock*) (setq clara.console::*kept-count* 0 clara.console::*kept-first* 0 clara.console::*view* 0 clara.console::*row* 0 clara.console::*column* 0) (clara.unsafe:fill-memory-32 clara.console::*grid* (* rows cols) 32) (dotimes (i (+ 2 rows)) (clara.console::show (char-code (digit-char (mod i 10)))) (clara.console::show 10))) (clara.console:key-typed clara.input:+page-up+) (let ((up (plusp clara.console::*view*)) (digit (and (digit-char-p (code-char (clara.console::view-cell 0 0))) t))) (clara.console:key-typed clara.input:+page-down+) (list (plusp clara.console::*kept-count*) up digit (zerop clara.console::*view*))))
+(T T T T)
+> (list (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* t)) (length (clara.console::first-prompt-blanks))) (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* nil)) (clara.console::first-prompt-blanks)))
+(6 NIL)
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
 (NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
@@ -1981,6 +1991,28 @@ BAR-IN
       (clara.draw:free-surface scratch)
       same))
 ROW-IS
+> (defun cell-char (col row)                                            ; what a cell of the window on top shows, of a
+    (let ((face (clara.windows:window-surface (clara.windows:focused-window)))  ; small alphabet, ? for none: for a
+          (ink (clara.draw:color 232 227 244)) (paper (clara.draw:color 30 27 46))) ; NEVER wait to say what it saw (#749)
+      (dolist (ch '(#\Space #\> #\7) #\?)
+        (let ((scratch (clara.draw:allocate-surface 8 16)) (same t))
+          (clara.draw:draw-text scratch 0 0 (string ch) ink paper)
+          (dotimes (y 13)
+            (dotimes (x 8)
+              (unless (= (clara.draw:pixel scratch x y) (clara.draw:pixel face (+ (* 8 col) x) (+ (* 16 row) y)))
+                (setq same nil))))
+          (clara.draw:free-surface scratch)
+          (when same (return ch))))))
+CELL-CHAR
+> (defun row-seen (row)                                                 ; the first 8 cells of ROW as text, and the
+    (list (coerce (loop for c from 0 below 8 collect (cell-char c row)) 'string) ; columns of it that have the cursor bar
+          (loop for c from 0 below 8 when (bar-in c row) collect c)))
+ROW-SEEN
+> (defmacro waited (name row test)                                      ; UNTIL, and on NEVER what ROW showed, the
+    `(let* ((start (get-internal-real-time)) (got (until ,test))        ; cursor there, and the wait in ms, so a CI
+            (ms (* (floor 1000 internal-time-units-per-second) (- (get-internal-real-time) start)))) ; log says why (#749)
+       (if (eq got 'ok) (list ,name 'ok) (list* ,name 'never ms (row-seen ,row)))))
+WAITED
 > (list 'digits (until (and (row-is 23 "> 1234  " nil nil) (bar-in 6 23)))) ; four digits typed in the REPL, and not entered,
 ^M sendkey 1
 ^M sendkey 2
@@ -2038,10 +2070,10 @@ ROW-IS
 (CLEARED OK "14")
 > (progn (setf (clara.windows:clipboard) (make-string 2000 :initial-element #\7)) 'long) ; a line of more rows than
 LONG
-> (list 'pasted (until (and (row-is 23 "77      " nil nil) (bar-in 2 23)))) ; the window has: its end is in the last row,
+> (waited 'pasted 23 (and (row-is 23 "77      " nil nil) (bar-in 2 23)))   ; the window has: its end is in the last row,
 ^M sendkey ctrl-y
 (PASTED OK)
-> (list 'followed (until (and (row-is 0 "> 777777" nil nil) (bar-in 2 0)))) ; and the window follows its cursor to its first
+> (waited 'followed 0 (and (row-is 0 "> 777777" nil nil) (bar-in 2 0)))    ; and the window follows its cursor to its first
 ^M sendkey ctrl-a
 (FOLLOWED OK)
 > (list 'back-at-the-end (until (and (row-is 23 "77      " nil nil) (bar-in 2 23)))) ; row (issue #321), and back to its end
@@ -2447,9 +2479,9 @@ ab   c"
          (defvar *faulty* (clara.windows:launch "Faulty"))               ; window of the debugger's own, and the thread waits
          (list (clara:thread-alive-p *faulty*) (mapcar #'clara.windows:window-title (clara.windows:windows))))
 (T ("Debugger: Faulty" "REPL"))
-> (list (clara:destroy-thread *faulty*) (until (= (length (clara.windows:windows)) 1)) (clara:thread-alive-p *faulty*)
-        (clara.windows:remove-application "Faulty"))
-(T OK NIL "Faulty")
+> (list (clara:destroy-thread *faulty*) (until (not (clara:thread-alive-p *faulty*)))   ; the window closes as the thread
+        (= (length (clara.windows:windows)) 1) (clara.windows:remove-application "Faulty")) ; leaves, so wait for the thread
+(T OK T "Faulty")
 > (progn (clara.windows:define-application "Faulty" (lambda () (car 5)))  ; a restart typed in that window ends the thread
          (setq *faulty* (clara.windows:launch "Faulty"))                 ; of the application with its error (issue #728)
          (list (until (= (length (clara.windows:windows)) 2)) (clara.windows:window-title (clara.windows:focused-window))))

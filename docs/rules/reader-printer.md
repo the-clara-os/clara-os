@@ -45,6 +45,13 @@ Julio's issue #411 is about this part, and `DESIGN.md` has the decisions.
 - **The reader's texts in lisp.c hold the edges of both.**
 - **The rule is the standard's, not SBCL's routine.** SBCL puts bars around a few more names (issue #427).
   Compare a change with SBCL on random names. Those few names are the only difference.
+- **`as_sbcl_counts` counts a letter, of ASCII or beyond, as a number marker.** SBCL takes a cased letter
+  for a number marker in a name that could be a number, so `0Ñ` gets bars (issue #734). `cased_letters` is
+  the table of letters beyond ASCII that have a case, 2,806 in 145 ranges, which `python3 -I tools/cased.py`
+  makes from SBCL. A letter with no case, such as a Han character, is no marker there.
+- **Compare a change to the bars of a number with `tools/bars.py`.** It asks `build/ansi/clara` and SBCL for
+  `prin1-to-string` of `make-symbol` of random names, and says which differ. For issue #734, 90,000 names of
+  2 to 5 characters over three seeds all read alike. Build the program first with `make build/ansi/clara`.
 - **A name that NFKC changes gets bars, as SBCL's `normalized-p` says.** `nfkc_moves` decomposes each piece
   of the name and puts the marks in the order of their classes. Then it puts the parts together again as
   SBCL's `canonically-compose` does, and compares (issue #720). Keep it to SBCL's code, not to the text of

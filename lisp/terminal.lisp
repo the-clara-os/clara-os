@@ -1183,13 +1183,9 @@
           (cons (cons (terminal-count terminal) (terminal-column terminal)) (terminal-cells terminal)))
     (put terminal cells 0 (length cells) ink)))
 
-;; How many characters A and B begin with that are the same in both.
-(defun alike (a b)
-  (let ((count 0) (limit (min (length a) (length b))))
-    (loop
-      (when (or (= count limit) (not (char= (char a count) (char b count))))
-        (return count))
-      (setq count (1+ count)))))
+;; ALIKE is the console's, which loads first (issue #756): so are
+;; WORD-CHARACTER-P, WORD-START and WORD-END below. The terminal calls
+;; CLARA.CONSOLE's, and the world keeps one copy of each.
 
 ;; The line that is being read is LINE now, and POINT of its characters
 ;; stand before the cursor. The rows are brought to that from what they
@@ -1217,7 +1213,7 @@
     (hide-cursor terminal)
     (let* ((shown (and (terminal-followed terminal) (row-number terminal 0)))
            (was (terminal-echoed terminal))
-           (same (alike was line))
+           (same (clara.console::alike was line))
            (guides (terminal-guides terminal))
            (guide (and guides (clara.syntax:guide)))
            ;; So many blanks the line begins with: its guides are in those.
@@ -1462,36 +1458,12 @@
           (return at))
         (setq at (1+ at))))))
 
-;; Where a word begins that the cursor is in or behind, from before the
-;; character POINT of LINE, and where the word ends that it is in or
-;; before: a word is what stands between white space and parentheses
-;; (issue #320). NIL where the cursor would not move.
-(defun word-character-p (character)
-  (not (member character '(#\Space #\Tab #\Newline #\( #\)))))
-
-(defun word-start (line point)
-  (let ((at point))
-    (loop
-      (when (or (zerop at) (word-character-p (char line (1- at))))
-        (return))
-      (setq at (1- at)))
-    (loop
-      (when (or (zerop at) (not (word-character-p (char line (1- at)))))
-        (return))
-      (setq at (1- at)))
-    (and (< at point) at)))
-
-(defun word-end (line point)
-  (let ((at point) (end (length line)))
-    (loop
-      (when (or (= at end) (word-character-p (char line at)))
-        (return))
-      (setq at (1+ at)))
-    (loop
-      (when (or (= at end) (not (word-character-p (char line at))))
-        (return))
-      (setq at (1+ at)))
-    (and (> at point) at)))
+;; WORD-CHARACTER-P, WORD-START (where a word begins that the cursor is in or
+;; behind) and WORD-END (where it ends) are the console's: it loads first and
+;; has the same three, and READ-TEXT-LINE below calls CLARA.CONSOLE's (issue
+;; #756, #320). LEFTWARDS, RIGHTWARDS and CUT-OUT differ from the console's (a
+;; cell that nothing shows, the window's clipboard), so the terminal keeps
+;; those.
 
 ;; LINE without its characters from FROM to before TO, which are what was
 ;; cut last from then on, for every window (CLARA.WINDOWS:CLIPBOARD), as in
@@ -1531,6 +1503,24 @@
           (return))
         (setq rest (cons (car entry) rest))))
     (nreverse rest)))
+
+;; The console loads before syntax and the listener, so it cannot work out
+;; the indentation itself (issue #531). It is handed two functions here: one
+;; says whether a form is open that the next line goes on inside, and one how
+;; far in that line begins, in columns of the form's text, from
+;; CLARA.SYNTAX:INDENTATION over the form so far (CLARA.LISTENER:*BEGUN*).
+;; The console draws every line behind a prompt of two columns, so the
+;; indentation in columns is the count of blanks to give; a line that wrapped
+;; is the rare case it does not adjust for.
+(clara.console::provide-indent
+ (lambda ()
+   (let ((begun clara.listener:*begun*))
+     (and (stringp begun) (plusp (length begun)))))
+ (lambda ()
+   (let ((begun clara.listener:*begun*))
+     (and (stringp begun) (plusp (length begun))
+          (values (clara.syntax:indentation (clara.syntax:scan begun nil :before nil)
+                                            (lambda (tag) (declare (ignore tag)) begun)))))))
 
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming, which is what Ctrl-D at the start of a line says. The cursor
@@ -1614,19 +1604,19 @@
                                  ;; Ctrl with an arrow to the side moves by a word, as Alt does (issue #705).
                                  ((or (= code (+ clara.input:+alt+ clara.input:+left+))
                                       (= code (+ clara.input:+control+ clara.input:+left+)))
-                                  (let ((to (word-start typed point)))
+                                  (let ((to (clara.console::word-start typed point)))
                                     (when to
                                       (values typed to))))
                                  ((or (= code (+ clara.input:+alt+ clara.input:+right+))
                                       (= code (+ clara.input:+control+ clara.input:+right+)))
-                                  (let ((to (word-end typed point)))
+                                  (let ((to (clara.console::word-end typed point)))
                                     (when to
                                       (values typed to))))
                                  ((= code 11)
                                   (when (< point (length typed))
                                     (cut-out typed point (length typed))))
                                  ((= code 23)
-                                  (let ((to (word-start typed point)))
+                                  (let ((to (clara.console::word-start typed point)))
                                     (when to
                                       (cut-out typed to point))))
                                  ((not listening)

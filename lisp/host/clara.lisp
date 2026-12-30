@@ -543,6 +543,15 @@
   (setq *left* (list place values again))
   (invoke-restart (symbol-value (find-symbol "*TOP*" "CLARA.LISTENER"))))
 
+;; The step (cl::%step on a kernel, issue #740). Here no safe points of a
+;; running computation come, so what the debugger asked for is kept for a
+;; test to look at, and the substrate does not bring a thread back: the
+;; CONTINUE restart that the step command invokes goes on as it would.
+(defvar *stepped* nil)
+
+(defun host-step (mode place)
+  (setq *stepped* (list mode place)))
+
 ;; The two that read as READ-FROM-STRING does and do not evaluate a form
 ;; after #. as it does (lisp/boot.lisp). SBCL's reader is told what such a
 ;; form comes to by a readtable for each, and where it has nothing to

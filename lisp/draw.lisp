@@ -555,4 +555,14 @@
            (format t "draw: a screen of ~D by ~D pixels~%" width height))
           (t
            (format t "draw: no screen, and surfaces to draw on all the same~%"))))
+  ;; The console (lisp/console.lisp) draws an emoji as a picture in two cells
+  ;; too, at the first prompt and once the window manager has gone (issue
+  ;; #253). It is loaded before this file and knows no CLARA.DRAW, so this
+  ;; hands it EMOJI-P and a function that draws one on the screen surface at
+  ;; the pixel X and Y, in INK on PAPER.
+  (clara.console::provide-emoji
+   #'emoji-p
+   (lambda (x y character ink paper)
+     (when *screen*
+       (draw-cells *screen* x y (coerce (list character +taken+) 'string) ink paper))))
   (and *screen* t))

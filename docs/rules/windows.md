@@ -301,7 +301,13 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   `render` draws them after the cells of the row.
 - **Tab and Enter of Emma lay out a line with the same call of `clara.syntax:indentation`.** A change to one
   goes into the other, into `ref-lay-out` and into the Enter of `ref-plain-key` (issue #530).
-- **The serial console and the first prompt screen give no blanks.**
+- **The serial port gives no blanks; the first prompt screen gives them to a keyboard line (issue #531).**
+  A line that goes on inside a form gets the blanks of its indentation when the keyboard began the form
+  (`*form-from-keyboard*`, set in `next-code`), by the indentation in columns, since every line there sits
+  behind a two-column prompt. `read-text-line` passes them as BEGIN. lisp/terminal.lisp hands the console a
+  function (`provide-indent`) that reads `clara.listener:*begun*` and asks `clara.syntax:indentation`,
+  because both load after the console. A line that the serial port sends keeps its own blanks, so none are
+  added. A line that wraps is not adjusted for.
 - **Guide test helpers.** `+guide+` is the colour, and a blank with the tint `+guide+` is a guide to
   `row-tinted-p`. The fifth argument of `wrong-cells` names the guides. `editor-guides` asks the reader of
   SBCL where they are. `ref-plain-key` does Enter the slow way.
@@ -435,6 +441,69 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   its fourth row by then. It types into the middle of a line that the up arrow brought back. That line is one
   more line for tools/upgrade.txt to count. The website picture
   shows it, so its `alt` in site/index.html says so.
+- **The first prompt echoes for itself on the screen (issue #318).** `clara.console:console-echo` drives
+  both. `serial-edit` rubs the line out from where it changed and types the new end, exactly as before, so
+  the serial port stays byte for byte. `screen-edit` redraws the screen from the first changed cell and
+  `place-cursor` steps back from the pen to the cursor's cell. The guard is that each `make test` session
+  gives the same serial answers.
+- **An emoji is two cells in `screen-edit` and `place-cursor` (issue #253, `line-cells`).** They count cells,
+  not characters, so an edit or a cut takes an emoji back by both of its cells, and the cursor counts them.
+  Backspace, Delete, Ctrl-K and Ctrl-W over an emoji at the end of a line would take the plain path, which
+  rubs out one cell for each character; they go to the screen path (`force` in `becomes`, `wide-emoji-p` and
+  `tail-wide-emoji-p`), where the serial port gets the same one rubout, so its bytes do not change. Only the
+  removal paths ask about an emoji; a character typed at the end of a line asks nothing, so the GC stress
+  boot is as it was.
+- **An emoji that wraps from the last column leaves a blank cell above it (issue #147).** After a key takes
+  such an emoji back, the cursor stays on the wrapped row: the console keeps no rows, so it cannot step back
+  across that blank cell. Both of its cells still go. At the first prompt a line rarely reaches the last
+  column.
+- **A key that moves the cursor to the end of a line draws the bar there, on the screen alone (issue #318).**
+  Such a move changes no text, so it takes the plain path of `becomes`, which writes nothing to the stream
+  and so would not draw the bar: the arrow right, End, Ctrl-E, a word move that ends at the end. `becomes`
+  draws it with `hide-cursor` and `show-cursor` when it wrote nothing; that touches no serial byte. A
+  character typed at the end wrote its own bar through `write-text`, so `wrote` is true and nothing new runs
+  for it, and the GC stress boot is as it was. Backspace, Delete and the cuts write a rubout, so their bar
+  follows already.
+- **lisp/input.lisp and lisp/windows.lisp hand the console what they have.** They load after it, so they
+  call `clara.console::provide-keys` and `clara.console::provide-clipboard`, as lisp/draw.lisp calls
+  `clara.console::provide-emoji` (issue #253). The three names are not exported: they are hooks of the
+  system, and `make site` asks for a word in the manual about each exported name. Without a hook the
+  console does what it did: the cursor at the end, Ctrl-V nothing. So a world saved by a system without
+  the hooks goes on unchanged.
+- **The first prompt draws its line in the one ink, with no colours (issue #150).** Colouring the
+  parentheses means a scan of the line, which is Lisp calls at each key. The GC stress boot types
+  tools/stress.txt through this console with a collection at every call, so each call there is a collection.
+  The first commit that scanned at each key took aarch64-stress-code from 462 s to 730 s on this Mac under
+  NO_HVF (58 % more), far over the 2 % limit. So #150 waits for a way that does not scan at each key.
+- **`console-echo` does not go through the line (issue #318).** `read-edited-line` tells it how many first
+  characters did not change (`*echo-same*`), so a character typed at the end is one cell drawn, not a look
+  through the line. `alike` there would be the same trap as the scan of #150: a call at each key, and a
+  collection at each call in the GC stress boot.
+- **Ctrl-V at the first prompt types the clipboard (issue #163).** `key-typed` turns code 22 into the
+  clipboard's characters among the keys (`paste`), for a world that had the window manager. A tab is one, the
+  ends of lines end lines, and no other control character is kept.
+- **The first prompt keeps the rows that leave the top, in page frames, not the Lisp heap (issue #147).**
+  `*grid*` holds the code of every cell on the screen, `*rows*` by `*columns*`, and a row that scrolls off
+  goes into `*kept*`, a ring of `*kept-rows*` (256) rows. `use-screen` gets both from
+  `clara.unsafe:allocate-memory`, so they do not grow the saved world. `show` writes a cell with one store,
+  and `scroll` keeps the row that leaves with one `copy-memory`, so no Lisp call is added on the path that
+  the serial port and the printer take, and the GC stress boot does not feel it. `key-typed` turns Page Up
+  and Page Down into `scroll-view`, which moves `*view*` and `repaint`s from the ring and the grid, in the
+  thread of the keyboard under `*lock*`. A key that types brings the live screen back (`to-live`). A cell
+  that Lisp never wrote is `+unknown+` and shows as a blank once it leaves, so the boot report is not kept.
+- **The first prompt keeps no history (issue #167).** The arrows up and down bring nothing back there yet.
+  `line-recall` has no up or down branch, and no line is remembered. The serial port is unchanged.
+- **Reset `*grid*`, `*kept*` and their counters in `start` and the test `new-machine` (issue #147).** The
+  page frames were another machine's. `start` sets them NIL so `use-screen` gets fresh ones, and the ring
+  empties for a machine that is new.
+- **A session shows the first-prompt editor by what the boot wired.** tools/session.txt checks that
+  `clara.console::*key-left*` is `clara.input:+left+` and that `*clipboard*` is set, then drives
+  `line-recall` and `paste`. Only the kernel runs the registration at boot, so the host tests cannot show it.
+- **The console holds the one copy of the pure line helpers, and the terminal calls them (issue #756).**
+  `alike`, `word-character-p`, `word-start` and `word-end` are identical in both, and the console loads
+  first, so lisp/terminal.lisp calls `clara.console::` for them. `leftwards`, `rightwards` and `cut-out`
+  differ (a cell that nothing shows, the window's clipboard), so each file keeps its own. The world holds one
+  of each shared helper, which gives the first-prompt heap a little back.
 
 ## Text in cells and the letters of a window (Julio's issue #51)
 
@@ -579,3 +648,11 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   pixels, took 2.6 seconds. CI had two to spare there then (issue #122). Now they take half a second.
 - **tools/upgrade.txt runs the file on a kernel.** It launches the window, and presses its keys and its `>`.
   It finds what was set in the world that the newer system makes.
+- **The sources of packages have a line each, built in `listed`, not by `define-setting` (issue #746).** A
+  source line is `(:source . number)` and the add line is `(:add-source)`, both cons cells like the names of
+  the launcher's list. They go under the heading `*sources-heading*` at the end of the window, after the
+  launcher's list, so the count follows `clara.parker:*sources*` and the lines of the settings above do not
+  move. `text-p`, `text-of`, `ask` and `answer-key` edit them as a line of a text: Enter opens the last row
+  with the address and the key as one text, and Enter there calls `set-source`. Delete calls `remove-source`.
+  Both call `keep` through `attempt`, so /home/settings.lisp is written. `source-of` holds a text to Parker's
+  rules. In the tests `clara.parker:*sources*` is nil, so the window shows only the heading and the add line.

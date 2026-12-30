@@ -2,4 +2,5 @@ package quicklisp 1.0.0
 about Quicklisp, to fetch and load libraries
 system 0.0.334
 needs asdf
+oldest asdf 3.3.7
 load quicklisp.lisp

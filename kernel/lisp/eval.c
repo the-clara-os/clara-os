@@ -84,6 +84,9 @@ struct catch *g_catches;
 const struct lisp_primitive *g_primitive;
 unsigned g_cleaning;
 lisp *g_call;
+int g_step_mode;    /* the debugger's step for the running thread (issue #740, eval.h) */
+lisp g_step_frame;
+lisp g_step_from;
 
 /* All of the above for a thread that is not running, and the memory of its
  * two stacks right after. */
@@ -98,6 +101,8 @@ struct lisp_evaluator {
     const struct lisp_primitive *primitive;
     unsigned cleaning;
     struct lisp_multiple values;
+    int step_mode;    /* the debugger's step for this thread (issue #740) */
+    lisp step_frame, step_from;
 };
 static const struct boot_file *g_files;
 struct known S;
@@ -994,6 +999,9 @@ void lisp_evaluator_out(struct lisp_evaluator *e)
     e->primitive = g_primitive;
     e->cleaning = g_cleaning;
     e->values = lisp_values;
+    e->step_mode = g_step_mode;
+    e->step_frame = g_step_frame;
+    e->step_from = g_step_from;
 }
 
 /* And a thread takes its place: its bindings are done again, the oldest
@@ -1013,6 +1021,9 @@ void lisp_evaluator_in(const struct lisp_evaluator *e)
     g_primitive = e->primitive;
     g_cleaning = e->cleaning;
     lisp_values = e->values;
+    g_step_mode = e->step_mode;
+    g_step_frame = e->step_frame;
+    g_step_from = e->step_from;
     lisp_bindings_in();
 }
 
@@ -1110,6 +1121,42 @@ static COLD int interrupted(void)
     return value != LISP_NIL ? 1 : -1;
 }
 
+/* The step reached a safe point that stops it (issue #740): the debugger
+ * has it again, with all of the computation still in force, as Ctrl-C does
+ * (interrupted, above). CLARA::%STEPPED (lisp/boot.lisp) shows where the
+ * step stopped and reads the serial port and the keyboard, inside a
+ * RESTART-CASE with CONTINUE, so the thread can step on or go on. OUT says
+ * whether this is a step out, for which VALUES, the values that the frame
+ * returned, are shown. The values of the last form, the numbers of a
+ * division and the function in C that was called last are kept across the
+ * call and put back, as for Ctrl-C. 1: the step went on. 0: a restart led
+ * to an exit, which is under way. -1: there is no such function, or no room
+ * for the call. */
+static COLD int stepped(int out)
+{
+    lisp *base = g_sp, f = lisp_as_symbol(lisp_symbol_in(lisp_roots.clara, "%STEPPED", 0))->function, value;
+    const struct lisp_primitive *primitive = g_primitive;
+    struct division division = g_division;
+    unsigned n = lisp_values.count;
+
+    if (!lisp_is(f, LISP_FUNCTION) || g_sp + n + 3 > g_stack + STACK_SLOTS)
+        return -1;
+    memcpy(g_sp, lisp_values.value, n * sizeof(lisp));
+    g_sp += n;
+    *g_sp++ = division.a;
+    *g_sp++ = division.b;
+    *g_sp++ = out ? lisp_roots.t : LISP_NIL;
+    value = lisp_apply(f, 1, g_sp - 1);
+    g_sp = base;
+    g_primitive = primitive;
+    g_division = division;
+    lisp_values.count = n;
+    memcpy(lisp_values.value, base, n * sizeof(lisp));
+    if (g_unwind.to)
+        return 0;
+    return value != LISP_NIL ? 1 : -1;
+}
+
 /* What a thread was told, acted on: 0 when it is on its way out, stopped
  * or interrupted from the keyboard. ASK says whether Ctrl-C may call Lisp
  * here (interrupted, above). */
@@ -1163,6 +1210,18 @@ COLD int attend(void)
                      "the heap is full: what the collector could free is not enough to go on");
     if (lisp_compiled_watching())
         lisp_attention = 1; /* the self-test wants the next safe point of compiled code looked at as well */
+    /* The debugger's step (issue #740): when a thread steps and this safe point stops the step, the debugger
+     * has it again, as Ctrl-C does. It is not stopped in the middle of a cleanup. The mode is cleared first,
+     * so that the thread goes on unless the debugger steps it again (CLARA::%STEP, which sets it anew). */
+    if (g_step_mode && !g_cleaning && !g_unwind.to && lisp_step_here()) {
+        int out = g_step_mode == 3;
+
+        g_step_mode = 0;
+        if (stepped(out) == 0)
+            return 0; /* a restart led to an exit, which is under way */
+    }
+    if (g_step_mode)
+        lisp_attention = 1; /* each safe point is looked at until the step stops */
     return !g_unwind.to;
 }
 
@@ -1173,24 +1232,30 @@ int lisp_safe_point(void)
     return attend();
 }
 
-/* For a sum in C that takes long and holds objects that nothing else
- * knows of (integer.c, Julio's issue #518): the part of a safe point that
- * such a sum can come to. Another thread gets its turn when it waits for
- * one and a tick has gone by (lisp_thread_turn, thread.c; issue #533).
- * Then the thread is stopped or interrupted from the keyboard as it is at
- * a safe point, and not in the middle of a cleanup. Nothing is collected,
- * here or in the other threads meanwhile, and whatever else waits to be
- * looked at waits for the next safe point: the word that says so stays as
- * it is. A thread that is on its way out leaves the word set, and the
- * next long sum on that way gives up at its first row: the printer goes
- * through an object twice, once for the length of the text, and the
- * second time would take as long as the first was going to.
+/* For a sum in C that takes long (integer.c, Julio's issue #518): the part
+ * of a safe point that such a sum can come to. Another thread gets its
+ * turn when it waits for one and a tick has gone by (lisp_thread_turn,
+ * thread.c; issue #533). Then the thread is stopped, or interrupted from
+ * the keyboard as it is at a safe point, and not in the middle of a
+ * cleanup. ASK says whether the keyboard interrupt may call Lisp here, so
+ * the debugger offers CONTINUE: the long product and the long division
+ * pass 1, because they put their integers and their result on the value
+ * stack first, where the collector finds them (lisp_integer_multiply,
+ * lisp_integer_divide; issue #742). A collection is then safe: no object
+ * moves, so the pieces that the sum reads stay where they are. The reader
+ * and the printer hold their objects in C only, so they pass 0 and offer
+ * ABORT only. The sum still holds every other thread off a collection
+ * while it is away (lisp_heap_hold), so a thread that waits for one in
+ * attend offers ABORT only. A thread that is on its way out leaves the
+ * word set, and the next long sum on that way gives up at its first row:
+ * the printer goes through an object twice, once for the length of the
+ * text, and the second time would take as long as the first was going to.
  *
  * What the evaluator keeps for the thread is put away and brought back
  * with the runtime. The two numbers of a division are the one thing here
  * that is every thread's (g_division), and another thread may divide
  * meanwhile: they are kept across the turn. */
-int lisp_break_point(void)
+int lisp_break_point(int ask)
 {
     if (!g_unwind.to) {
         struct division kept = g_division;
@@ -1198,7 +1263,7 @@ int lisp_break_point(void)
         lisp_thread_turn();
         g_division = kept;
     }
-    if (!g_unwind.to && told(lisp_thread_told(!g_cleaning), 0))
+    if (!g_unwind.to && told(lisp_thread_told(!g_cleaning), ask))
         return 1;
     lisp_attention = 1;
     return 0;

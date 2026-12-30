@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- The source of the ClaraOS packages page. site/build.py fills in the
+     {{...}} marks. {{packages}} is the list of packages, built from
+     packages/ of the repository, so this page cannot fall behind what is
+     published at https://claraos.org/packages/ and what Parker installs:
+     a package shows here once its directory is in packages/, and nothing
+     is added here by hand (issue #118). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaraOS packages</title>
+<meta name="description" content="The packages that ClaraOS can install with Parker: their names, versions, what they are, the applications they bring, and where their files are.">
+<meta property="og:title" content="ClaraOS packages">
+<meta property="og:description" content="The packages that ClaraOS can install with Parker.">
+<meta property="og:url" content="https://claraos.org/packages.html">
+<meta property="og:image" content="https://claraos.org/sun.png">
+<link rel="canonical" href="https://claraos.org/packages.html">
+<link rel="icon" href="sun.png">
+<style>
+{{style}}
+/* The packages: the same page with a lower sky, as the manual is. */
+.screen .frame { padding-bottom: 2.6rem; }
+.ours { margin-top: 22px; }
+@media (min-width: 62rem) {
+  .screen .frame { padding-bottom: 2.6rem; }
+  .ours { max-width: none; margin-top: 26px; }
+}
+main { padding-top: 2.5rem; }
+section { margin-top: 4.2rem; }
+/* A package is a card with its name and version, what it is, and a table of
+   its facts. The table is two columns, and a row becomes two lines on a
+   narrow window, as the tables of the manual do. */
+.packages { max-width: 42rem; margin: 2.2rem 0 0; display: grid; gap: 2rem; }
+.package { break-inside: avoid; }
+.package h3 { margin: 0 0 .3rem; font-size: 1.1em; }
+.package h3 .version { font-size: .85em; color: var(--muted); font-weight: normal; }
+.package > p { margin: 0 0 .6rem; color: var(--text); }
+.package table { width: 100%; border-collapse: collapse; }
+.package th, .package td { text-align: left; vertical-align: top; padding: .2rem .6rem .2rem 0; color: var(--muted); font-weight: normal; }
+.package th { width: 9rem; white-space: nowrap; }
+@media (max-width: 40rem) {
+  .package table, .package tbody, .package tr, .package th, .package td { display: block; width: auto; }
+  .package th { padding-bottom: 0; }
+  .package td { padding-top: 0; padding-bottom: .5rem; }
+}
+</style>
+</head>
+<body>
+
+<header class="screen" id="top">
+  <div class="frame">
+    <p class="boot"><a href="./">{{spleen:ClaraOS {{version}} on aarch64: the machine is ours}}</a></p>
+    <h1 class="ours">{{spleen:Packages}}</h1>
+  </div>
+</header>
+
+<main class="frame">
+  <p class="lede">What ClaraOS can install with Parker.</p>
+  <p>A package adds files, and often an application, to a running ClaraOS. You install one in <a href="manual.html#parker-window">Parker's window</a> or at a prompt with <a href="manual.html#parker-prompt"><code>clara.parker:install</code></a>. These are the packages that <a href="https://github.com/the-clara-os/clara-os/tree/main/packages">packages/</a> of the repository holds, published at <code>https://claraos.org/packages/</code> and signed with the key of the releases.</p>
+  <p>To write a package of your own, see <a href="manual.html#parker-make">the manual</a>. The <a href="manual.html#parker">chapter on packages</a> says how Parker fetches and checks each one.</p>
+
+  <section id="packages">
+    <h2>{{spleen:The packages}}</h2>
+    {{packages}}
+  </section>
+</main>
+
+<footer class="frame">
+  <p>This page is for ClaraOS {{version}}, and is built from <a href="https://github.com/the-clara-os/clara-os/tree/main/packages">packages/</a> with the system, so it cannot fall behind what Parker installs. <a href="./">ClaraOS</a></p>
+</footer>
+
+</body>
+</html>

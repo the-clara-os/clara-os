@@ -123,26 +123,42 @@
     (write-string part *console*))
   (write-char #\Newline *console*))
 
+;;; A test that the suite draws at random can fail on one draw and pass on
+;;; the next. ENCODE-UNIVERSAL-TIME.1 draws a day and a time zone that
+;;; together fall before 1900 began in Greenwich about once in seventy
+;;; runs; the language refuses such a time, so the test ends with an error
+;;; (issue #748). A failure that says so is no defect, and it is drawn
+;;; again, three draws at most, so a sound run does not fail the job.
+;;; ENCODE-UNIVERSAL-TIME does not change.
+(defun flaky-draw-p (how detail)
+  (and (string= how "error")
+       (search "that day is before it" detail)))
+
 ;;; One run of a test: how it went, what the condition said, how long it
-;;; took, and whether the condition was an UNDEFINED-FUNCTION.
+;;; took, and whether the condition was an UNDEFINED-FUNCTION. A failure
+;;; that is a flaky draw (FLAKY-DRAW-P) is run again, three draws at most.
 (defun attempt (name form values)
   (setq *test* name)
-  (arm)
-  (let* ((began (get-internal-real-time))
-         (detail "")
-         (undefined nil)
-         (how (handler-case (if (same (multiple-value-list (let ((*default-pathname-defaults* *sandbox-path*))
-                                                             (eval form)))
-                                      values)
-                                "pass"
-                                "fail")
-                (clara:keyboard-interrupt () "timeout")
-                (serious-condition (c)
-                  (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed")
-                        undefined (typep c 'undefined-function))
-                  "error"))))
-    (setq *deadline* nil)
-    (values how detail (- (get-internal-real-time) began) undefined)))
+  (let ((draws 0))
+    (loop
+      (arm)
+      (let* ((began (get-internal-real-time))
+             (detail "")
+             (undefined nil)
+             (how (handler-case (if (same (multiple-value-list (let ((*default-pathname-defaults* *sandbox-path*))
+                                                                 (eval form)))
+                                          values)
+                                    "pass"
+                                    "fail")
+                    (clara:keyboard-interrupt () "timeout")
+                    (serious-condition (c)
+                      (setq detail (or (ignore-errors (princ-to-string c)) "a condition that cannot be printed")
+                            undefined (typep c 'undefined-function))
+                      "error"))))
+        (setq *deadline* nil)
+        (incf draws)
+        (when (or (>= draws 3) (not (flaky-draw-p how detail)))
+          (return (values how detail (- (get-internal-real-time) began) undefined)))))))
 
 ;;; RT defines all the tests of the suite and runs them after the load, so
 ;;; a test can call a function that the suite defines after it. Here a

@@ -166,6 +166,7 @@ jobs:
             build/qemu-*.log
             build/monitor-*.log
             build/fsck-*.log
+            build/times-*.txt
             build/serve-*.log
             build/packets-*.pcap
             build/screen-*.png
