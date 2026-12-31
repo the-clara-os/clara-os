@@ -259,8 +259,8 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   tools/resumed.txt asks `translate-all` near its start. So a function that tools/session.txt leaves for
   the machine makes it answer more than 0. The #725 entries of tools/resumed.txt come after that question,
   and they translate their two functions of the machine at their end (issue #725).
-- **An entry that needs only a saved world goes into tools/resumed.txt.** The first boot of each machine
-  has 300 s in CI, and main took 216 s of them (issue #725).
+- **An entry that needs only a saved world goes into tools/resumed.txt.** The first boot of a machine has
+  300 s in CI, or 450 s on x86_64, and main took 216 s of them (issue #725).
 - **In the resumed boot, an entry sends Ctrl-C with `^C` on the serial port, not with `^M sendkey ctrl-c`.**
   The windows run there, and they take the keys that QEMU sends.
 - **A session never says in which order the names of two systems come.** A system has the name of eight
@@ -530,6 +530,10 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **The first boot of each machine has five minutes from 0.0.243 (`TIMEOUT=300`, issue #626).** It had three
   (`TIMEOUT=180` in the Makefile's lines, issue #213). With 0.0.240 the first x86_64 boot took 173 s and 175 s
   on slow runners, and the first AArch64 boot took 138 s.
+- **The first boot of x86_64 and the boot `x86_64-objects` have 450 s from 0.0.482 (`TIMEOUT=450`, Julio's
+  pick of 2026-12-31).** On the slowest runner that was seen they took 273 s and 272 s of their 300 s. That
+  runner compiled the compiler in 13,480 ms, and the runner of main's last run in 7,040 ms. The first boots
+  of AArch64 keep 300 s (251 s at the most, issue #730).
 - **The manual's first boot has three minutes too (issue #563, Julio's ask of 2026-12-17).** Its session
   grows with the manual. At 0.0.186 CI took 73 to 82 s of the 90 for it. A runner one tenth slower stopped
   the `aarch64` job in four runs of nine.
@@ -537,22 +541,27 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   90s` was only late when its log has that line all the same. The second of the two processor places, taken a
   second apart, must also be where the kernel halts (`HLT=1` in monitor-<name>.log of the run's artifact).
   Then give its line in the Makefile more time.
-- **Each job has forty-five minutes (`timeout-minutes`, issue #93).** That is what the one job had that ran
-  everything until issue #373. It had thirty until 2026-11-30, and a slow runner came to need more.
-- **The boot times of a part add up to forty minutes at most.** That is each half of the GC stress boot with
-  the first session before it. The twelve boots of AArch64 add up to thirty-seven minutes.
+- **Each job of the boots has sixty minutes from 0.0.482 (`timeout-minutes` in ci.yml, Julio's pick of
+  2026-12-31).** It had forty-five (issue #93), which is what the one job had that ran everything until issue
+  #373, and the `host` job keeps forty-five. It had thirty until 2026-11-30, and a slow runner came to need
+  more.
+- **The boot times of a part add up to fifty-five minutes at most.** That is each half of the GC stress boot
+  with the first session before it. The twelve boots of AArch64 add up to thirty-seven minutes, and the
+  eight boots of x86_64 to thirty-one.
 - **The host tests end themselves after three minutes.** The watchdog is at the top of
   lisp/host/tests.lisp (two minutes until 0.0.88, issue #122). They take a minute and a half on the Mac, a
   hundred seconds on a quick runner and two minutes on a slow one. They grow by a second or two a day.
 - **Time a new section of the host tests before you add it.** Marks of `get-internal-real-time` at the
   sections show where the seconds go. Put CI's log into the pull request, from the line `sbcl --script
   lisp/host/tests.lisp` to the line with the count.
-- **Each half of the GC stress boot has 2,100 s (issue #578).** Its time increases with each language item in
-  Lisp. A new language item makes the halves longer, and the limit stays. Issue #578 has the time of each
-  part.
+- **Each half of the GC stress boot has 3,000 s from 0.0.482 (Julio's pick of 2026-12-31).** It had 2,100 s
+  (issue #578). Its time increases with each language item in Lisp. A new language item makes the halves
+  longer, and the limit stays. Issue #578 has the time of each part.
 - **The history of the stress boot's limit.** At 900 s it stopped on slow runners from 2026-12-05. It had 1,500 s after that (issue #359, `TIMEOUT=`
   in its line of the Makefile), and used 1,170 s on a slow runner with 0.0.199. With 0.0.240 it used 1,998 s
-  on a slow runner. From 0.0.243 it is two boots, each in its own job.
+  on a slow runner. From 0.0.243 it is two boots, each in its own job. With 0.0.482 the half for the
+  evaluator ran out of its 2,100 s on a slow runner, at the last form of its session, and took 1,544 s in
+  the next run. On the Mac that half took the same time as on main.
 - **The sanitizer kernel's stress boot: each half has 1,400 s times three, 4,200 s, from 0.0.243.** With the
   900 s of the first session, that is 85 of the ninety minutes of its job. Before, the one boot had 900 s
   times three, and took 2,411 of those 2,700 s on a slow runner with 0.0.151. Then it had 1,500 s times

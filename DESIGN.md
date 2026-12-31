@@ -6042,8 +6042,8 @@ runs the suite. The CI workflows are in .github/workflows.
   (issue #753).
 - Those Ctrl-C entries send `^C` on the serial port, because the windows of the resumed boot take the keys
   that QEMU sends.
-- An entry that needs only a saved world goes into tools/resumed.txt, because the first boot of each machine
-  has 300 s (`TIMEOUT=300` in the Makefile), and CI is slower than the Mac.
+- An entry that needs only a saved world goes into tools/resumed.txt, because the first boot of a machine
+  has 300 s, or 450 s on x86_64 (`TIMEOUT=` in the Makefile), and CI is slower than the Mac.
 - tools/stress.txt tests CONTINUE through a handler of KEYBOARD-INTERRUPT, because a debugger under a
   collection at every safe point is too slow for a boot.
 - It defines `quick-stress-sum` (code for the processor) before `(cl::%collect-every 1)`. One form runs it,
@@ -6220,12 +6220,13 @@ runs the suite. The CI workflows are in .github/workflows.
 
 ### Time limits of the boots
 
-- The first boot of each machine has 300 s.
+- The first boot of each AArch64 machine has 300 s.
+- The first boot of x86_64 has 450 s, and so has the boot `x86_64-objects`.
 - The boot that collects at every safe point is two boots, each in a CI job of its own.
-- Each half has 2,100 s. Its 35 minutes go into the 45 minutes of the `boots` job, with the build and the
-  other steps.
+- Each half has 3,000 s. Its 50 minutes go into the 60 minutes of the `boots` job, with the first boot, the
+  build and the other steps.
 - With the sanitizers, each half has 1,400 s multiplied by three, 4,200 s.
-- The reason: 2,100 s times three is 105 minutes, and the sanitizer job has 90 minutes.
+- The reason: 3,000 s times three is 150 minutes, and the sanitizer job has 90 minutes.
 - With the 900 s of the first session, a sanitizer job has 85 minutes of boots in its 90 minutes.
 - A sanitized boot that hangs takes seventy minutes to say so. It ends with its own report, and not as
   `cancel`.
