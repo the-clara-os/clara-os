@@ -43,7 +43,7 @@
 
 (defpackage "CLARA.EMMA"
   (:use "COMMON-LISP")
-  (:export "EDIT"))
+  (:export "EDIT" "SET-FONT"))
 (in-package "CLARA.EMMA")
 
 (defstruct editor
@@ -103,6 +103,73 @@
   (if (>= (length string) width)
       (subseq string 0 width)
       (concatenate 'string string (blank (- width (length string))))))
+
+;;; Places and cells (issue #249)
+;;;
+;;; A line is written in cells, a grid, one cell for each character the font
+;;; draws; but an emoji is a picture across two cells, and a character that
+;;; shows nothing by itself takes none. So a place in a line (before the
+;;; character of that number) and the cell that it stands in are not the same
+;;; once the line holds an emoji. A row is drawn with CLARA.DRAW:IN-CELLS,
+;;; which puts CLARA.DRAW:+TAKEN+ in an emoji's second cell, and a step from a
+;;; place to a cell, or back, goes by the width of the characters before it.
+;;; The usual line, of no emoji and nothing silent, stands in cells as it is,
+;;; and the work below is skipped: a place is a cell then.
+
+;; Does LINE stand in cells as it is, so a place is a cell?
+(defun plain-line-p (line)
+  (eq (clara.draw:in-cells line) line))
+
+;; A vector for REST, a line from the first place that a row shows: element K
+;; is the cell, from the first one shown, that the place K of REST stands in.
+;; An emoji is two cells, a character that shows nothing none, every other
+;; one cell, as CLARA.DRAW:IN-CELLS lays them out.
+(defun cells-map (rest)
+  (let* ((shown (clara.draw:in-cells rest)) (end (length shown))
+         (n (length rest)) (v (make-array (1+ n))) (cell 0))
+    (setf (aref v 0) 0)
+    (dotimes (i n v)
+      (when (and (< cell end) (char= (char shown cell) (char rest i)))
+        (setq cell (1+ cell))
+        (when (and (< cell end) (char= (char shown cell) clara.draw:+taken+))
+          (setq cell (1+ cell))))
+      (setf (aref v (1+ i)) cell))))
+
+;; The cell, from the first one the row shows (LEFT), that the place PLACE of
+;; LINE stands in: the width of the characters from LEFT to there. A place
+;; left of LEFT is behind cell 0; a place past the line's end is a cell on
+;; past its last, as a place is.
+(defun place-to-cell (line left place)
+  (let ((n (length line)))
+    (cond ((<= place left) (- place left))
+          ((plain-line-p line) (- place left))
+          ((<= place n) (aref (cells-map (subseq line left)) (- place left)))
+          (t (let ((v (cells-map (subseq line left))))
+               (+ (aref v (- n left)) (- place n)))))))
+
+;; The place of LINE that the cell CELL stands on, from the first one shown
+;; (LEFT): the character whose cells hold it, or the line's end past them.
+;; Used by a click, which lands on the character a pixel is on.
+(defun cell-to-place (line left cell)
+  (if (or (<= cell 0) (plain-line-p line))
+      (+ left (max 0 cell))
+      (let* ((v (cells-map (subseq line left))) (n (1- (length v))))
+        (do ((k n (1- k)))
+            ((< k 0) left)
+          (when (<= (aref v k) cell)
+            (return (+ left k)))))))
+
+;; The place of LINE nearest the pixel X, from the first cell shown (LEFT),
+;; with WIDE the width of a cell: the gap between two characters that the
+;; pixel is nearest to. Used by the pointer, which highlights from gap to gap.
+(defun place-near-x (line left wide x)
+  (if (plain-line-p line)
+      (max 0 (+ left (floor (+ x (floor wide 2)) wide)))
+      (let* ((v (cells-map (subseq line left))) (n (length v)) (best 0) (least nil))
+        (dotimes (k n (+ left best))
+          (let ((apart (abs (- (* (aref v k) wide) x))))
+            (when (or (null least) (< apart least))
+              (setq best k least apart)))))))
 
 ;;; The text
 
@@ -1061,7 +1128,8 @@
       (let* ((left (editor-left editor))
              (start (if (= number (car from)) (cdr from) 0))
              (end (if (= number (car to)) (cdr to) (1+ (length line))))
-             (first (max 0 (- start left))) (after (min (editor-columns editor) (- end left)))
+             (first (max 0 (place-to-cell line left start)))
+             (after (min (editor-columns editor) (place-to-cell line left end)))
              (ground (clara.windows:highlight)) (ink (editor-ink editor))
              (others (remove-if (lambda (cell) (and (>= (car cell) first) (< (car cell) after))) cells)))
         (do ((column (1- after) (1- column)))
@@ -1085,8 +1153,8 @@
                                             (places-in line number words (cadr found) (caddr found) (exact-p words)))
                              (places-in line number words (cadr found) (caddr found) (exact-p words)))
                          cells)
-            (do ((column (max 0 (- start left)) (1+ column)))
-                ((>= column (min columns (- (+ start size) left))))
+            (do ((column (max 0 (place-to-cell line left start)) (1+ column)))
+                ((>= column (min columns (place-to-cell line left (+ start size)))))
               (let ((cell (assoc column cells)))
                 (setq cells (cons (list column (if cell (cadr cell) ink) ground)
                                   (remove-if (lambda (other) (= (car other) column)) cells)))))))
@@ -1102,9 +1170,10 @@
          (blanks (indentation line (length line)))
          (found nil))
     (dolist (column (clara.syntax:guides state #'cdr) (reverse found))
-      (when (and (or (< column blanks) (= blanks (length line)))
-                 (>= column left) (< column (+ left columns)))
-        (setq found (cons (list (- column left) :guide pixel) found))))))
+      (when (and (or (< column blanks) (= blanks (length line))) (>= column left))
+        (let ((cell (place-to-cell line left column)))
+          (when (< cell columns)
+            (setq found (cons (list cell :guide pixel) found))))))))
 
 ;; How many lines below the window Emma goes through for the parenthesis
 ;; that closes the one at the cursor (issue #152). Emma goes through them
@@ -1165,7 +1234,17 @@
          (state (nth (- row top) (states editor)))
          (guide (clara.syntax:guide))
          (lines (lines-in-sight editor)) (number top) (cells nil) (hint nil) (opens nil)
+         (plainp t) (vmap nil)  ; whether the row's line is a cell for a place, and the places' cells when not (issue #249)
          (at nil) (after nil) (closes-at nil) (closes-after nil) ; the opening ones at the cursor and before it
+         ;; Every cell of the character at the place INDEX, in PIXEL: one cell
+         ;; for most, two for an emoji, which stand side by side (issue #249).
+         (colour (lambda (index pixel)
+                   (when (>= index left)
+                     (let ((cell (if plainp (- index left) (aref vmap (- index left))))
+                           (span (if plainp 1 (- (aref vmap (- (1+ index) left)) (aref vmap (- index left))))))
+                       (dotimes (k span)
+                         (when (< (+ cell k) columns)
+                           (setq cells (cons (list (+ cell k) pixel) cells))))))))
          (seen (lambda (index level open)
                  (cond ((and open (= number row) (= index behind))
                         ;; The parenthesis that the cursor stands behind, and the one that opens it.
@@ -1180,18 +1259,21 @@
                        ((and open (equal open after))
                         (setq closes-after (cons number index))))
                  (let ((pixel (clara.syntax:color level)))
-                   (when (and pixel (>= index left) (< index (+ left columns)))
-                     (setq cells (cons (list (- index left) pixel) cells))))))
+                   (when pixel
+                     (funcall colour index pixel)))))
          (tinted (lambda (start end kind)
                    ;; A piece of the line that is of a kind: its cells in the window, in the colour of the kind.
                    (let ((pixel (clara.syntax:tint kind)))
                      (when pixel
                        (do ((index (max start left) (1+ index)))
                            ((>= index (min end (+ left columns))))
-                         (setq cells (cons (list (- index left) pixel) cells))))))))
+                         (funcall colour index pixel)))))))
     (multiple-value-bind (from to) (marked editor)
       (dotimes (r rows)
         (setq cells nil)
+        (let ((line (and lines (car lines))))
+          (setq plainp (or (null line) (plain-line-p line))
+                vmap (and line (not plainp) (cells-map (subseq line left)))))
         ;; The guides of the row go by what is open where its line begins, and the rest by the line.
         (let ((guides (and lines guide state (guide-cells editor (car lines) state guide))))
           (when lines
@@ -1207,7 +1289,8 @@
     (setf (editor-pair editor) (and hint (pair-words editor hint opens)))
     (let ((shade (clara.syntax:hint)))
       (when (and (consp hint) shade)
-        (let ((r (- (car hint) top)) (column (- (cdr hint) left)))
+        (let ((r (- (car hint) top))
+              (column (place-to-cell (line-numbered editor (car hint)) left (cdr hint))))
           (when (and (< -1 r rows) (< -1 column columns))
             (let ((cell (assoc column (svref paints r))))
               (setf (svref paints r)
@@ -1228,25 +1311,37 @@
     (let ((column (editor-column editor)) (left (editor-left editor)))
       (cond ((< column left) (setf (editor-left editor) column))
             ((>= column (+ left columns)) (setf (editor-left editor) (- column columns -1)))))
+    ;; With an emoji before the cursor a place is more cells than places, so
+    ;; keep the cursor's own cell in sight as well (issue #249).
+    (let ((line (editor-line editor)))
+      (loop while (and (< (editor-left editor) (editor-column editor))
+                       (>= (place-to-cell line (editor-left editor) (editor-column editor)) columns))
+            do (setf (editor-left editor) (1+ (editor-left editor)))))
     (paint editor)
-    (let ((lines (lines-in-sight editor)) (left (editor-left editor)))
+    (let ((lines (lines-in-sight editor)) (left (editor-left editor)) (wide (editor-wide editor)))
       (dotimes (r rows)
         (let* ((line (if lines (car lines) ""))
-               (text (fit (if (< left (length line)) (subseq line left) "") columns))
+               (text (fit (clara.draw:in-cells (if (< left (length line)) (subseq line left) "")) columns))
                (cells (svref (editor-paints editor) r))
                (was (svref shown r)))
           (unless (and was (string= (car was) text) (equal (cdr was) cells))
             (clara.draw:draw-cells surface 0 (* r (editor-high editor)) text ink paper font)
             (dolist (cell cells)
               (if (eq (cadr cell) :guide)
-                  (clara.draw:fill-rectangle surface (* (car cell) (editor-wide editor)) (* r (editor-high editor))
+                  (clara.draw:fill-rectangle surface (* (car cell) wide) (* r (editor-high editor))
                                              1 (editor-high editor) (caddr cell))
-                  (clara.draw:draw-cells surface (* (car cell) (editor-wide editor)) (* r (editor-high editor))
-                                         (string (char text (car cell))) (cadr cell) (or (caddr cell) paper) font)))
+                  ;; An emoji's picture crosses its two cells, so a coloured one
+                  ;; of them is drawn with the other beside it (issue #249).
+                  (let* ((at (car cell))
+                         (start (if (char= (char text at) clara.draw:+taken+) (max 0 (1- at)) at))
+                         (span (if (and (< (1+ start) columns) (char= (char text (1+ start)) clara.draw:+taken+)) 2 1)))
+                    (clara.draw:draw-cells surface (* start wide) (* r (editor-high editor))
+                                           (subseq text start (+ start span)) (cadr cell) (or (caddr cell) paper) font))))
             (setf (svref shown r) (cons text cells)))
           (setq lines (cdr lines)))))
     (setf (editor-cursor editor) (- (editor-row editor) (editor-top editor)))
-    (bar editor (- (editor-column editor) (editor-left editor)) (editor-cursor editor) ink)
+    (bar editor (place-to-cell (editor-line editor) (editor-left editor) (editor-column editor))
+         (editor-cursor editor) ink)
     ;; The status row, with the colours the other way round, and the cursor
     ;; in it while a question waits for its answer. The answer that the
     ;; question began with is on the highlight's ground, until a key takes
@@ -1353,7 +1448,12 @@
 ;; is held is the end of what the pointer was highlighting: the place where
 ;; the button went down may be no place of the text any more.
 (defun key (editor code)
-  (let ((cutting (editor-cutting editor)) (sure (editor-sure editor)))
+  (let* ((cutting (editor-cutting editor)) (sure (editor-sure editor))
+         ;; Shift with a key that moves the cursor highlights from where the cursor
+         ;; was (issue #157); every other key takes the Shift off. Shift with Ctrl-C
+         ;; copies, and Shift with Ctrl-V pastes, as in a window of text (issue #159).
+         (shift (logtest code clara.input:+shift+))
+         (code (logandc2 code clara.input:+shift+)))
     ;; While the row asks, what it says beside the question stays until the answer changes.
     (unless (editor-asking editor)
       (setf (editor-message editor) nil))
@@ -1363,7 +1463,10 @@
     (unless (or (editor-asking editor) (editor-replacing editor))
       (setf (editor-found editor) nil)
       (when (or (moving-p code) (= code 11))
-        (setf (editor-mark editor) nil)))
+        (if (and shift (moving-p code))
+            (unless (editor-mark editor)
+              (setf (editor-mark editor) (cons (editor-row editor) (editor-column editor))))
+            (setf (editor-mark editor) nil))))
     (cond ((editor-asking editor) (answer-key editor code))
           ((editor-replacing editor) (replace-key editor code))
           ((= code 1) (mark-all editor)) ; Ctrl-A
@@ -1410,6 +1513,12 @@
           ((= code 18) (ask-to-replace editor)) ; Ctrl-R
           ((= code 11) (cut-line editor cutting)) ; Ctrl-K
           ((= code 5) (evaluate editor)) ; Ctrl-E
+          ;; Ctrl with + (or Ctrl with =) gives the window the next larger
+          ;; letters, and Ctrl with - the next smaller (issue #176).
+          ((or (= code (+ clara.input:+control+ 43)) (= code (+ clara.input:+control+ 61)))
+           (step-font editor t))
+          ((= code (+ clara.input:+control+ 45))
+           (step-font editor nil))
           ((and (>= code 32) (< code char-code-limit))
            (take-marked editor)
            (insert editor (string (code-char code)))))))
@@ -1419,8 +1528,10 @@
 ;; above the window or below it is one that the window does not show, and
 ;; the window follows the cursor there.
 (defun go-near (editor x y)
-  (go-to editor (+ (editor-top editor) (floor y (editor-high editor)))
-         (+ (editor-left editor) (floor (+ x (floor (editor-wide editor) 2)) (editor-wide editor)))))
+  (go-to editor (+ (editor-top editor) (floor y (editor-high editor))) 0)
+  (setf (editor-column editor)
+        (min (length (editor-line editor))
+             (place-near-x (editor-line editor) (editor-left editor) (editor-wide editor) x))))
 
 ;; A button of the pointer went down or up in the window: the left one,
 ;; down on the text, puts the cursor there, on the character that it is on,
@@ -1439,7 +1550,9 @@
             (editor-mark editor) nil)
       (go-near editor x y)
       (setf (editor-pressed editor) (cons (editor-row editor) (editor-column editor)))
-      (go-to editor (+ (editor-top editor) row) (+ (editor-left editor) (floor x (editor-wide editor)))))))
+      (setf (editor-column editor)
+            (min (length (editor-line editor))
+                 (cell-to-place (editor-line editor) (editor-left editor) (floor x (editor-wide editor))))))))
 
 ;; Ctrl-A: all of the text is highlighted, and the cursor is at its end
 ;; (Julio's issue #158).
@@ -1463,11 +1576,13 @@
             (editor-pressed editor) nil
             (editor-found editor) nil
             (editor-mark editor) nil)
-      (let ((number (+ (editor-top editor) row))
-            (column (+ (editor-left editor) (max 0 (floor x (editor-wide editor))))))
-        (go-to editor number column)
-        (when (= (editor-row editor) number)
-          (let ((line (editor-line editor)))
+      (let ((number (+ (editor-top editor) row)))
+        (go-to editor number 0)
+        (let* ((line (editor-line editor))
+               (column (min (length line)
+                            (cell-to-place line (editor-left editor) (max 0 (floor x (editor-wide editor)))))))
+          (setf (editor-column editor) column)
+          (when (= (editor-row editor) number)
             (cond ((= count 3)
                    (setf (editor-mark editor) (cons number 0)
                          (editor-column editor) (length line)))
@@ -1514,7 +1629,13 @@
           (editor-sure editor) nil
           (editor-found editor) nil
           (editor-mark editor) (editor-pressed editor))
-    (go-near editor x y)))
+    ;; A pointer held past the top or the foot of the text takes the cursor one
+    ;; line further at each telling, and the window follows it, so a drag, or the
+    ;; window manager's thread, highlights on past the edge (issue #161).
+    (let ((high (editor-high editor)))
+      (go-near editor x (cond ((< y 0) (- high))
+                              ((>= y (* (editor-rows editor) high)) (* (editor-rows editor) high))
+                              (t y))))))
 
 ;; The window is wished WIDTH by HEIGHT pixels, and is that large from now
 ;; on, or as large as one row of the text and the status row where that is
@@ -1541,6 +1662,55 @@
                                           (- (+ (editor-row editor) 1 (length (editor-below editor))) rows))))
     (clara.draw:fill-rectangle surface 0 0 width (* rows high) (editor-paper editor))
     (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (editor-ink editor))))
+
+;; The editor takes the font FONT, keeping the columns and the rows that it
+;; has (issue #176): its cells are as large as the font asks, the window is
+;; wished the size that the font needs, and the text is drawn again in the
+;; font. When that size has no room on the screen the editor keeps the font
+;; that it had, and says so in the status row. CLARA.WINDOWS:*TEXT-FONT*
+;; stays the font that the next window opens in. A program calls this; the
+;; keys Ctrl with + and Ctrl with - do it in the window. It returns the font
+;; when it took, or NIL when it did not.
+(defun set-font (editor font)
+  (let* ((wide (clara.draw:cell-width font))
+         (high (clara.draw:cell-height font))
+         (columns (editor-columns editor)) (rows (editor-rows editor))
+         (width (max 24 (* columns wide))) (height (* (1+ rows) high))
+         (screen (clara.draw:screen)))
+    (cond ((and screen (or (> width (clara.draw:surface-width screen))
+                           (> height (clara.draw:surface-height screen))))
+           (setf (editor-message editor)
+                 (format nil "the font stays: ~D by ~D cells in it would not fit the screen" columns rows))
+           nil)
+          (t
+           (let ((surface (clara.windows:new-surface (editor-window editor) width height)))
+             (setf (editor-font editor) font
+                   (editor-wide editor) wide
+                   (editor-high editor) high
+                   (editor-surface editor) surface
+                   (editor-shown editor) (make-array (1+ rows) :initial-element nil)
+                   (editor-paints editor) (make-array rows :initial-element nil)
+                   (editor-cursor editor) nil)
+             (clara.draw:fill-rectangle surface 0 0 width (* rows high) (editor-paper editor))
+             (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (editor-ink editor))
+             font)))))
+
+;; The editor takes the next larger or the next smaller of the sizes that
+;; Settings offers for a window's letters (issue #176), keeping its family,
+;; its bold and italic, and its lines: LARGER tells which. A window of the
+;; console's letters has no such sizes and keeps them. The one step is
+;; CLARA.TERMINAL:NEXT-SIZE, which the terminal, Jaid and Parker share, so
+;; the four windows go by the same sizes.
+(defun step-font (editor larger)
+  (let ((font (editor-font editor)))
+    (when font
+      (let ((next (clara.terminal::next-size (clara.type:font-size font) larger)))
+        (when next
+          (set-font editor (clara.type:font (clara.type:font-name font) next
+                                            :bold (clara.type:font-bold-p font)
+                                            :italic (clara.type:font-italic-p font)
+                                            :underline (clara.type:font-underline-p font)
+                                            :strike (clara.type:font-strike-p font))))))))
 
 ;; A text that the pointer carried and let go on the window (issue #191),
 ;; the name of a file from Jaid's window for one: it goes in at the cursor

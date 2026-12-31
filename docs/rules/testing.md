@@ -175,12 +175,21 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **tools/boottest.sh writes a time at each entry of a session to build/times-<name>.txt.** The seconds are
   counted from the kernel's first read. It is how to see where a long boot spends its seconds, entry by
   entry (issue #750).
-- **The first form of tools/stress.txt tells the listener to record nothing (`clara.listener:*record*`).** A
+- **The first form of tools/stress.txt tells the REPL to record nothing (`clara.repl:*record*`).** A
   form that goes into `/home/defined.lisp` with a collection at every safe point takes twenty seconds on an
   emulated machine, and a minute on CI.
 - **The stress boot asks for both lines of its boot report with `EXPECT=`.** The patterns have `;;` between
   them. In the line "boot.lisp once more in N, M texts once more in K", the numbers are collections, not
   milliseconds.
+- **The log of each half has a count that does not depend on the load of the computer.** `grep -a
+  'safe point' build/boot-aarch64-stress.log build/boot-aarch64-stress-code.log` gives the two
+  numbers of each half's line, "boot.lisp once more in N" and "M texts once more in K". They count
+  work and not seconds: two runs of one tree on a Mac under load gave numbers that were a few counts
+  apart (156,538 and 156,543). A self-test text costs there by what it compiles, not by how long it
+  takes to run. Main: boot.lisp 14,282, 838 texts
+  146,667, and the code half 5,235 and 42,768. The merged tree before this repair: boot.lisp 15,730,
+  839 texts 156,538, and the code half 5,255 and 43,391. After the repair: boot.lisp 15,805, 838
+  texts 151,837, and the code half 5,234 and 42,235.
 - **To try a change to the stress boot by hand, run `tools/boottest.sh aarch64` first.** The stress boot
   runs the kernel on its disk, which is the one that the first AArch64 session booted. Then give the stress
   boot `DISK=build/boot-aarch64.img`.
@@ -210,7 +219,7 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 ## Sessions: tools/session.txt and its line kinds
 
 - **tools/session.txt is what `make test` types at each kernel, and what the kernel must answer, to the
-  byte.** It is typed over the serial port once the listener reads from it. Lines that begin with `> `, or
+  byte.** It is typed over the serial port once the REPL reads from it. Lines that begin with `> `, or
   with two spaces for a form that continues, are typed. The other lines must come back. Change the file when
   what the kernel prints there changes.
 - **`^C` alone on a line is Ctrl-C for the form on the line before it.** That form must be one that never
@@ -587,6 +596,9 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   the machine.
 - **A kernel function that kernel/lisp/ comes to call must also be in tools/host/machine.c.** If not, `make
   sanitize` does not link.
+- **A self-test of the evaluator or the compiler has only `lisp/boot.lisp` and `lisp/compiler.lisp` loaded.**
+  `typep` and the rest of `lisp/clos.lisp` are not in the world of `make sanitize`, so such a test must not
+  call them.
 - **What `new_world` does before it loads native.lisp is done again in tools/host/world.c and
   tools/host/ansi.c.** The order is the same. tools/host/ansi.c leaves native.lisp out and goes on to
   clos.lisp and format.lisp, as `new_world` does (see the ANSI test suite). A change to one is a change to

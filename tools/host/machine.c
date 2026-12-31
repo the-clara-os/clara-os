@@ -526,6 +526,21 @@ const char *const arch_feature = "ARM64";
 #error "the runtime's self-tests expect a processor that ClaraOS runs on: x86-64 or ARM64"
 #endif
 const char clara_system[] = CLARA_VERSION "-host";
+
+/* The processor's name for MACHINE-VERSION (issue #617). This machine is
+ * the computer the system is built on, seen as a program, with no chip to
+ * read a brand from, so the name it gives is the architecture's. That is a
+ * string, which is all the self-test of MACHINE-VERSION asks for. */
+size_t arch_processor(char *buffer, size_t size)
+{
+    size_t length = strlen(arch_feature);
+
+    if (length > size)
+        length = size;
+    memcpy(buffer, arch_feature, length);
+    return length;
+}
+
 const char *const arch_serial_kind = "HOST";
 const uint64_t arch_serial_base = 0;
 const char *arch_message_controller = NULL;

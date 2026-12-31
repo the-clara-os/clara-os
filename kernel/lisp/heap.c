@@ -520,6 +520,42 @@ static lisp *object_of(lisp x)
     return object;
 }
 
+/* The object that begins at ADDRESS in the heap, as a Lisp value, or 0
+ * when no object begins there (CLARA:OBJECT-AT, builtin.c, issue #261):
+ * the way back from the number that %ADDRESS gives. It walks the heap
+ * from the first object, as the collector sweeps it, so it follows no
+ * number on trust: a number that lies inside an object, in a free block,
+ * or outside the heap gives 0. No object moves or is freed while it
+ * walks, because this runs in C and comes to no safe point. */
+lisp lisp_object_at(uint64_t address)
+{
+    static const uint8_t tag_of[LISP_TYPES] = {
+        [LISP_CONS] = LISP_TAG_CONS,        [LISP_SYMBOL] = LISP_TAG_SYMBOL,   [LISP_STRING] = LISP_TAG_OBJECT,
+        [LISP_VECTOR] = LISP_TAG_OBJECT,    [LISP_PACKAGE] = LISP_TAG_OBJECT,  [LISP_FUNCTION] = LISP_TAG_OBJECT,
+        [LISP_STRUCTURE] = LISP_TAG_OBJECT, [LISP_CONDITION] = LISP_TAG_OBJECT, [LISP_THREAD] = LISP_TAG_OBJECT,
+        [LISP_LOCK] = LISP_TAG_OBJECT,      [LISP_EVENT] = LISP_TAG_OBJECT,    [LISP_NATIVE] = LISP_TAG_OBJECT,
+        [LISP_DOUBLE] = LISP_TAG_OBJECT,    [LISP_BIGNUM] = LISP_TAG_OBJECT,   [LISP_RATIO] = LISP_TAG_OBJECT,
+        [LISP_COMPLEX] = LISP_TAG_OBJECT,
+    };
+
+    if (address < VM_HEAP_BASE || address >= g_next || (address & (sizeof(lisp) - 1)))
+        return 0;
+    for (uint64_t at = VM_HEAP_BASE; at < g_next;) {
+        lisp *object = (lisp *)(uintptr_t)at;
+        uint64_t words = lisp_object_words(*object);
+        uint64_t type = *object & 0xff;
+
+        if (at == address) /* a free block is no object, and its tag is 0 here */
+            return type < LISP_TYPES && tag_of[type] ? (lisp)(address | tag_of[type]) : 0;
+        if (at > address) /* the address lies inside the object before this one */
+            return 0;
+        if (!words || words > (g_next - at) / sizeof(lisp))
+            return 0;
+        at += words * sizeof(lisp);
+    }
+    return 0;
+}
+
 /* x is in use. If it is an object, and this is the first time the
  * collector comes to it, it is marked, and waits to be looked into. */
 static inline __attribute__((always_inline)) void reach(lisp x)
@@ -739,7 +775,7 @@ int lisp_heap_safe_point(void)
          * collection waits for it. The other threads go on without one until twice as much has been made
          * as it takes, which is room that the last collection saw (g_trigger is half of it at most).
          * After that a thread gives its turn up. That somebody asked for a collection meanwhile holds
-         * nobody up: a listener asks before every prompt, and the thread of the windows, which is the
+         * nobody up: a REPL asks before every prompt, and the thread of the windows, which is the
          * one that hears Ctrl-C for a sum in a window, waited for the sum with it. */
         if (!g_every && g_since < 2 * g_trigger)
             return 1;

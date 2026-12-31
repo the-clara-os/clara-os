@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLARA_VERSION "0.0.447"
+#define CLARA_VERSION "0.0.482"
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  (1ULL << PAGE_SHIFT)
@@ -290,6 +290,7 @@ size_t strlen(const char *s);
 extern const char *const arch_name;
 extern const char *const arch_kernel; /* what the firmware calls the kernel of this architecture: "BOOTX64.EFI" */
 extern const char *const arch_feature; /* what *FEATURES* calls it, as SBCL does: "X86-64", "ARM64" */
+size_t arch_processor(char *buffer, size_t size); /* the processor's name for MACHINE-VERSION, its length, 0 when unknown (issue #617) */
 void arch_early_init(void);   /* right after ExitBootServices: interrupts off, serial ready */
 void arch_serial_putc(char c);
 int  arch_serial_getc(void);  /* the next byte that has arrived, or -1 when none is waiting */

@@ -25,6 +25,13 @@ section "The substrate" of `DESIGN.md` has the decisions.
 - **Run a check that needs a temporary change to the sources once, then take the change out.** Examples are
   a forced fault and an exhaustive loop. Read what `make` says before you trust such a run. A failed build
   leaves the previous kernel in `build/esp`, and the boot test then passes on a kernel without the change.
+- **A new `arch_*` function needs a stub in `tools/host/machine.c`, or `make sanitize` does not link.**
+  `make sanitize` builds the shared kernel C as a host program, and does not link `kernel/arch/`.
+  `arch_processor` broke the link until a stub for it went into `tools/host/machine.c` (issue #617).
+- **Under HVF, the AArch64 MIDR part reads 0.** On this Apple M4 Mac, `(machine-version)` under HVF
+  (`-cpu host`) answers "Apple part 0x0": the maker reads correctly, 0x61 for Apple, but the part field
+  gives 0. A table of Apple parts would help only on bare metal or where QEMU passes the true MIDR
+  (issue #617).
 
 ## Memory
 

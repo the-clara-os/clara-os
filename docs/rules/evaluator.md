@@ -244,6 +244,12 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
   the place of the code alone (issue #458).
 - **Time the machine beside main, both at the same time, with 30 million calls.** With 3 million calls the
   difference is at the 10 ms step of the clock.
+- **A step out shows the frame's values only on the virtual machine (issue #755).** `leave:` in `vm.c` is
+  the one place a step out's frame comes back through, so the debugger reads the values there
+  (`lisp_step_out`). The test `g_step_mode == 3` on the return path costs nothing measurable. A
+  20,000,000-call loop timed VM returns at 240 ms (HVF) and 3847 ms (emulated), against 237 ms and 4083 ms
+  on main, within noise. Code for the processor returns through its own epilogue, with no such place, so
+  `out` shows no values there.
 
 ## `struct lisp_machine` and where the code lies
 
@@ -584,9 +590,12 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
 - **After each of those calls, look at `g_unwind.to` and return when it is set.** Outside `eval.c` use
   `lisp_unwinding()`. A RETURN-FROM, a GO, a THROW or a condition is on its way out, and the value in hand
   means nothing.
-- **Ctrl-C may call Lisp only where `attend` is entered with nothing held outside the value stack.** Keep
-  ASK 0 for `lisp_break_point` and for the loop over `lisp_thread_pass`. `interrupted` keeps
-  `lisp_values`, `g_division` and `g_primitive`, and puts them back after the call (issue #725).
+- **Ctrl-C may call Lisp only where `attend` is entered with nothing held outside the value stack.** ASK
+  is 1 only where the caller rooted what it holds. The long product, the long division, the reader and
+  the printer all do, and pass ASK 1 to `lisp_break_point` (issues #742, #753). The loop over
+  `lisp_thread_pass` in `attend` passes ASK 1 too, because it is at a safe point with everything on the
+  value stack (issue #753). `interrupted` keeps `lisp_values`, `g_division` and `g_primitive`, and puts
+  them back after the call (issue #725).
 
 ## Errors from C
 

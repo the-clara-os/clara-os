@@ -1,4 +1,4 @@
-> (setq clara.listener:*record* nil)
+> (setq clara.repl:*record* nil)
 NIL
 > (defvar *made* (let ((clara.native:*translate* nil)) (compile nil '(lambda (n) (let ((made nil)) (dotimes (i n) (push (let ((k i)) (lambda () (list k))) made)) (mapcar #'funcall made))))))
 *MADE*

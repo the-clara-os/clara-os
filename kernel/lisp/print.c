@@ -1712,6 +1712,30 @@ static int condition_written_by_lisp(struct printer *p, lisp type, unsigned dept
     return 0;
 }
 
+/* Does the type of a condition have a report, its own or one of a type
+ * above it? DEFINE-CONDITION (lisp/boot.lisp) leaves the report under
+ * %REPORT on the property list of the name, and the parents under
+ * %CONDITION. A condition with a report and nothing of its own to say
+ * says what the report says, which Lisp runs when the condition is
+ * written, not when it is made (%CONDITION-TEXT, issue #302). */
+static int condition_has_report(struct printer *p, lisp type, unsigned depth)
+{
+    lisp known;
+
+    if (!lisp_is_symbol(type) || depth == 16)
+        return 0;
+    if (property_of(type, lisp_symbol_in(lisp_roots.common_lisp, "%REPORT", 0)) != LISP_NIL)
+        return 1;
+    if (!p->condition)
+        p->condition = lisp_symbol_in(lisp_roots.common_lisp, "%CONDITION", 0);
+    known = property_of(type, p->condition);
+    for (lisp parents = lisp_is_cons(known) ? lisp_as_cons(known)->car : LISP_NIL; lisp_is_cons(parents);
+         parents = lisp_as_cons(parents)->cdr)
+        if (condition_has_report(p, lisp_as_cons(parents)->car, depth + 1))
+            return 1;
+    return 0;
+}
+
 /* An object that Lisp writes: with `found` it is noted and nothing of it
  * is written this time, and with `texts` what Lisp said of it is written
  * in its place. Says 0 when it is still the printer's to write, in words
@@ -1754,6 +1778,20 @@ static int left_to_lisp(struct printer *p, lisp x)
  * write as well: a generic function is one. So is every function once a
  * method of PRINT-OBJECT was written for them all. Where nobody can be
  * asked it is written as the function that it also is. */
+/* The address at which an object lies, as %ADDRESS gives it, between a
+ * space and a brace: #<... {HEX}>. The printer writes it for what has no
+ * name that tells it from another of its kind (issue #260), the way it
+ * does for a structure it can ask nobody about (print_structure) and for
+ * :IDENTITY (lisp/clos.lisp). The number is another at every boot, so the
+ * sessions hold it as {...} and compare everything but the digits
+ * (tools/boottest.sh, lisp/host/tests.lisp). The caller writes the '>'. */
+static void put_identity(struct printer *p, lisp x)
+{
+    put_text(p, " {");
+    put_number(p, x & ~LISP_TAG_MASK, 16);
+    put_char(p, '}');
+}
+
 static void print_function(struct printer *p, lisp x)
 {
     static const char *const kinds[] = { "FUNCTION", "SPECIAL-OPERATOR", "FUNCTION", "MACRO", "FUNCTION" };
@@ -1779,6 +1817,7 @@ static void print_function(struct printer *p, lisp x)
                         : lisp_function_kind(x) == LISP_COMPILED ? lisp_as_vector(f->code)->items[LISP_CODE_LAMBDA_LIST]
                                                                  : LISP_NIL);
         put_char(p, ')');
+        put_identity(p, x); /* no name tells one nameless function from another (issue #260) */
     }
     put_char(p, '>');
 }
@@ -1928,6 +1967,15 @@ static void print_condition(struct printer *p, lisp x)
 
     if (p->ask && (condition_written_by_lisp(p, c->type, 0) || written_by_lisp(p, lisp_roots.t)) && left_to_lisp(p, x))
         return;
+    /* For a person a condition with a report and nothing of its own to
+     * say runs the report now (issue #302): Lisp makes the text
+     * (%CONDITION-TEXT), between two rounds of the printer and not in the
+     * middle of one. The condition is noted in a cons of its own, as a
+     * restart is, so that the one who asks knows which text to ask for
+     * (builtin.c). */
+    if (p->ask && !p->escape && c->message == LISP_NIL && condition_has_report(p, c->type, 0) &&
+        left_to_lisp(p, p->ask->found ? lisp_cons(x, LISP_NIL) : x))
+        return;
     if (!p->escape && c->message != LISP_NIL) {
         print_object(p, c->message);
         return;
@@ -1961,7 +2009,8 @@ static void print_named(struct printer *p, lisp x, const char *type, lisp name)
         p->escape++;
         print_object(p, name);
         p->escape--;
-    }
+    } else
+        put_identity(p, x); /* no name tells one nameless thread, lock or event from another (issue #260) */
     put_char(p, '>');
 }
 
@@ -2494,7 +2543,7 @@ static int64_t counted(lisp variable, int64_t least, int64_t most)
  * base of 40 or a level of -1, is not refused here: it counts as the
  * value that the standard begins the variable with. The printer is what
  * every error is told by, and a variable that was set to something else
- * by mistake is put right by typing a form, which the listener answers in
+ * by mistake is put right by typing a form, which the REPL answers in
  * print. */
 void lisp_print_how(struct lisp_print_how *how)
 {

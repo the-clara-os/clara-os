@@ -130,7 +130,7 @@ Julio's issue #468 is about this part. `DESIGN.md` has the decisions, "The print
   `lisp_print` and `lisp_princ`, which ask no variable.
 - **A tenth printer variable changes all these places together.** In C they are the structure in
   kernel/lisp/lisp.h, and `lisp_print_plainly`, `lisp_print_how` and `lisp_print_bind` in print.c. In Lisp
-  they are `%plainly` and `%written` in lisp/boot.lisp, `plainly` in lisp/listener.lisp, and
+  they are `%plainly` and `%written` in lisp/boot.lisp, `plainly` in lisp/repl.lisp, and
   WITH-STANDARD-IO-SYNTAX.
 - **A PRINT-OBJECT method sees the tenth variable only when `left_to_lisp` notes it too (`LISP_FOUND_...`).**
 - **Lisp code that makes a condition's words wraps the FORMAT in `%plainly`.** The words keep the standard
@@ -272,6 +272,11 @@ Issue #204 is about this part, and `DESIGN.md` has the decisions.
   collection of the GC stress boot up to there goes through it.
 - **This showed when lisp/clos.lisp was left out of `world`.** The kernel stopped with "48 of its functions
   and macros are still the evaluator's to walk".
+- **An identity goes right before `>`, nowhere else (issue #260).** `tools/boottest.sh` and the host tests
+  blank an address only where it is the last thing before `>`. They match `{HEX}>`, not `{HEX})` or `{HEX}`
+  inside other text. A nameless function's address once reached the debugger backtrace as `(LAMBDA NIL)
+  {HEX})`. No test could strip it there, and the boot failed. Write an address with `put_identity` or
+  `:identity`, so it always ends right before `>`.
 
 ## PRINT-UNREADABLE-OBJECT and `*print-readably*`
 

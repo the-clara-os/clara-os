@@ -157,6 +157,18 @@ architecture in kernel/arch/<arch>/ and the C code of the Lisp runtime in kernel
 - The driver reads the device one time a second at most, when a program asks the time.
 - On x86_64 a read is about twenty port reads with interrupts off.
 
+### MACHINE-VERSION and the site, since #617
+
+- MACHINE-VERSION reads the processor's own name through `arch_processor`. On x86_64 it reads CPUID's brand
+  string, leaves 80000002h to 80000004h. On AArch64 it reads MIDR_EL1's maker and part, through a small
+  table of the names it knows.
+- A maker or a part that the table does not know gives its number in words, such as `processor 0x4e` or
+  `part 0x999`.
+- A processor with no CPUID brand string gives 0, and MACHINE-VERSION answers NIL, as the standard allows.
+- MACHINE-INSTANCE, SHORT-SITE-NAME and LONG-SITE-NAME read the CLARA variables `*MACHINE-INSTANCE*`,
+  `*SHORT-SITE-NAME*` and `*LONG-SITE-NAME*`. Each answers NIL until the owner types it into Settings, which
+  keeps it on the disk.
+
 ### Power off, restart and the power button
 
 - The three functions follow ACPI's table of fixed hardware.
@@ -260,6 +272,9 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 - It runs at a safe point when allocation since the last collection equals the memory then in use.
 - When a collection leaves less than a sixteenth of memory, the safe point signals STORAGE-CONDITION.
 - To run out of memory for good is a panic.
+- `(cl::%heap-room)` asks whether an object of one mebibyte would still fit, with half that sixteenth of
+  memory left over (`lisp_heap_room`). A caller that would otherwise grow without bound asks it before it
+  grows further, instead of running the heap full (issue #144).
 - The collector's self-test fills the heap's free blocks with a held list before it counts.
 - Reason: free blocks from the reader's self-test let two freed objects merge into a block that nothing asks
   for.
@@ -291,7 +306,7 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 
 ### A collection between two forms
 
-- The listener and the debugger call `%collect-between` after they print the values of a form.
+- The REPL and the debugger call `%collect-between` after they print the values of a form.
 - `%collect-between` collects when the forms made a quarter of the bytes that the last collection left in use.
 - `g_made` counts all that the forms made, also the bytes before a collection in the middle of a form.
 - A quarter, not a half: with a half, a form of 16 MiB in a heap of 40 MiB leaves its garbage for the next
@@ -406,9 +421,10 @@ in lisp/boot.lisp and the self-test in kernel/lisp/lisp.c.
 - `lisp_break_point` (kernel/lisp/eval.c) is the part of a safe point that a sum can come to.
 - At a break point the thread stops or is interrupted, and another thread can run, but no collection runs on
   its own.
-- The long product and the long division root their objects on the value stack and pass ASK 1, so Ctrl-C
-  there calls Lisp and the debugger offers CONTINUE (issue #742). The reader and the printer pass ASK 0,
-  because they hold objects that the collector does not know of.
+- The long product, the long division, the reader and the printer root their objects on the value stack
+  and pass ASK 1, so Ctrl-C there calls Lisp and the debugger offers CONTINUE (issues #742, #753). A
+  thread that waits in `attend` for another thread's long sum passes ASK 1 too, because it is at a safe
+  point and holds everything on the value stack (issue #753).
 - `lisp_thread_told` (kernel/lisp/thread.c) is that part of `lisp_thread_safe_point`, taken out.
 
 ### The compiler and its machine
@@ -974,7 +990,7 @@ lisp/pprint.lisp.
 
 ### `#.`, labels and `#S`
 
-- A reader that is not a listener's reads the whole form once without evaluation before the first `#.` or `#S`
+- A reader that is not a REPL's reads the whole form once without evaluation before the first `#.` or `#S`
   runs.
 - A `#.` form runs in the package of the read, with only special variables. `*READ-EVAL*` at NIL makes it a
   reader error.
@@ -995,10 +1011,10 @@ lisp/pprint.lisp.
 
 ### A reader with a memory (`CLARA:READ-TYPED`)
 
-- A listener comes back with the text from its beginning when a line is not the end of a form.
+- A REPL comes back with the text from its beginning when a line is not the end of a form.
 - No pass that evaluates nothing can decide every `#+` and `#-`, because a feature is known only after its
   form is evaluated.
-- A listener holds a cons beside the text that is still to be read, and reads with `CLARA:READ-TYPED`.
+- A REPL holds a cons beside the text that is still to be read, and reads with `CLARA:READ-TYPED`.
 - The cons keeps, in the order of the text, the value of every form after `#.`, every structure that a `#S`
   made, and whether each `#+` and `#-` form was there.
 - When the text comes back longer, the reader takes the kept values from the cons at each place. It evaluates
@@ -1155,6 +1171,17 @@ lisp/pprint.lisp.
 - The identity has a space before it, also when no type and no body are before it.
 - `write-identity` (lisp/clos.lisp) writes the space and no braces for an object with no address: `#<FOO >`.
 - A small integer, a character and a short float have no address. SBCL writes `{0}` for the integer 0.
+- A function with no name, a thread, a lock, an event and a method write their address too, since #260.
+  `put_identity` (kernel/lisp/print.c) writes it for the first four, and `:identity t` for a method, because
+  a method has no name.
+- A named function, a class, a generic function and a package stay with no address. Their name already tells
+  one from another.
+- `clara:object-at` (kernel/lisp/heap.c, `lisp_object_at`) takes an address back to its object, since #261.
+  It walks the heap from the first object and gives back the one whose header begins exactly there. An
+  address that falls inside an object, in a free block, or past the last object is refused in words.
+- The walk holds the heap still: no thread may move or free an object while `clara:object-at` runs.
+- An address keeps nothing alive. An object that only the text of an error named can be gone at the next
+  collection, and the same number can later name another object, or none.
 
 ### The printer asks Lisp
 
@@ -1168,7 +1195,9 @@ lisp/pprint.lisp.
   keeps.
 - A method for STRUCTURE-OBJECT marks all structures, FUNCTION all functions, T both and all conditions.
 - Integers, lists, strings and symbols always print by the printer. A method for INTEGER is never asked.
-- The default method prints a structure with its slots in Lisp, and a condition or function by `%PLAIN`.
+- The default method prints a structure with its slots in Lisp, and a function by `%PLAIN`. For a condition
+  written for a person, it runs the condition's report (`%CONDITION-TEXT`). Escaped, or with no report, it
+  is a condition's type and its slots, by `%PLAIN` too (issue #302).
 - `*PRINT-ESCAPE*` tells the method whether it writes for a person.
 - The words of a condition use the standard's values, made with the condition (`%plainly`, lisp/boot.lisp,
   `condition_of`, builtin.c). SBCL makes them when it prints.
@@ -1356,7 +1385,12 @@ lisp/pprint.lisp.
 - `*PRINT-PRETTY*` starts NIL. SBCL starts it T. The pretty printer is ninety times slower than the C printer.
 - A line is 80 characters while `*PRINT-RIGHT-MARGIN*` is NIL, in a window and on the console alike.
 - A list is written as PPRINT-FILL writes it. SBCL lays out code by form.
-- A vector is written the same way. Strings, bit vectors, structures, instances and arrays stay on one line.
+- A vector is written the same way. Strings, bit vectors and instances stay on one line.
+- A structure with no PRINT-OBJECT method of its own breaks as a block, each slot on a line of its own, since
+  #560. A hash table, a restart, a stream, a readtable and a pathname keep their own text on one line: the
+  printer in C gives each of them a text of its own, not `#S(...)`.
+- An array of more than one dimension breaks as a block for each row, since #560. The innermost row fills as
+  PPRINT-FILL fills a list.
 - The pretty printer calls a PRINT-OBJECT method with its own stream. The method writes to the stream of the
   printer.
 - The pretty printer's stream begins at the column of the stream behind it. Each stream counts its own column.
@@ -1431,7 +1465,8 @@ lisp/pprint.lisp.
 ### Columns in FORMAT
 
 - FORMAT passes whether a stream is at the start of a line (`%stream-fresh`) on to `~&`.
-- For `~T` and `~:;` the file counts what it wrote since the last new line.
+- `~T` and `~:;` ask the stream for its column, not only what this call of FORMAT itself wrote (issue
+  #202, wired by issue #682).
 - The line that the call began in has the characters that the stream had there before (`%STREAM-COLUMN`).
 - A column in a FORMATTER function is counted from the start of the line, as for a `~T` of FORMAT.
 - `(format nil "ab~?" (formatter "~5tc") nil)` is `"ab   c"` here, as under SBCL.
@@ -2056,8 +2091,10 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
   at its first row.
 - Other threads wait for a long sum. The manual says what waits.
 - A thread that makes little runs during the sum, and the window manager is such a thread.
-- The reader and the printer hold their objects in C only. They pass ASK 0, so a Ctrl-C at one of them offers
-  ABORT only, and a thread that waits in `attend` for another thread's sum does too.
+- The reader and the printer now put their objects on the value stack too, where the collector finds them,
+  and pass ASK 1 (issue #753). A Ctrl-C at one of them offers CONTINUE, as it does at the product and the
+  division. A thread that waits in `attend` for another thread's sum offers CONTINUE too, because it holds
+  everything on the value stack at that point.
 
 ### The digits of an integer
 
@@ -2066,7 +2103,9 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
 - `lisp_integer_digits` gives back the copy and returns the string.
 - `lisp_integer_digits` checks `given_up` before it makes room for the digits.
 - The digits need a string, because they come out of the division with the last digit first.
-- The printer does no collection, because it holds pointers that the collector does not find.
+- `digits_of` now roots the copy and the string on the value stack, where the collector finds them
+  (issue #753). A collection can run there too, when Ctrl-C calls Lisp. No object moves, so the pieces
+  that the printer reads stay put across it.
 
 ### The integer functions
 
@@ -2339,7 +2378,7 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
 
 This part is CLOS with its classes, generic functions, methods, method combinations and metaclasses. It also
 holds structures, types, SUBTYPEP, conditions, handlers, restarts, the debugger and TRACE. The Lisp files are
-lisp/clos.lisp for objects and types, lisp/boot.lisp for conditions and restarts, and lisp/listener.lisp for
+lisp/clos.lisp for objects and types, lisp/boot.lisp for conditions and restarts, and lisp/repl.lisp for
 the debugger, with C in kernel/lisp/builtin.c.
 
 ### Where the object system lives
@@ -2447,7 +2486,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - The class of `#C(1.0 2.0)` is COMPLEX. SBCL has its own classes below COMPLEX for the two kinds of floats.
 - BIT-VECTOR is a class below VECTOR.
 - STANDARD-METHOD and METHOD are below STANDARD-OBJECT, as in SBCL. A method stays a structure.
-- DEFSTRUCT types and condition types are classes, made at the first request. A thread is a T.
+- DEFSTRUCT types and condition types are classes, made at the first request.
+- A thread, a lock and an event are each a built-in class below T, since #489. TYPE-OF gives CLARA:THREAD,
+  CLARA:LOCK or CLARA:EVENT, and a method can specialize on any of the three.
 - Only a DEFCLASS class can have a subclass. STANDARD-OBJECT and STANDARD-CLASS are the only system classes
   that DEFCLASS can extend.
 - STANDARD-CLASS and STANDARD-OBJECT cannot be defined again.
@@ -2653,7 +2694,12 @@ the debugger, with C in kernel/lisp/builtin.c.
 - DEFSTRUCT does `:conc-name`, `:constructor`, `:copier`, `:predicate`, `:include`, and `:read-only` for a
   slot.
 - `:print-function` and `:print-object` become a method of PRINT-OBJECT, so they need the object system.
-- A slot's `:type` is not enforced.
+- A slot's `:type` is enforced, since #420. The constructor and what writes the slot signal a TYPE-ERROR for
+  a value of another type, once lisp/clos.lisp has loaded TYPEP. A structure that the system defines before
+  then holds no check, and a slot with no `:type` costs nothing.
+- A BOA constructor leaves a slot unset, with no default and no type check, when the slot's name is a bare
+  `&aux` variable with no value form (issue #420). An `&optional` or `&key` slot with no value still takes
+  the slot's default, which is checked.
 - An unknown option is an error.
 - `(:type list)` or `(:type vector)` gives a structure that is a plain list or vector.
 - The layout is on the property list under `%TYPED`, apart from `%STRUCTURE`.
@@ -2689,6 +2735,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - DESCRIBE writes what the object is, then the text set in by two columns, then the parts of the object.
 - One method writes the kinds of the language by cases. Six more write instances, classes, generic functions,
   methods, slots and method combinations.
+- The parts of an array of several dimensions are its elements in row-major order, each named by its
+  subscripts, such as `(1 0)` (`parts`, lisp/clos.lisp, issue #619). A setter for one goes through
+  ROW-MAJOR-AREF.
 
 ### Types
 
@@ -2875,21 +2924,30 @@ the debugger, with C in kernel/lisp/builtin.c.
 
 ### The text of a condition
 
-- The text of a condition is made in C, when the condition is made (`condition_of`), and is its text from then
-  on.
+- The text of a condition made by ERROR, WARN, SIGNAL or CERROR with a string or function control is made in
+  C when the condition is made (`condition_of`), and is its text from then on.
 - Beyond the five directives that C knows, C calls the Lisp FORMAT with NIL for the stream.
-- `condition_of` (kernel/lisp/builtin.c) and `%said` (lisp/boot.lisp) accept a function for the text. The
-  report calls it with the stream and the arguments.
-- DEFINE-CONDITION takes `:report`. The report is made when the condition is made.
+- `condition_of` (kernel/lisp/builtin.c) calls such a function once, at make time, with the stream and the
+  arguments, as FORMAT does for one (issue #469).
+- DEFINE-CONDITION takes `:report`. A report that is a function, by itself or by name, runs when the
+  condition is written, not when it is made (`%condition-text`, lisp/boot.lisp, issue #302).
+- A report that is a string, or SIMPLE-CONDITION's own report of its control string through FORMAT, has no
+  side effect, so it is made once, when the condition is made (`%said`, lisp/boot.lisp).
 - A report is a string or a function of the condition and a stream, kept on the property list of the type
   name.
 - A type without a report takes that of the nearest parent. SIMPLE-CONDITION reports its control string
   through FORMAT.
-- Difference: the report function gets a condition without text, not the signalled one.
-- A report function runs in a HANDLER-CASE. An error in it stays in `%said`, the condition has no text, and
-  the printer writes `#<NAME>`.
-- SBCL lets the handlers get the error of a report function. The standard does not say what must occur.
+- The report function gets the very condition that was signalled, the same one a handler gets, not a
+  condition made just to ask it (issue #302).
+- A report function that signals signals from the write, as in SBCL, not from MAKE-CONDITION (issue #302).
+- SBCL lets the handlers get the error of a report function, and ClaraOS does too now. The standard does not
+  say what must occur.
 - A PRINT-OBJECT method for the type comes before the report.
+- A condition with a report and no text of its own is asked for one only when it is written and not escaped.
+  Escaped (`*print-escape*`), it shows its type, like a restart, not the report's text (issue #302).
+- The printer in C runs a report only through the path that asks Lisp (`print.c`, `p->ask`). The substrate's
+  own print, with nobody to ask, shows `#<TYPE :slots>` instead: the self-test harness, an uncaught error in
+  the ansi host, a panic.
 
 ### Slots and readers of a condition
 
@@ -2941,9 +2999,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - Most types are the ones SBCL names for the same refusal.
 - The type is exact: everything the function refuses is outside the type, and everything it takes is inside.
 - `(typep datum expected-type)` is false for every refusal.
-- A lock, an event, a list of strings and a function written in Lisp have no type name. Those refusals name
-  NIL.
-- A thread's refusals name `(SATISFIES CLARA:THREADP)`.
+- A list of strings and a function written in Lisp have no type name. Those refusals name NIL.
+- A thread, a lock and an event refuse with their class name, CLARA:THREAD, CLARA:LOCK or CLARA:EVENT, since
+  #489.
 - NIL is not used for all refusals, because a program that reads the type would learn nothing.
 - `(length '(1 2 . 3))` refuses the 3, the object that is no list, as SBCL does.
 - `lisp_wants_end` makes that error for LENGTH, APPEND and APPLY.
@@ -2958,7 +3016,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   an AND or a NOT of those.
 - Such a type nests to a depth of 16.
 - `clause_name` (kernel/lisp/eval.c) gives the name of a class in a clause of HANDLER-CASE.
-- No Lisp is called to find the clause, so a full stack or a full heap still finds its clause. A listener's
+- No Lisp is called to find the clause, so a full stack or a full heap still finds its clause. A REPL's
   own clause for it lives on that.
 - HANDLER-CASE is not a macro over HANDLER-BIND, as in SBCL, because that calls a function for every handler
   that is asked.
@@ -3011,22 +3069,22 @@ the debugger, with C in kernel/lisp/builtin.c.
 - Where the debugger does not stop, the condition is reported on `*DEBUG-IO*` and the innermost ABORT is
   invoked.
 - Without an ABORT the condition goes to the top level of its thread, unhandled.
-- A listener offers ABORT around every form. BREAK there without a debugger says "break: " and gives the form
+- A REPL offers ABORT around every form. BREAK there without a debugger says "break: " and gives the form
   up, but offers CONTINUE.
 
 ### Where the debugger stops
 
-- The debugger is in lisp/listener.lisp, loaded after lisp/boot.lisp. It registers with
+- The debugger is in lisp/repl.lisp, loaded after lisp/boot.lisp. It registers with
   `CLARA:PROVIDE-DEBUGGER`.
 - It is called after `*DEBUGGER-HOOK*`, and by BREAK without the hook. It returns when it does not stop.
-- `CLARA.LISTENER:*DEBUGGER*` says whether a listener's form stops in the debugger. A REPL window binds it to
+- `CLARA.REPL:*DEBUGGER*` says whether a REPL's form stops in the debugger. A REPL window binds it to
   T.
 - It is NIL elsewhere, so the console says "error: " and gives the form up.
 - Reason: test sessions and manual transcripts are scripts.
 - The variable is read when the form fails. A saved world keeps its value.
-- A listener calls INVOKE-DEBUGGER from a HANDLER-BIND function, so the form is still where it failed.
-- It stops in a listener's form, with that ABORT in force and a person at `*QUERY-IO*`.
-- With `*DEBUGGER*` on, Ctrl-C in a listener's form enters the debugger too (`interrupted`). A full stack and
+- A REPL calls INVOKE-DEBUGGER from a HANDLER-BIND function, so the form is still where it failed.
+- It stops in a REPL's form, with that ABORT in force and a person at `*QUERY-IO*`.
+- With `*DEBUGGER*` on, Ctrl-C in a REPL's form enters the debugger too (`interrupted`). A full stack and
   a full heap do not.
 - At a safe point that may call Lisp, Ctrl-C calls `CLARA::%INTERRUPTED` (`interrupted`, kernel/lisp/eval.c).
   It signals the error in a RESTART-CASE with CONTINUE.
@@ -3034,13 +3092,13 @@ the debugger, with C in kernel/lisp/builtin.c.
   came.
 - `interrupted` keeps `lisp_values`, the two numbers of `g_division` and `g_primitive` across the call, and
   puts them back.
-- Only the first `told` of `attend` takes ASK 1. Each safe point that comes there holds what it has on the
-  value stack or where the collector finds it.
-- The long product and the long division pass ASK 1 to `lisp_break_point`, because they put their integers
-  and their result on the value stack, where the collector finds them. So Ctrl-C there offers CONTINUE too
-  (issue #742).
-- The reader, the printer and the loop over `lisp_thread_pass` pass ASK 0. Their debugger offers ABORT only,
-  because they hold objects that the collector does not know of.
+- Both `told` calls in `attend` take ASK 1 (issue #753). At either one, the thread holds what it has on
+  the value stack or where the collector finds it.
+- The long product, the long division, the reader and the printer pass ASK 1 to `lisp_break_point`. They
+  put their integers and their result on the value stack, where the collector finds them. So Ctrl-C there
+  offers CONTINUE too (issues #742, #753).
+- The loop over `lisp_thread_pass` passes ASK 1 too, because the thread that waits there holds everything
+  on the value stack already (issue #753).
 - Where `%INTERRUPTED` is not there yet, as early in the boot, Ctrl-C signals CLARA:KEYBOARD-INTERRUPT as an
   error with no CONTINUE.
 - `calls` leaves out the call of `%INTERRUPTED`, so frame 0 is the call that Ctrl-C stopped.
@@ -3056,7 +3114,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   and runs what it gives.
 - `thread-start` wraps the function in `run-debugged` for an application and a command of the launcher
   (`*program*`).
-- It also wraps a thread that a listener's form makes with `*DEBUGGER*` on and the listener's ABORT in force.
+- It also wraps a thread that a REPL's form makes with `*DEBUGGER*` on and the REPL's ABORT in force.
 - The decision is made when the thread is made. A thread that such a thread makes gets no wrapper.
 - An application and a command get a debugger window whenever the window manager runs. Reason: somebody is
   at the screen.
@@ -3088,9 +3146,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - The prompt is `0] `, and `0[2] ` when nested. The first number is the frame looked at, 0 the innermost.
 - Difference from SBCL: a line that SBCL indents by two spaces is indented by one, since two spaces mark typed
   input.
-- Difference from SBCL: Ctrl-D gives up the listener's form from any depth. SBCL goes one level up.
+- Difference from SBCL: Ctrl-D gives up the REPL's form from any depth. SBCL goes one level up.
 - The debugger's own lines use the standard's values of the printer's variables (`plainly`,
-  lisp/listener.lisp).
+  lisp/repl.lisp).
 - A form typed there prints by the variables.
 
 ### Commands of the debugger
@@ -3120,7 +3178,7 @@ the debugger, with C in kernel/lisp/builtin.c.
 - `-`, `+` and `*RECORD*` get the form as typed, not the wrapped form.
 - A restart is invoked as INVOKE-RESTART-INTERACTIVELY does.
 - The debugger uses `*DEBUG-IO*`.
-- It reads lines with `*BEGUN*` bound, as a listener does. A form that went well goes to `*RECORD*`.
+- It reads lines with `*BEGUN*` bound, as a REPL does. A form that went well goes to `*RECORD*`.
 
 ### Backtrace
 
@@ -3138,10 +3196,10 @@ the debugger, with C in kernel/lisp/builtin.c.
   holds its argument, because the default of that one is still worked out.
 - `cell_made` reads the slots only when the debugger asks, so it costs nothing in a call.
 - The lines of the backtrace are made once, when the debugger is entered. A SETQ later does not change them.
-- `calls` in lisp/listener.lisp gives the places of the calls as a second value. It calls `cl::%call-places`
+- `calls` in lisp/repl.lisp gives the places of the calls as a second value. It calls `cl::%call-places`
   itself.
 - `calls` leaves out `interrupted`, `thread-failed` and the function in `*window-debugger*`.
-- It leaves out the debugger's way in, down to INVOKE-DEBUGGER or BREAK. The listener's own calls stay.
+- It leaves out the debugger's way in, down to INVOKE-DEBUGGER or BREAK. The REPL's own calls stay.
 - A call is one line of 160 characters at most, with three dots when cut. The printer stops after 65,536
   objects.
 - `cl::%call-places` gives the places of the calls of the thread, innermost first.
@@ -3164,10 +3222,10 @@ the debugger, with C in kernel/lisp/builtin.c.
   `lisp_native_leave` through the word `leaving` of `struct lisp_machine`.
 - The plain return does not pass there, so a call costs no more. The take of the exit is in `left`, a cold
   function out of line.
-- `*outside*` holds the place of the innermost call of the listener, or of the thread of `run-debugged`.
+- `*outside*` holds the place of the innermost call of the REPL, or of the thread of `run-debugged`.
   Only a call inside it can be left.
-- Else the debugger says "The call is the listener's own, and the debugger cannot leave it."
-  `CLARA.COMPILER:EVALUATE`, between the listener and the form, is inside, and its values are the form's.
+- Else the debugger says "The call is the REPL's own, and the debugger cannot leave it."
+  `CLARA.COMPILER:EVALUATE`, between the REPL and the form, is inside, and its values are the form's.
 - `*named*` notes, as the debugger is entered, whether each function is what its name had then (`named-p`).
   For such a call, `restart-frame` calls what the name has now, so a DEFUN at the prompt takes effect.
 - A local function, a lambda, and a function that was defined again before the debugger started are called as
@@ -3190,13 +3248,17 @@ the debugger, with C in kernel/lisp/builtin.c.
   out of BREAK, `%GIVE-UP`, `%STEPPED` and `%INTERRUPTED` while they return by their CONTINUE, so `step`
   descends into the called function instead of stepping the resume itself. `calls` leaves out the same
   functions, so what the debugger shows and where the step stops agree.
-- At the safe point that stops the step, `attend` calls `CLARA::%STEPPED`, as Ctrl-C calls `CLARA::%INTERRUPTED`:
-  the values of the last form, a division and the function in C last called are kept across the call and put
-  back. `%STEPPED` enters the debugger inside a RESTART-CASE with CONTINUE, so the thread steps on or goes on.
-- `out` runs until the frame returns, then stops at the first safe point after it, which is in the caller.
-  The step stays at the safe points, so it adds nothing to the path of a return. Showing the exact values
-  that the frame returned needs a look at every return, which the path of a plain call cannot pay, so `out`
-  shows the caller where control came back, not the values (issue #740, "Left" of the report).
+- At the safe point that stops `step`, `next`, or an `out` on a frame of code for the processor, `attend`
+  calls `CLARA::%STEPPED` with no values. The values of the last form, a division and the function in C
+  last called are kept across the call and put back. `%STEPPED` enters the debugger inside a RESTART-CASE
+  with CONTINUE, so the thread steps on or goes on.
+- `out` on a frame of the virtual machine stops where the frame returns (`leave:` in vm.c), not at the
+  next safe point. `lisp_step_out` calls `%STEPPED` there with the frame's return values (issue #755).
+  `%STEPPED` takes `out`, the values, and whether they are shown. Only the one frame of the step comes
+  there (`g_step_mode == 3`), so a plain call and a plain return pay nothing more.
+- `out` on a frame of code for the processor stops in the caller, at the first safe point after the
+  return, and shows no values. The native return has no hook for the values. A hook there needs a new
+  saved-image format, which issue #755 avoids (issue #740).
 - The step tracks the calls that `g_call` has, which are the compiled ones, as `return` and `restart-frame`
   do. In a world the prompt compiles what it reads, so these are the calls that a user sees.
 
@@ -3356,8 +3418,10 @@ kernel/lisp/print.c.
   the second condition. A file system with no `:remove` makes the cleanup fail.
 - A file system with no function to make a directory gets an error before anything is made.
 - A new step of the copy that makes something must add it to `made`, or a copy that stops leaves it.
-- Under SBCL, lisp/host/clara.lisp does the same, with `clara::*need-directory*` and
-  `clara::*remove-directory*` that a test can replace.
+- `clara:copy-directory` of the kernel reads `clara::*need-directory*` and `clara::*remove-directory*`
+  before the file system calls them (issue #738). Each defaults to nil, so plain use calls the file system
+  directly, as before. A session at a kernel can replace either, as lisp/host/clara.lisp already lets a
+  host test do.
 - The file system refuses a copy onto the same file, by the entries that the names lead to, not by their
   spelling.
 
@@ -3514,6 +3578,9 @@ kernel/lisp/print.c.
 - `(eq *terminal-io* *standard-output*)` is T at a prompt, where SBCL says NIL. Nothing should lean on that.
 - WARN writes to `*ERROR-OUTPUT*`. A thread that fails says so on `*ERROR-OUTPUT*`.
 - The debugger, and `%give-up` where no debugger stops, use `*DEBUG-IO*`. TIME writes to `*TRACE-OUTPUT*`.
+- DRIBBLE stands in for `*ERROR-OUTPUT*` too, besides `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`, for as
+  long as its record is open, so a WARN goes into the file (lisp/boot.lisp, issue #619). The debugger's
+  lines still reach the terminal by another path, so they stay out of the file.
 - As a stream designator, T names `*TERMINAL-IO*` and NIL the standard stream.
 - FORMAT keeps its own rule: T is `*STANDARD-OUTPUT*` and NIL a string.
 
@@ -3527,7 +3594,11 @@ kernel/lisp/print.c.
   blank is asked again.
 - A question first forgets what a form left unread of an earlier line.
 - The question is made before it is written, so a bad control string writes nothing.
-- At end of input a question signals END-OF-FILE, as under SBCL. There is no bell.
+- At end of input a question signals END-OF-FILE, as under SBCL.
+- YES-OR-NO-P rings `%bell` once before it asks, for your attention, on a machine with a sound card.
+  Y-OR-N-P rings nothing (issue #392).
+- `lisp/sound.lisp` hands the ring over when it loads, with `clara:provide-bell`, as it hands over FORMAT
+  with `clara:provide-format`. A machine with no sound card asks the same and stays silent.
 
 ### Concatenated, echo and broadcast streams
 
@@ -3552,9 +3623,12 @@ kernel/lisp/print.c.
 ### Stream errors and closed streams
 
 - STREAM-ERROR keeps its stream (STREAM-ERROR-STREAM).
-- An END-OF-FILE that Lisp makes says "nothing is left to read from the stream".
+- An END-OF-FILE that Lisp makes has a report: it asks STREAM-ERROR-STREAM and names the stream that has
+  nothing more to read (issue #393). Before, it said a fixed sentence and named nothing.
 - READ names its stream to `%READ-FROM-STRING` in a seventh argument, and the READER-ERROR or END-OF-FILE
   keeps it.
+- `read-from-string` of an empty string now keeps a stream too, the rest of that string (`%read-string`,
+  lisp/boot.lisp, issue #393). Before, such an END-OF-FILE kept none.
 - A condition of READ-FROM-STRING keeps the string and how far the reader came.
 - STREAM-ERROR-STREAM of such a condition makes a stream of the rest of the string at the first ask. It gives
   the same one after.
@@ -3624,7 +3698,11 @@ kernel/lisp/print.c.
 - A character stream moves only to the start of a character. A place past the end is an error. SBCL moves
   anywhere.
 - After a move back, a stream writes over its text with `%write-over`.
-- A string stream counts characters from its start. A string stream that is written to does not move.
+- A string stream counts characters from its start. A string stream that is written to moves too, with
+  FILE-POSITION (issue #546). The next write goes over what is there, from the new place, and past the old
+  end it lengthens the string.
+- GET-OUTPUT-STREAM-STRING gives the text of such a stream as far as the writing came, then begins the
+  stream empty again.
 - The terminal, a two-way stream and a concatenated stream have no place and answer NIL.
 - A broadcast stream answers for its last stream.
 - FILE-LENGTH refuses a stream that OPEN did not make with a TYPE-ERROR.
@@ -3675,7 +3753,7 @@ kernel/lisp/print.c.
 - LOAD binds `*READTABLE*` and `*PACKAGE*`, and not `*READ-BASE*`, as SBCL.
 - A `setq` at a prompt sets a variable for every thread. A REPL window binds only `*PACKAGE*` and the streams.
 - The system reads its own files with base ten and the standard reader (`loaded-function`, lisp/windows.lisp).
-- LOAD gives the collector a turn after each form (`%collect-between`), as the listener does.
+- LOAD gives the collector a turn after each form (`%collect-between`), as the REPL does.
 - The system's own files get no turn after each form. It makes the start of a new world slower, and their
   objects stay.
 
@@ -3769,7 +3847,7 @@ kernel/lisp/print.c.
 
 - Definitions are kept as text in `/home` on the boot volume. A world made from the files loads that text.
 - `/home` is the user's. A system makes it at its first start, and no upgrade touches it.
-- `init.lisp` is the user's. The listeners write `defined.lisp` (`clara.listener:*record*`,
+- `init.lisp` is the user's. The REPLs write `defined.lisp` (`clara.repl:*record*`,
   `clara.system::record`).
 - A top-level typed form that ran without error and defines something goes into `defined.lisp`.
 - The first word decides: DEFINE-, a DEF word of the language or a macro, or LOAD.
@@ -3877,10 +3955,15 @@ lisp/sound.lisp and lisp/hda.lisp, with the table of interrupts in kernel/interr
 
 ### Keys and keyboards
 
-- A non-character key goes on as a code past the last character code. Alt adds a number to the code.
+- A non-character key goes on as a code past the last character code. Alt and Shift each add a number to
+  the code: `clara.input:+alt+` and `clara.input:+shift+` (issue #157).
 - Ctrl with one of the four arrows gives the arrow's code plus `clara.input:+control+`, #x400000
   (`key-character`). Ctrl with another key that types no character gives that key alone.
+- Ctrl with a letter and Shift held adds `+shift+` to the control character, so the driver says Shift
+  first (`key-character`, issue #159).
 - Alt adds `+alt+` after that in `type-key`, so Alt-Ctrl-Left is `+alt+` plus `+control+` plus `+left+`.
+  Shift adds `+shift+` there too, for a key with no character. A window can then tell Shift with an arrow
+  from the arrow alone (issue #157).
 - `clara.input:plain-arrow` gives the arrow alone for an arrow with `+control+`, and keeps Alt. It gives every
   other code unchanged.
 - A window that gives Ctrl with an arrow no meaning of its own calls `plain-arrow` on the code: Jaid, Parker,
@@ -4267,9 +4350,11 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
 
 ### Saved images
 
-- No thread comes back from an image. Console, drivers, file system and listener start again.
+- No thread comes back from an image. Console, drivers, file system and REPL start again.
 - Reason: a resumed world needs evaluator state in the heap, which this interpreter does not have.
 - A world is started only by the system that saved it. The image holds the system name.
+- A package or file rename needs no new FORMAT (issue #100): `lisp_image_load` (kernel/lisp/image.c) already
+  refuses an image whose system name differs, and the rename changes the system's source digits.
 - An image is refused for a bad length or checksum, the other architecture, another layout number in
   `image.c`, or a missing C function.
 - A refused image gives its reason in the boot report, and the world is made from the files.
@@ -4480,15 +4565,24 @@ releases at claraos.org, Parker and its packages, ASDF and Quicklisp. It lives i
   COMMON-LISP-USER.
 - The world remembers the packages of the language that each package made. Removal deletes them and its
   applications.
-- An install notes what a package's files define in COMMON-LISP-USER, a function, a macro or a variable that
-  was not there before, writes the record on the disk beside the package (`/packages/<name>/defined`), and
-  removal takes those back (issue #114, `defined-outside`, `write-defined`, `take-back-disk-definitions`).
-  The record on the disk outlasts the install's world, so a removal after a start that reloaded the package
-  still takes the definitions back. The look for new definitions runs at the install only, on
-  COMMON-LISP-USER's own symbols, where a load's unqualified definitions go: a look on every package, on each
-  of a start's many loads, cost the host tests a quarter of their time, because that package grows over a run.
-  The install's own world removes by the function object, so a definition that something replaced since
-  stays; a later world removes the recorded names. A definition qualified into another package is not tracked.
+- An install notes what a package's files define outside their own packages: a function, a macro or a
+  variable that was not there before. This holds for a package that was there before the install (issue
+  #114, issue #754, `defined-outside`, `write-defined`, `take-back-disk-definitions`). It writes the record
+  on the disk beside the package (`/packages/<name>/defined`), and removal takes those back. The record on
+  the disk outlasts the install's world, so a removal after a start that reloaded the package still takes
+  the definitions back. The look for new definitions runs at the install only, over every package of the
+  world, not only on COMMON-LISP-USER. A look on every package, on each of a start's many loads, cost the
+  host tests a quarter of their time. That package grows over each run, so the look must run once, not on
+  each load. A package that the install itself made is left out of the look, since it goes with the package
+  whole. The install's own world removes by the function object, so a definition that something replaced
+  since stays. A later world removes the recorded names instead. A definition with a package prefix, or
+  after `in-package`, is tracked too, as long as that package was there before the install. The disk record
+  names the symbol's package since issue #754. An older two-field record names only the symbol, and
+  `take-back-disk-definitions` reads it as COMMON-LISP-USER.
+- The whole-world look for a package's definitions runs once, at the install, not on each of a start's many
+  loads. That keeps it cheap (issue #114). Over 39 packages it costs about 10 ms at a kernel (issue #754),
+  far under its 1 s budget. Recording a name as a package's file defines it is the alternative. It is more
+  code for no gain at today's sizes.
 - `delete-packages` tries again while a pass deletes a package.
 - `unload` removes what `bring` recorded in `*FEATURES*` and `*MODULES*`.
 - A package that fails at install is not installed. One that fails at a start stays installed, is reported,
@@ -4617,14 +4711,22 @@ fonts, Charter and Twemoji.
 
 ### Text in cells
 
-- `clara.draw:draw-cells`, `cell-width` and `cell-height` draw text in cells for the REPL, Emma, Jaid and
-  Parker.
+- `clara.draw:draw-cells`, `cell-width` and `cell-height` draw text in cells for the REPL and Emma, in any
+  font.
 - A console cell is 8 by 16. An outline cell is a line high and as wide as the widest advance from the space
   to the tilde.
 - A character stands in the middle of its cell and is cut at its edges. Nothing is drawn outside a cell.
 - The reason: a window redraws single cells, and overlap would darken neighbours.
   Mono italic loses a pale column of pixels.
 - Any font is accepted. A proportional font gets cells as wide as its widest letter.
+- A terminal has one font. `clara.terminal:with-style` sets a per-cell style, bold, italic, underline or
+  strike, for what a program writes next. `styled-font` gives a cached variant of the font for the style.
+  A row keeps the style of each cell beside its colour, through scrollback and a resize. The console's
+  letters have no variants, so a terminal in them takes no style.
+- Jaid, Parker and Settings draw cells too, for a font of one width such as `Mono`. For a font of many
+  widths they write a row as a line of text instead, with `clara.draw:draw-text` and `from-cells`. So the
+  words are not spaced. `clara.type:one-width-p` tells the fonts apart. Parker's columns no longer line up
+  for such a font (issue #179).
 
 ### The emoji font
 
@@ -4644,20 +4746,28 @@ fonts, Charter and Twemoji.
 - The text font draws a character.
 - The emoji font draws a character from code 8192 on that the text font has no glyph for, at text size and
   baseline.
-- U+FE0F makes such a character the picture. Other invisible characters stay a box.
+- U+FE0F makes such a character the picture. ClaraOS draws nothing for every character of Unicode's
+  Default_Ignorable_Code_Point set, not only the emoji marks that use U+FE0F. `clara.draw::*silent*` holds
+  that set (4,174 codes in 17 runs), made by `tools/emoji.py --silent` from DerivedCoreProperties.txt, plus
+  U+20E3 by hand in `silent-p`.
 - Only the many-to-one lists of "GSUB" are read, for flags, skin tones, joined people and keycaps.
   They are read only where the next character can join.
-- A sequence without U+FE0F where Unicode wants it is not one picture.
+- `joined` tries `joined-told` when a row joins nothing. `joined-told` spells the row again with a U+FE0F
+  after each text-default emoji, and joins that instead. A sequence without U+FE0F can still be one
+  picture this way (issue #257).
 - A table in lisp/draw.lisp, 1,424 characters of Unicode 17, made by tools/emoji.py, says which characters
-  take two cells.
+  are emoji.
 - The table does not depend on a font file. Thirty-four characters of it have two cells and a box.
-- In cells every emoji of the table is a picture, also the thirteen that Mono has.
+- In cells, an emoji that is a picture by default takes two, its own cell and the one after.
+- An emoji that a font draws as a letter until it is told takes one cell, its letter. It takes two only
+  with U+FE0F after it (issue #254). `clara.draw::*text-default*` (`text-default-p`) holds those runs, 205
+  codes in 114 runs, made by `tools/emoji.py --text`.
 - On the console letters a picture is 13 pixels to the em.
 
 ## Windows
 
 The window manager (lisp/windows.lisp) puts the screen together from windows, the bar with its clock and the
-launcher's list. The terminal and the REPL window (lisp/terminal.lisp), the listener (lisp/listener.lisp), the
+launcher's list. The terminal and the REPL window (lisp/terminal.lisp), the REPL (lisp/repl.lisp), the
 console (lisp/console.lisp), the syntax of parentheses (lisp/syntax.lisp) and Settings (lisp/settings.lisp)
 are the windows of text and their parts.
 
@@ -4757,6 +4867,11 @@ are the windows of text and their parts.
   minimized last.
 - Alt+Up maximizes the focused window when it takes other sizes and is not maximized.
 - Alt+Down gives a maximized window its size back, and minimizes any other window.
+- Alt with `+` resizes the focused window larger by a step, and Alt with `-` resizes it smaller, through
+  `size-step` (issue #744). A step is `+SIZE-STEP+` (32) pixels in each direction. It grows no further than
+  leaves the window on the screen. It shrinks no smaller than the pointer may make it, 72 wide and
+  `+LEAST+` high. `wish` tells the window's program, so a window of text snaps to whole rows and columns,
+  as a pointer drag does. A window whose program gives it no other size does not see the key.
 - Alt+Up and Alt+Down belong to the window manager, and no application uses them. Alt+Left and Alt+Right stay
   the terminal's and Ares's.
 - Input comes to the window manager as calls in the device thread (lisp/input.lisp).
@@ -4773,6 +4888,9 @@ are the windows of text and their parts.
   window.
 - A window that does not ask gets button down and up only.
 - A move is a drag after three pixels, so a tremble does not highlight a character.
+- While the button stays down and the pointer lies outside the window, a window-manager thread tells the
+  window its drag again. It does this every 25 to 149 ms, faster the further out. This is how the window
+  goes on by itself at rest (issue #161).
 - `count-press` in the window manager holds the time and the place of the last press.
 - A press within `*double-click*`, 500 ms, at the same place is the second or the third.
 - A window that asked with `:click` gets `(:click x y count)` after the `(:pointer ...)` of the press.
@@ -4813,7 +4931,8 @@ are the windows of text and their parts.
 
 - The program gives the size of its window, because another size is another surface. `new-surface` is the
   program's call, like `close-window`.
-- The window manager only sends a wish. A held edge, a box click or `resize-window` names the size.
+- The window manager only sends a wish. A held edge, a box click, `resize-window` or a resize key
+  names the size (issue #744).
 - While an edge is held, the program is told the size of the outline (`size-told`), unless the mouse thread
   has a newer place that waits (`clara.input::pointer-waiting-p`).
 - A size that was told already is not told again. At the release it is told once more if the window does not
@@ -4924,7 +5043,13 @@ are the windows of text and their parts.
 - When the heights change, `redraw` moves each window by the change of the bar and the band. It wishes a
   maximized window the whole screen under the bar again.
 - Without the file of the font, the console's letters stand in, reported once.
-- A window keeps its font from open to close. The next window uses the font of that time.
+- A window of text keeps its font while it is open, unless a program changes it. `clara.terminal:set-font`,
+  `clara.emma:set-font`, `clara.jaid:set-font` and `clara.parker:set-font` give an open window another font,
+  keeping its columns and rows. Ctrl with `+` or `=` steps an open window to larger letters, and Ctrl with
+  `-` to smaller (`next-size`, `step-font`). The sizes are the ones that Settings offers for a window's letters, from 9 to 24 pixels.
+  The family, the bold, the italic and the lines stay. A size with no room on the screen is refused in
+  words, and the window keeps its font. A window of the console's letters has no such sizes and keeps them.
+  `clara.windows:*text-font*` stays the font of the next window.
 - `clara.windows:*text-font*` is a list for `clara.type:font`, a font, or NIL for the console's letters.
 - The variable is the window manager's, so `/home/init.lisp` can name it before the applications launch.
 - `:font` in `clara.windows:launch` or `clara.terminal:open-terminal` sets one window's font. NIL gives the
@@ -4983,11 +5108,13 @@ are the windows of text and their parts.
 
 ### The terminal and the REPL window
 
-- A terminal (lisp/terminal.lisp) is a window with a grid of cells and a stream. Its listener is the console's
-  listener.
-- Each listener has a thread and a package, and shares the rest of the world.
-- The application is the REPL (`clara.terminal:repl`). "The listener" names the read, eval and print loop
-  (lisp/listener.lisp).
+- A terminal (lisp/terminal.lisp) is a window with a grid of cells and a stream. Its REPL is the console's
+  REPL.
+- Each REPL has a thread and a package, and shares the rest of the world.
+- The serial port's thread and each REPL window's thread share the name "REPL" (`lisp_first_thread`,
+  kernel/lisp/thread.c, issue #100).
+- The application is the REPL (`clara.terminal:repl`). "The REPL" names the read, eval and print loop
+  (lisp/repl.lisp).
 - Keyboard Ctrl-C goes to the focused window. Its terminal stops its reader thread with
   CLARA:INTERRUPT-THREAD.
 - Serial Ctrl-C goes to the thread that reads from the console.
@@ -5015,11 +5142,22 @@ are the windows of text and their parts.
 - The current row is a string. A finished row joins a ring of strings. The ring keeps rows as drawn, not
   lines.
 - The rows are in the heap, and the collector frees them with the terminal.
-- `clara.terminal:*rows-kept*` limits the rows beyond the window. The default is 100000, and NIL keeps all.
-- Reason: with every row kept, a loop that prints without end fills the heap.
+- `clara.terminal:*rows-kept*` limits the rows beyond the window. The default is NIL, which keeps every
+  row until the heap runs short, and then the oldest go. A number still limits the rows to that count.
+- Reason: with every row kept and no bound, a loop that prints without end used to fill the heap.
+- A terminal that keeps every row asks `(cl::%heap-room)` once for each 256 rows (`keep-row`,
+  `+room-check+`), never once for each row. Only a kernel has the primitive, so a host keeps every row
+  with no cap.
+- While the heap has no room to spare for a megabyte, the terminal caps the kept rows at however many it
+  then holds, and the oldest go as new rows come. The cap lifts once the heap has room again.
 - The keyboard thread handles Page Up and Page Down and draws the rows, under the writers' lock.
 - While older rows show, a writer draws nothing. The view stays until its oldest row is no longer kept.
 - Any other key shows the last rows first.
+- The title of the window says whether it looks back, and how far: `<title> - 46 rows back`, and
+  `<title> - first row` at the oldest kept row, where Page Up does nothing (`retitle`, issue #146).
+- Back in the last rows, or while the window follows the cursor of a long line, the title is the one the
+  window was opened with. `retitle` renames the window only when the words must change, so a typed line
+  does not relight the title bar.
 
 ### Reflow of the terminal
 
@@ -5027,7 +5165,9 @@ are the windows of text and their parts.
   stays blank.
 - A terminal lays its rows out again at a new width. Each row says in `joined` whether its line continues in
   the next row.
-- A tab stays the spaces that it was. A row written over after a carriage return keeps what it said last.
+- A tab is the spaces that its place needs at the width, not the ones it was written with. It goes to
+  the next column that eight divides, or to the row's end, as it is written. A row's tab notes make this
+  so at a new width (`collapse-row`). A row written over after a carriage return keeps what it said last.
 - A row is kept without its spaces at the end. A row of only such spaces disappears at another width.
 - Rows that fit the new width stay untouched, but all rows are read through.
 - The places of the line being read, its form, the hint's parenthesis, the button-down point and the highlight
@@ -5045,7 +5185,12 @@ are the windows of text and their parts.
 - A place is between the two nearest characters. A character is highlighted once the pointer passes its
   middle.
 - In a REPL window Ctrl-C copies and clears a highlight. With no highlight it stops the computation.
-- The keyboard driver gives Ctrl with a letter one code whatever Shift does, so copy is not Shift-Ctrl-C.
+- Shift with Ctrl-C copies and Shift with Ctrl-V pastes, in each window of text. In a REPL window Shift
+  with Ctrl-C never stops a form, so Ctrl-C alone always stops a computation (issue #159).
+- The keyboard driver says Shift first for Ctrl with a letter, with `+shift+` added to the control
+  character. So Shift-Ctrl-C and Shift-Ctrl-V have codes of their own (issue #159).
+- A key that types no character carries `+shift+` while Shift is held. Emma alone highlights with it. The
+  terminal, Jaid, Parker, Settings, Ares and the launcher's list take the Shift off (issue #157).
 - A terminal's highlight is two places in rows counted from the first row. It stays through scrolls and Page
   Up.
 - The thread of the mouse draws the rows, with the writers' lock. One function says what each cell stands on.
@@ -5069,8 +5214,18 @@ are the windows of text and their parts.
 - Two presses select a word. A word is a Lisp token, from `clara.syntax:word` at a position.
 - The text between two blanks is not the word, because it takes the parentheses with a name.
 - Three presses select a line, with all the rows that the line has in the window.
-- Ctrl-A selects all only in Emma. A REPL window keeps as many as 100,000 rows.
-- Known limit: no keyboard highlight, since Shift with an arrow has no code. The first prompt has no pointer.
+- Ctrl-A selects all only in Emma. A REPL window keeps every row until the heap runs short.
+- Ctrl-V still types the clipboard a character at a time, so a line past `+line-limit+` (4096
+  characters) is still cut there. `read-edited-line` now says so once, when it reads the line, instead
+  of dropping the rest without a word (issue #164).
+- Known limit: the line a REPL window reads is still one string made anew for each character, not a
+  string with room left in it. `echo` and `read-edited-line` diff the line as it was against the line as
+  it is, by length and content, so a line in one shared, mutable buffer would make the two alias and
+  break that diff. Building a 4000-character line this way costs 2.4 ms against 0.03 ms for a buffer
+  with room, about 30 times less than the 69.3 ms that going on from the character before already saves
+  (issue #164).
+- Known limit: a REPL window has no keyboard highlight, since the console line editor gives Shift no
+  meaning (issue #157). Emma highlights with Shift and an arrow, Home, End, Page Up or Page Down.
 - The first prompt has no pointer, so it highlights and copies nothing, but Ctrl-V types what was copied last
   (issue #163, `clara.console::paste`), for a world that had the window manager and left it with
   `(clara.windows:stop)`. lisp/windows.lisp hands the console the clipboard with `provide-clipboard`.
@@ -5099,7 +5254,12 @@ are the windows of text and their parts.
   parentheses.
 - Emma keeps the state at the end of each line above the cursor. It knows unchanged lines by shared conses,
   and reads the shown lines at each drawing.
-- `clara.listener:*begun*` says what the line being read continues from. Only the listener knows what became
+- A REPL window colours one character added at the end of its line by going on from the state at the end
+  of the line as it was, not by scanning the whole line again (`echo`, `scan`'s START, issue #164). It
+  scans from the start for any other change.
+- Reason: a full re-scan at every character grows with the square of the line's length. Going on from the
+  character before stays flat: 72.6 ms fell to 3.3 ms at 4000 characters, measured outside the kernel.
+- `clara.repl:*begun*` says what the line being read continues from. Only the REPL knows what became
   of earlier lines.
 - The terminal records where it drew each character of read lines, with rows counted from the first row.
 - A terminal keeps for each row a list of the cells in other colours. Output of a form has no colours.
@@ -5182,7 +5342,7 @@ are the windows of text and their parts.
 - A control character that types nothing goes to the function of the line only when the line echoes. Without
   echo it is dropped.
 - Ctrl-Left and Ctrl-Right go by a word, as Alt-Left and Alt-Right do (RECALL in `read-text-line`).
-- Ctrl-Up and Ctrl-Down are Up and Down: the history, in a listener's line only.
+- Ctrl-Up and Ctrl-Down are Up and Down: the history, in a REPL's line only.
 - `read-edited-line` gives a code past `char-code-limit` to RECALL. The first prompt has a RECALL of its own
   with a screen (`line-recall`, issue #318). On the serial port, and with no screen, there is none, so a Ctrl
   arrow does nothing.
@@ -5192,7 +5352,7 @@ are the windows of text and their parts.
   line is the same object.
 - When the cursor's row is above the window, the window goes back to show it (`follow`, `followed`).
 - The window shows the last rows again when the cursor comes back to them, and when the line is read.
-- Every line read in a window has the cursor. The up and down arrows are a listener's only.
+- Every line read in a window has the cursor. The up and down arrows are a REPL's only.
 - `clara.console:read-edited-line` moves the cursor only where something echoes for it.
 - The line editor tells a stream how much of the line a key left unchanged, so a console key costs what it
   did.
@@ -5234,9 +5394,9 @@ are the windows of text and their parts.
   writes the file.
 - The file can grow past `clara.terminal:*lines-kept*` in one world. The next start trims it and writes it
   again.
-- The terminal keeps the history (lisp/terminal.lisp). The listener knows nothing of it.
+- The terminal keeps the history (lisp/terminal.lisp). The REPL knows nothing of it.
 - The first prompt and the serial port keep no history.
-- Only lines read while `clara.listener:*begun*` is set are kept. A program's lines are not kept.
+- Only lines read while `clara.repl:*begun*` is set are kept. A program's lines are not kept.
 - `clara.console:read-edited-line` asks an optional function about keys that type no character. A line it
   returns replaces the current one.
 - A returned line holds only what could be typed, and goes to the window at once.
@@ -5250,22 +5410,24 @@ are the windows of text and their parts.
   KiB of heap.
 - `clara.terminal:history` reads and writes the lines as a copy, and refuses what is not a list of strings.
 
-### The listener
+### The REPL
 
-- The listener (lisp/listener.lisp) reads from `*standard-input*`. The substrate starts it again after an
+- The package is `CLARA.REPL` (issue #100), with `CLARA.LISTENER` as a nickname. A user file that names
+  `clara.listener:*record*` still reads, because the nickname resolves to the same package.
+- The REPL (lisp/repl.lisp) reads from `*standard-input*`. The substrate starts it again after an
   escaped condition.
-- `answer-lines` (lisp/listener.lisp) handles a SERIOUS-CONDITION around a full turn, read included. It writes
+- `answer-lines` (lisp/repl.lisp) handles a SERIOUS-CONDITION around a full turn, read included. It writes
   the error and continues with an empty line.
 - `*` keeps its value after such a condition.
-- `answer` and `obey` (lisp/listener.lisp) set the variable of their clause to NIL after they print the
+- `answer` and `obey` (lisp/repl.lisp) set the variable of their clause to NIL after they print the
   condition.
 - The reason: the text of the condition lies at the end of the heap, and compiled code keeps a variable until
   its function returns.
 - A Ctrl-C after Enter is for the form of the line. A REPL window stops the form in the debugger, with ABORT
   only.
-- With `clara.listener:*debugger*` NIL, as at the console, the listener says
+- With `clara.repl:*debugger*` NIL, as at the console, the REPL says
   `error: interrupted from the keyboard`.
-- The window tells the listener that the line has its Enter (`clara.listener:*ended*`).
+- The window tells the REPL that the line has its Enter (`clara.repl:*ended*`).
 - The prompt reads by `*READTABLE*`. After `:preserve` is set at a prompt, the next form has to be typed in
   capitals.
 - The system reads the files of applications and packages and defined.lisp by the standard readtable
@@ -5273,38 +5435,50 @@ are the windows of text and their parts.
 
 ### The prompt forgets what a form left
 
-- The listener calls CLEAR-INPUT before it reads a line. So do the debugger and `%ask`.
+- The REPL calls CLEAR-INPUT before it reads a line. So do the debugger and `%ask`.
 - `(read-char)` at the prompt takes a line and uses one character. The rest is forgotten. SBCL's REPL reads
   its next form from that rest.
-- The reason: the listener makes forms of lines itself (`clara:read-typed`), so that a window colours and
+- The reason: the REPL makes forms of lines itself (`clara:read-typed`), so that a window colours and
   edits what is typed.
-- A form that reads takes the next line. What stands behind it on its own line is the listener's next form.
+- A form that reads takes the next line. What stands behind it on its own line is the REPL's next form.
 
-### The variables of a listener
+### The variables of a REPL
 
-- A listener sets ten variables: `*`, `**` and `***` hold the first value of each of the last three forms.
+- A REPL sets ten variables: `*`, `**` and `***` hold the first value of each of the last three forms.
 - `/`, `//` and `///` hold the lists of all their values.
 - `+`, `++` and `+++` hold the forms, and `-` holds the form that is being evaluated.
-- The macro `evaluated` in lisp/listener.lisp sets them. The console's prompt, a REPL window and the debugger
+- The macro `evaluated` in lisp/repl.lisp sets them. The console's prompt, a REPL window and the debugger
   all evaluate through it.
-- `evaluated` is a macro, so the debugger's list of calls has no listener call between the form and ANSWER.
+- `evaluated` is a macro, so the debugger's list of calls has no REPL call between the form and ANSWER.
 - A form that fails moves `+` and leaves `*` and `/`, as SBCL's prompt does.
-- `answer-lines` binds the ten to NIL when a listener starts, as SBCL's top level does.
+- `answer-lines` binds the ten to NIL when a REPL starts, as SBCL's top level does.
 - A window is a thread with its own dynamic bindings, so `*` in one REPL window is that window's last value.
 - A form that stopped in the debugger becomes `+` when it ends, after the forms typed in the debugger.
 - SBCL sets `+` from `-` then, so it names the last debugger form twice. ClaraOS keeps the form itself.
-- The ten are DEFVARs in lisp/boot.lisp, and are NIL where no listener runs.
+- The ten are DEFVARs in lisp/boot.lisp, and are NIL where no REPL runs.
 
 ### Emoji in windows of cells
 
-- An emoji takes two cells. The second holds `clara.draw:+taken+`, code 65535, so a place in the string is
-  still a cell.
+- An emoji of the picture kind takes two cells. The second holds `clara.draw:+taken+`, code 65535, so a
+  place in the string is still a cell.
+- A text-default emoji, a letter until it is told, takes one cell, its letter. It takes two only with
+  U+FE0F after it, or a `clara.draw:+taken+` it already has (issue #254).
 - `clara.draw:in-cells` makes the cell string of a text, `from-cells` the text again. Nothing is joined in
   cells.
 - The terminal and the REPL use `in-cells`. The REPL wraps an emoji whole and deletes, highlights and copies
   it whole.
-- Emma, Jaid, Parker and Settings show a box. The console before the window manager has no emoji. No key types
-  one.
+- The terminal keeps what joins a cell, the joiner and `U+FE0F`, in a note beside the cell's colour. A
+  copy from the terminal gives back the text as it was written. A flag copies as its two letters, and a
+  heart with `U+FE0F` keeps it. The display stays as it was. Only the terminal's copy is faithful.
+  `clara.draw:in-cells` and `from-cells` do not keep a join.
+- Jaid, Parker and Settings draw it the same way, with `fit` (and Settings' `fit-text`) cutting a row
+  between two characters and never inside an emoji. Emma draws the same picture, across two cells, with
+  `clara.draw:in-cells` (issue #249). The emoji's text is unchanged in the line, one character, as before.
+  A place in the line and the cell it stands in are joined by the width of the characters before the place.
+  So the cursor, a click and a highlight all count an emoji as two cells. The console before the window
+  manager has no emoji.
+- Emoji, the seventh application, shows the pictures that stand by themselves in a grid. Enter or a click
+  copies the pick, and Ctrl-V types it in any window (issue #251).
 
 ### The Settings application
 
@@ -5312,11 +5486,15 @@ are the windows of text and their parts.
   variable as `setq` would.
 - The window looks at its variables every second when idle (`clara.settings::*look*`) and draws only when a
   line changes.
-- The system has 17 lines under System, Desktop, REPL and Ares, in lisp/system.lisp.
+- The system has 18 lines under System, Desktop, REPL, Ares and Highlight, in lisp/system.lisp.
 - Under System: the time zone, the volume, "Newer systems from" and "Name server".
 - Under Desktop: the letters of the bar and of a window, each with its size, bold and italic, the clock, and
   "Opens at the start".
 - Under REPL: the rows that Page Up reaches and the typed lines remembered. Under Ares: "Page that it opens".
+- Under Highlight: "Colour", the colour that highlighted text stands on (issue #160).
+- Since #617, lisp/settings.lisp adds three lines of its own under a heading of their own, "This machine":
+  the machine's name and the two site names. The new heading comes after the system's five, so the system's
+  18 lines keep their earlier places.
 - `clara.windows:define-setting` adds a line. It takes a name, a heading and a variable, and the keys
   `:value`, `:choices`, `:change`, `:says`, `:note`, `:read`, `:text`, `:application` and `:default`.
 - A heading of its own goes after the system's headings. The same name and variable under the same heading
@@ -5330,8 +5508,9 @@ are the windows of text and their parts.
   of that name and that variable. It writes /home/settings.lisp again.
 - `remove-application` also takes the lines of that application. Parker's `unload` also takes each line whose
   variable has no package.
-- Colours have no line. `clara.syntax:*colors*`, `*stray*`, `*hint*` and `clara.windows:*highlight*` are in
-  `*settings*`, so they go into settings.lisp and across an upgrade.
+- `clara.syntax:*colors*`, `*stray*` and `*hint*` have no line. `clara.windows:*highlight*` has a line,
+  "Colour" under "Highlight" (issue #160). All four are in `*settings*`, so they go into settings.lisp and
+  across an upgrade.
 - `clara.parker:*sources*` has a line for each source, under the heading "Package sources" at the end of the
   window (issues #746 and #117). A source line shows its address and its key, and Enter edits the two as one
   text, "address key". A line "(add a source)" adds one, and Delete takes the picked source out. The lines
@@ -5364,6 +5543,8 @@ are the windows of text and their parts.
   says why. An empty text sets NIL.
 - "Newer systems from" takes only https. "Name server" takes an IPv4 or IPv6 address. "Page that it opens"
   reads the text as Ares reads a typed address.
+- "Colour" takes three numbers from 0 to 255, red green and blue, and shows the colour that it reads back
+  (`colour-from`, `colour-words`, issue #160).
 - Enter on the line of Ares loads the file of Ares first.
 - Bold and italic are lines of yes or no under each family of letters.
 - Settings offers the whole hours and the zones of the world with a part of an hour: 40 values.
@@ -5379,8 +5560,8 @@ are the windows of text and their parts.
 ## Applications
 
 An application is a name and a function that runs in a thread of its own, with windows that the window manager
-gives it. The applications that come with the system are Emma, Jaid, Ares, Sara, Violet, Settings and the
-Console, each a file under `lisp/` that the launcher loads at the first launch.
+gives it. The applications that come with the system are Emma, Jaid, Ares, Sara, Violet, Settings, Emoji and
+the Console, each a file under `lisp/` that the launcher loads at the first launch.
 
 ### An application
 
@@ -5439,6 +5620,8 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 
 - In Emma the highlight goes from a mark at the button press to the cursor, which follows the pointer past the
   edges.
+- In Emma Shift with an arrow, Home, End, Page Up or Page Down highlights from the mark to the cursor. A
+  movement key without Shift clears the mark (issue #157).
 - In Emma typed text replaces the highlight, Backspace and Delete remove it, and a cursor move ends it.
 - In Emma the highlight stays after a copy.
 - Ctrl-K cuts to the one clipboard. Ctrl-Y does what Ctrl-V does.
@@ -5782,6 +5965,20 @@ Console, each a file under `lisp/` that the launcher loads at the first launch.
 - The window is a terminal with no input. It has the rows, Page Up, the wheel and the highlight of a terminal.
 - Settings takes other sizes. Its band has a `+`, and its window shows the lines that its size has room for.
 
+### Emoji, the pictures
+
+- Emoji, the seventh application, is `lisp/emoji.lisp`, package CLARA.EMOJI, which exports nothing.
+- `lisp/system.lisp` installs it after `lisp/terminal.lisp` has run, so it comes after Console and before
+  Parker in the launcher list. The "System" category is now Jaid, Settings, Console, Emoji, Parker.
+- The window shows the pictures that stand by themselves in a grid, ten wide. `(codes)` has 1,188 pictures,
+  from `clara.draw::*emoji*`'s 1,424 less the 205 text-default emoji (issue #254), the 26 regional letters
+  and the 5 skin tones. None of those three groups is a picture of its own.
+- The arrows move the pick by a picture or by a row, and stay within the list. Enter or a click copies the
+  pick, as the status row says, and the row then shows its code. Ctrl-V types the copy in any window, as
+  the copy of Jaid does.
+- There is no table of names and no search. The issue asks for neither, so the window shows only a picture
+  and its code.
+
 ## Tests and CI
 
 The tests are boots of real kernels under QEMU, host tests under SBCL, the sanitizers and the ANSI test suite.
@@ -5812,9 +6009,9 @@ runs the suite. The CI workflows are in .github/workflows.
   cursor.
 - An entry that moves the pointer moves it back where it found it, because the entries after it move it by
   steps.
-- A Ctrl-C into a form of the listener at the serial port waits until the form runs (`^W ^spinning now`), and
+- A Ctrl-C into a form of the REPL at the serial port waits until the form runs (`^W ^spinning now`), and
   leaves the debugger with a typed line.
-- tools/resumed.txt presses Ctrl-C in `(calm)`, its own function, which binds `clara.listener:*debugger*` to
+- tools/resumed.txt presses Ctrl-C in `(calm)`, its own function, which binds `clara.repl:*debugger*` to
   NIL. So the rows stay as they were.
 - tools/session.txt types `0` into the window `Debugger: faulty` after the cursor stands behind `0] `,
   because the debugger clears typed-ahead input.
@@ -5834,7 +6031,9 @@ runs the suite. The CI workflows are in .github/workflows.
   ABORT.
 - tools/resumed.txt has the entries of RETURN and RESTART-FRAME, and a Ctrl-C into a loop for each kind of
   safe point with CONTINUE. Each loop gives a result that the entry knows.
-- Its long sum, `(long-product)` of `(1- (ash 1 2800000))`, offers ABORT only.
+- Its long sum, `(long-product)` of `(1- (ash 1 2800000))`, offers CONTINUE too (issue #742). Two more
+  entries, `(long-print)` and `(long-read)`, print and read a long integer and offer CONTINUE as well
+  (issue #753).
 - Those Ctrl-C entries send `^C` on the serial port, because the windows of the resumed boot take the keys
   that QEMU sends.
 - An entry that needs only a saved world goes into tools/resumed.txt, because the first boot of each machine
@@ -5874,7 +6073,7 @@ runs the suite. The CI workflows are in .github/workflows.
 - Under SBCL, lisp/host/clara.lisp stands in for INVOKE-DEBUGGER, and `CLARA::*CALLS*` holds made-up calls.
 - `clara::*places*` and the `clara::host-call-...` functions stand in for the variables of the calls.
 - The host's MAKE-THREAD calls `clara::%thread-start` too, and the host has `clara::%own-thread`.
-- The tests of the applications that fail set `clara.listener::*window-debugger*` to NIL. Else a thread waits
+- The tests of the applications that fail set `clara.repl::*window-debugger*` to NIL. Else a thread waits
   in a debugger window.
 - Under `sbcl --script`, `*DEBUG-IO*` is SBCL's own stream of standard input and standard error.
   So the host tests bind it.

@@ -223,21 +223,32 @@
 ;; before it looks at the variables again.
 (defvar *look* 1000)
 
-;; STRING, cut or made longer with spaces: WIDTH characters exactly.
+;; STRING in cells, cut or made longer with spaces: WIDTH cells exactly. An
+;; emoji is its two cells, and a cut falls between two characters, so a cut
+;; that would split an emoji drops it whole and a space stands there (#250).
 (defun fit (string width)
   (loop
     (when (>= (length *blank*) width)
       (return))
     (setq *blank* (concatenate 'string *blank* *blank*)))
-  (if (>= (length string) width)
-      (subseq string 0 width)
-      (concatenate 'string string (subseq *blank* 0 (- width (length string))))))
+  (let ((cells (clara.draw:in-cells string)))
+    (cond ((< (length cells) width)
+           (concatenate 'string cells (subseq *blank* 0 (- width (length cells)))))
+          ((and (> width 0) (< width (length cells)) (char= (char cells width) clara.draw:+taken+))
+           (concatenate 'string (subseq cells 0 (1- width)) (subseq *blank* 0 1)))
+          (t
+           (subseq cells 0 width)))))
 
 ;; And a text that is longer than WIDTH ends in three dots where it is cut.
+;; The cut counts cells and falls between two characters, as FIT does (#250).
 (defun fit-text (string width)
-  (if (and (> (length string) width) (> width 3))
-      (concatenate 'string (subseq string 0 (- width 3)) "...")
-      (fit string width)))
+  (let ((cells (clara.draw:in-cells string)))
+    (if (and (> (length cells) width) (> width 3))
+        (let ((keep (if (and (< (- width 3) (length cells)) (char= (char cells (- width 3)) clara.draw:+taken+))
+                        (- width 4)
+                        (- width 3))))
+          (concatenate 'string (subseq cells 0 keep) (subseq *blank* 0 (- width 3 keep)) "..."))
+        (fit string width))))
 
 ;; The name of a variable as it is written at a prompt, in small letters:
 ;; clara.sound:*volume*. A variable of an application's is named by a
@@ -326,6 +337,20 @@
           (setf (panel-picked panel) at)
           (pick panel (panel-picked panel) nil)))))
 
+;; STRING as one row of the list, its upper left corner at 0 and Y: in cells
+;; for a font of one width (DRAW-CELLS), and as a line of text for a font of
+;; many widths, so the words of a font like Sans do not come out spaced
+;; (issue #179). COLOR is the ink and GROUND the paper of the whole row,
+;; which is filled first. The name and value columns drift in a font of many
+;; widths; a place for each is still to come (see the report).
+(defun draw-row (panel y string color ground)
+  (let ((font (panel-font panel)) (surface (panel-surface panel)))
+    (if (clara.type:one-width-p font)
+        (clara.draw:draw-cells surface 0 y string color ground font)
+        (progn
+          (clara.draw:fill-rectangle surface 0 y (* (panel-columns panel) (panel-wide panel)) (panel-high panel) ground)
+          (clara.draw:draw-text surface 0 y (clara.draw:from-cells string) color nil font)))))
+
 ;; The window shows the lines again, around the one that is picked, and the
 ;; status: each row that is not what was drawn there is drawn, and then
 ;; shown. The heading that the picked line stands right under stays in
@@ -349,19 +374,31 @@
                                (t (= (+ (panel-top panel) r) picked))))))
           (unless (equal (svref shown r) row)
             (cond ((eq (cdr row) :heading)
-                   (clara.draw:draw-cells surface 0 (* r (panel-high panel)) (car row) (panel-accent panel) paper font))
+                   (draw-row panel (* r (panel-high panel)) (car row) (panel-accent panel) paper))
                   ((cdr row)
-                   (clara.draw:draw-cells surface 0 (* r (panel-high panel)) (car row) paper ink font))
+                   (draw-row panel (* r (panel-high panel)) (car row) paper ink))
                   (t
-                   (clara.draw:draw-cells surface 0 (* r (panel-high panel)) (car row) ink paper font)))
+                   (draw-row panel (* r (panel-high panel)) (car row) ink paper)))
             (setf (svref shown r) row))
           (setq lines (cdr lines)))))
-    ;; The status, with the cursor after the text that is being typed: a cell the other way round.
+    ;; The status, with the cursor after the text that is being typed: a cell
+    ;; the other way round in a font of one width, and a block as wide as a
+    ;; space at the text's own width in a font of many (issue #179).
     (let ((row (status-row panel columns)))
       (unless (equal (svref shown rows) row)
-        (clara.draw:draw-cells surface 0 (* rows (panel-high panel)) (car row) paper ink font)
-        (when (cdr row)
-          (clara.draw:draw-cells surface (* (cdr row) (panel-wide panel)) (* rows (panel-high panel)) " " ink paper font))
+        (if (clara.type:one-width-p font)
+            (progn
+              (clara.draw:draw-cells surface 0 (* rows (panel-high panel)) (car row) paper ink font)
+              (when (cdr row)
+                (clara.draw:draw-cells surface (* (cdr row) (panel-wide panel)) (* rows (panel-high panel)) " " ink paper font)))
+            (progn
+              (clara.draw:fill-rectangle surface 0 (* rows (panel-high panel)) (* columns (panel-wide panel)) (panel-high panel) ink)
+              (clara.draw:draw-text surface 0 (* rows (panel-high panel)) (clara.draw:from-cells (car row)) paper nil font)
+              (when (cdr row)
+                (clara.draw:fill-rectangle surface
+                                           (clara.draw:text-width (clara.draw:from-cells (subseq (car row) 0 (cdr row))) font)
+                                           (* rows (panel-high panel))
+                                           (max 2 (clara.draw:text-width " " font)) (panel-high panel) paper))))
         (setf (svref shown rows) row)))
     (clara.windows:show (panel-window panel))))
 
@@ -494,6 +531,7 @@
       (answer-key panel code)
       (let* ((picked (panel-picked panel)) (last (1- (length (panel-lines panel))))
              (line (nth picked (panel-lines panel)))
+             (code (logandc2 code clara.input:+shift+)) ; Settings gives Shift no meaning (issue #157)
              (plain (clara.input:plain-arrow code)))
         (setf (panel-message panel) nil)
         (cond ((and (name-line-p line) (= code (logior clara.input:+control+ clara.input:+up+))) (shift panel t))
@@ -629,3 +667,21 @@
     nil))
 
 (clara.windows:define-application "Settings" #'settings)
+
+;;; Settings that this batch adds, beside each other (issue #617 and the
+;;; ones of p3 and p5). The machine's name and where it stands, which
+;;; MACHINE-INSTANCE, SHORT-SITE-NAME and LONG-SITE-NAME give once the
+;;; owner has typed them (lisp/system.lisp): any words name a site, and
+;;; nothing leaves it NIL. They stand under a heading of their own, which
+;;; comes after the headings of lisp/system.lisp, so the lines above keep
+;;; their places.
+
+(clara.windows:define-setting "Machine name" "This machine" 'clara::*machine-instance*
+  :read #'clara.system::site-from :says (clara.system::text-words "none")
+  :note "the name of this machine")
+(clara.windows:define-setting "Site, in short" "This machine" 'clara::*short-site-name*
+  :read #'clara.system::site-from :says (clara.system::text-words "none")
+  :note "where this machine stands, in short")
+(clara.windows:define-setting "Site, in full" "This machine" 'clara::*long-site-name*
+  :read #'clara.system::site-from :says (clara.system::text-words "none")
+  :note "where this machine stands, in full")

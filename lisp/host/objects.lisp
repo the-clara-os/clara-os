@@ -189,17 +189,43 @@
     (eval `(cl:defmethod cl:print-object ((object ,name) stream)
              (print-object object stream)))))
 
+;; What a condition's report says, run the way SBCL's own printer runs it,
+;; but without a trip through PRINT-OBJECT. A CLOS method of ours puts a
+;; bridge on SBCL's PRINT-OBJECT (see PRINTED-BY-METHOD), so a plain
+;; PRINC-TO-STRING of a condition that has such a method would reach that
+;; method again and never stop. We find the report on the condition's
+;; classoid chain, most specific first, and run it ourselves.
+(defun condition-report-text (object)
+  (let* ((classoid (sb-kernel::classoid-of object))
+         (layout (sb-kernel::classoid-layout classoid))
+         (chain (cons classoid
+                      (map 'list #'sb-kernel::layout-classoid
+                           (reverse (sb-kernel::layout-inherits layout)))))
+         (report (loop for link in chain
+                       for found = (and (cl:typep link 'sb-kernel::condition-classoid)
+                                        (sb-kernel::condition-classoid-report link))
+                       when found return found)))
+    (cond ((functionp report)
+           (with-output-to-string (stream) (funcall report object stream)))
+          ((stringp report) report)
+          (t (format nil "#<~S>" (cl:type-of object))))))
+
 (defun plain-text (object)
   (cond ((cl:typep object 'cl:structure-object)
          (with-output-to-string (stream)
            (sb-kernel:default-structure-print object stream 0)))
-        ;; a condition as the kernel's printer writes one that says nothing, its type and its slots
+        ;; A condition written for a person is what its report says, which
+        ;; the kernel runs by %CONDITION-TEXT (issue #302). Escaped, it is its
+        ;; type and its slots, the way the kernel's printer writes one with
+        ;; nobody to ask.
         ((cl:typep object 'cl:condition)
-         (format nil "#<~S~{ :~A ~S~}>" (cl:type-of object)
-                 (loop for slot in (sb-mop:class-slots (cl:class-of object))
-                       for name = (sb-mop:slot-definition-name slot)
-                       when (cl:slot-boundp object name)
-                         append (list name (cl:slot-value object name)))))
+         (if cl:*print-escape*
+             (format nil "#<~S~{ :~A ~S~}>" (cl:type-of object)
+                     (loop for slot in (sb-mop:class-slots (cl:class-of object))
+                           for name = (sb-mop:slot-definition-name slot)
+                           when (cl:slot-boundp object name)
+                             append (list name (cl:slot-value object name))))
+             (condition-report-text object)))
         ((cl:typep object 'carrier)
          (prin1-to-string (carrier-plain object)))
         (t (prin1-to-string object))))

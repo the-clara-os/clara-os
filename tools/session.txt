@@ -133,13 +133,13 @@ LOW-FUEL
 > (defgeneric drain (thing amount))
 #<STANDARD-GENERIC-FUNCTION DRAIN (0)>
 > (defmethod drain ((tank tank) amount) (setf (level tank) (max 0 (- (level tank) amount))))
-#<STANDARD-METHOD DRAIN (TANK T)>
+#<STANDARD-METHOD DRAIN (TANK T) {...}>
 > (defmethod drain :before ((tank tank) (amount (eql 0))) (error 'low-fuel :left (level tank)))
-#<STANDARD-METHOD DRAIN :BEFORE (TANK (EQL 0))>
+#<STANDARD-METHOD DRAIN :BEFORE (TANK (EQL 0)) {...}>
 > (defmethod drain ((point point) amount) (list 'a-point (point-x point) amount))
-#<STANDARD-METHOD DRAIN (POINT T)>
+#<STANDARD-METHOD DRAIN (POINT T) {...}>
 > (defmethod print-object ((tank tank) stream) (format stream "#<TANK ~A at ~D>" (tank-name tank) (level tank)))
-#<STANDARD-METHOD PRINT-OBJECT (TANK T)>
+#<STANDARD-METHOD PRINT-OBJECT (TANK T) {...}>
 > (defvar *tank* (make-instance 'tank :name "main" :level 10))
 *TANK*
 > (list *tank* (drain *tank* 4) (drain (make-point :x 1) 2) (handler-case (drain *tank* 0) (low-fuel (c) (fuel-left c))))
@@ -157,7 +157,7 @@ error: interrupted from the keyboard
 error: interrupted from the keyboard
 > *sum*
 (NIL 4194306)
-> #.(loop)                                                               ; Ctrl-C while the reader runs a form: the listener reports it,
+> #.(loop)                                                               ; Ctrl-C while the reader runs a form: the REPL reports it,
 ^C
 error: interrupted from the keyboard
 > (eq * *sum*)                                                           ; continues, and keeps its *
@@ -240,7 +240,22 @@ SEEN
 ^C
 error: interrupted from the keyboard
 > (list (clara:current-thread) (- (length (clara:all-threads)) *threads*))
-(#<THREAD "listener"> 0)
+(#<THREAD "REPL"> 0)
+> (list (package-name (symbol-package 'clara.listener:*record*)) (package-nicknames "CLARA.REPL") (clara:thread-name (clara:current-thread)))
+("CLARA.REPL" ("CLARA.LISTENER") "REPL")
+> (list (type-of (clara:current-thread)) (type-of (clara:make-lock)) (type-of (clara:make-event)))
+(CLARA:THREAD CLARA:LOCK CLARA:EVENT)
+> (list (class-of (clara:current-thread)) (class-of (clara:make-lock)) (class-of (clara:make-event)))
+(#<BUILT-IN-CLASS CLARA:THREAD> #<BUILT-IN-CLASS CLARA:LOCK> #<BUILT-IN-CLASS CLARA:EVENT>)
+> (list (typep (clara:current-thread) 'clara:thread) (typep (clara:make-lock) 'clara:lock) (typep
+  (clara:make-event) 'clara:event) (typep (clara:current-thread) 'clara:lock))
+(T T T NIL)
+> (typecase (clara:current-thread) (clara:lock 'a-lock) (clara:thread 'a-thread) (t 'other))
+A-THREAD
+> (progn (defmethod thread-kind ((x clara:thread)) 'a-thread) (thread-kind (clara:current-thread)))
+A-THREAD
+> (handler-case (clara:thread-name 5) (type-error (c) (type-error-expected-type c)))
+CLARA:THREAD
 > (let ((page (clara.unsafe:allocate-memory 1)))
     (setf (clara.unsafe:memory-32 page) #xC1A4A)
     (prog1 (list (clara.unsafe:memory-8 page) (clara.unsafe:memory-16 page))
@@ -280,11 +295,11 @@ break: *BREAK-ON-SIGNALS* is WARNING, and a condition of that type was signalled
 > (let ((*debugger-hook* (lambda (c hook) (format t "the hook was told: ~A~%" c)))) (error "nobody took ~A" 'this))
 the hook was told: nobody took THIS
 error: nobody took THIS
-> (setq clara.listener:*debugger* t)                                     ; a listener that is told to stops where a form fails,
+> (setq clara.repl:*debugger* t)                                     ; a REPL that is told to stops where a form fails,
 T
 > (let ((*depth* 3)) (car 7))                                            ; in the debugger, as one in a window does
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CAR wants a list, and 7 is not one
 
 Type HELP for debugger help.
@@ -299,7 +314,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A (cdr 8)
 0] (cdr 8)
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CDR wants a list, and 8 is not one
 
 Type HELP for debugger help.
@@ -325,7 +340,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 0] top
 > (list (progn (break "at ~A" 'noon) 'after) *depth*)                    ; BREAK stops there, and CONTINUE goes on from it
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  at NOON
 
 Type HELP for debugger help.
@@ -340,7 +355,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (AFTER 0)
 > (let ((*break-on-signals* 'error)) (list (handler-case (error "no ~A" 'luck) (error () 'handled)) *break-on-signals*)) ; a condition of that type stops there before its handler is asked
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  *BREAK-ON-SIGNALS* is ERROR, and a condition of that type was signalled: no LUCK
 
 Type HELP for debugger help.
@@ -358,7 +373,7 @@ NIL
 (HANDLED ERROR)
 > (let ((x 5)) (list (ccase x (1 'one) (2 'two)) x))                       ; CCASE and CTYPECASE offer STORE-VALUE, as CHECK-TYPE does
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  5 fell through a CCASE form, whose keys are (1 2)
 
 Type HELP for debugger help.
@@ -375,7 +390,7 @@ Type a form to be evaluated: (+ 1 1)
 (TWO 2)
 > (let ((x 5)) (list (ctypecase x (symbol 'a-symbol) (string 'a-string)) x))
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  5 fell through a CTYPECASE form, whose types are (SYMBOL STRING)
 
 Type HELP for debugger help.
@@ -390,7 +405,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (A-STRING "five")
 > (let ((x 5)) (check-type x string) (list x (cerror "Go on." "~A is too much" 9))) ; a restart asks for what it takes
 
-debugger invoked on a SIMPLE-TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-TYPE-ERROR in thread #<THREAD "REPL">:
  the value of X is 5, which is not of the type STRING
 
 Type HELP for debugger help.
@@ -405,7 +420,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A "five"
 Type a form to be evaluated: "five"
 
-debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "REPL">:
  9 is too much
 
 Type HELP for debugger help.
@@ -426,7 +441,7 @@ restart: 0
 > (let ((*debugger-hook* (lambda (c hook) (format t "the hook was told: ~A~%" c)))) (error "nobody took ~A" 'this))
 the hook was told: nobody took THIS
 
-debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "REPL">:
  nobody took THIS
 
 Type HELP for debugger help.
@@ -443,7 +458,7 @@ PER-HOUR
 TRIP
 > (trip "north" 30 12)
 
-debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "REPL">:
  division by zero
 
 Type HELP for debugger help.
@@ -454,7 +469,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (PER-HOUR 42)
 ^A backtrace 3
 0] backtrace 3
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: (PER-HOUR 42)
 1: (TRIP "north" 30 12)
 2: ((LAMBDA NIL))
@@ -464,7 +479,7 @@ Backtrace for: #<THREAD "listener">
 ^A (drain *tank* 0)
 1] (drain *tank* 0)
 
-debugger invoked on a LOW-FUEL in thread #<THREAD "listener">:
+debugger invoked on a LOW-FUEL in thread #<THREAD "REPL">:
  #<LOW-FUEL :LEFT 6>
 
 Type HELP for debugger help.
@@ -476,7 +491,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ((LAMBDA (TANK AMOUNT)) #<TANK main at 6> 0)
 ^A backtrace 1
 0[2] backtrace 1
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: ((LAMBDA (TANK AMOUNT)) #<TANK main at 6> 0)
 ^A 0
 0[2] 0
@@ -496,7 +511,7 @@ frame number: 2
 ((LAMBDA NIL))
 ^A b
 2] b
-(CLARA.LISTENER:RUN)
+(CLARA.REPL:RUN)
 ^A d
 7] d
 Bottom of stack.
@@ -509,7 +524,7 @@ There is no such frame.
 TALLY
 > (tally 7)
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  + wants a number, and X is not one
 
 Type HELP for debugger help.
@@ -520,7 +535,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (MORE)
 ^A backtrace 2
 0] backtrace 2
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: (MORE)
 1: (TALLY 7)
 ^A l
@@ -542,7 +557,7 @@ N = 40
 1] top
 > (funcall (adder 1) 'two)
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  + wants a number, and TWO is not one
 
 Type HELP for debugger help.
@@ -553,7 +568,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ((LAMBDA (M)) TWO)
 ^A backtrace 2
 0] backtrace 2
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: ((LAMBDA (M)) TWO)
 1: ((LAMBDA NIL))
 ^A top
@@ -563,7 +578,7 @@ Backtrace for: #<THREAD "listener">
 TOPPED
 > (topped :each (vector 5))
 
-debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "REPL">:
  no LITRES
 
 Type HELP for debugger help.
@@ -586,7 +601,7 @@ EACH = #(5)
 TOPPED-SLOWLY
 > (topped-slowly :each (vector 6))
 
-debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "REPL">:
  no LITRES
 
 Type HELP for debugger help.
@@ -606,7 +621,7 @@ TOPPED-SLOWLY
 KEEPS-COPY
 > (keeps-copy 3)                                                         ; of N: a form reads N and cannot set it (#727)
 
-debugger invoked on a SIMPLE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-ERROR in thread #<THREAD "REPL">:
  held 3
 
 Type HELP for debugger help.
@@ -628,7 +643,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 TOO-DEEP
 > (let ((*print-readably* t) (*print-base* 16) (*print-case* :downcase)) (error 'too-deep :depth 255)) ; variables, and a value as they are
 
-debugger invoked on a TOO-DEEP in thread #<THREAD "listener">:
+debugger invoked on a TOO-DEEP in thread #<THREAD "REPL">:
  255 is too :DEEP
 
 Type HELP for debugger help.
@@ -642,11 +657,11 @@ restarts (invokable by number or by possibly-abbreviated name):
 (FF word)
 ^A backtrace 1
 0] backtrace 1
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: ((LAMBDA NIL))
 ^A top
 0] top
-> (setq clara.listener:*debugger* nil)                                   ; and without it a form that fails is given up
+> (setq clara.repl:*debugger* nil)                                   ; and without it a form that fails is given up
 NIL
 > (car 7)
 error: CAR wants a list, and 7 is not one
@@ -668,12 +683,12 @@ error: interrupted from the keyboard
 error: interrupted from the keyboard
 > (defun spin () (write-line "spinning now") (loop))                    ; with the debugger on, Ctrl-C stops a form in it
 SPIN
-> (let ((clara.listener:*debugger* t)) (spin))
+> (let ((clara.repl:*debugger* t)) (spin))
 spinning now
 ^W ^spinning now
 ^M sendkey ctrl-c
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -685,7 +700,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (SPIN)
 ^A backtrace 1
 0] backtrace 1
-Backtrace for: #<THREAD "listener">
+Backtrace for: #<THREAD "REPL">
 0: (SPIN)
 ^A top
 0] top
@@ -700,8 +715,8 @@ Backtrace for: #<THREAD "listener">
 ((#P"/EFI/") (#P"/clara/{{system}}/") (#P"/clara/{{system}}/boot.lisp") NIL)
 > (list (clara.system:system) (clara.system:system-file "boot.lisp") (probe-file "/clara") (probe-file "/clara/nothing.lisp"))
 ("{{system}}" "/clara/{{system}}/boot.lisp" #P"/clara/" NIL)
-> (list (probe-file "/CLARA/{{system}}/Listener.lisp") (eq (clara.system:boot-volume) (car (clara.fat:volumes))))
-(#P"/clara/{{system}}/listener.lisp" T)
+> (list (probe-file "/CLARA/{{system}}/Repl.lisp") (eq (clara.system:boot-volume) (car (clara.fat:volumes))))
+(#P"/clara/{{system}}/repl.lisp" T)
 > (let ((queue (clara.disk::disk-queue (clara.fat::volume-disk (clara.system:boot-volume)))) (ends nil))
     (dolist (stop (list #'clara:destroy-thread #'clara:interrupt-thread))
       (let ((thread (clara:make-thread
@@ -807,7 +822,7 @@ tls: this system trusts {{roots}} certificates to say who a machine is
 {{roots}}
 > (with-open-file (in (clara.system:system-file "self-test.lisp")) (list (read-line in) (read-line in)))
 (";;;; self-test.lisp: a file with a mistake in it, for the evaluator's" ";;;; self-test to load")
-> (list (load (clara.system:system-file "listener.lisp")) (load "/clara/listener.lisp") (load "listener.lisp"))
+> (list (load (clara.system:system-file "repl.lisp")) (load "/clara/repl.lisp") (load "repl.lisp"))
 (T T T)
 > (load (clara.system:system-file "self-test.lisp"))
 error: CAR wants a list, and NOT-A-LIST is not one, in the form at line 15 of /clara/{{system}}/self-test.lisp
@@ -1389,8 +1404,8 @@ error: the package CONFLICT-D cannot use the package CONFLICT-C: V would name tw
 error: "abc" has no part from 2 to 5
 > (list (software-type) (equal (software-version) (lisp-implementation-version))   ; where a program runs
         (and (member (machine-type) *features* :test #'string-equal) t)
-        (machine-version) (machine-instance) (short-site-name) (long-site-name))
-("ClaraOS" T T NIL NIL NIL NIL)
+        (stringp (machine-version)) (machine-instance) (short-site-name) (long-site-name))
+("ClaraOS" T T T NIL NIL NIL)
 > (machine-type 'which)
 error: the number of arguments MACHINE-TYPE takes is 0, not 1
 > (let ((run (get-internal-run-time)) (real (get-internal-real-time)))     ; the time a thread was at work: not its sleep
@@ -1523,7 +1538,7 @@ NIL
          (list (handler-case (reinitialize-instance (make-instance 'till-311) :whatever 1) (error (c) (princ-to-string c)))
                (handler-case (strides-271 5) (error (c) (princ-to-string c)))
                (princ-to-string (defmethod tell-310 ((f function) b) (list f b)))))
-("an instance of TILL-311 cannot be given new values with :WHATEVER: no slot is filled by it, and no method takes it" "DEFGENERIC of STRIDES-271: the method combination GRADED-271 takes (&OPTIONAL (ORDER :MOST-SPECIFIC-FIRST)) after its name, and not :MOST-SPECIFIC-LAST :AND-MORE" "#<STANDARD-METHOD TELL-310 (FUNCTION T)>")
+("an instance of TILL-311 cannot be given new values with :WHATEVER: no slot is filled by it, and no method takes it" "DEFGENERIC of STRIDES-271: the method combination GRADED-271 takes (&OPTIONAL (ORDER :MOST-SPECIFIC-FIRST)) after its name, and not :MOST-SPECIFIC-LAST :AND-MORE" "#<STANDARD-METHOD TELL-310 (FUNCTION T) {...}>")
 > (list (format nil "~7e|~8e" 5.0e-17 4.31e-17) (format nil "~6e" 5.0e-3)             ; ~E with a width and no digit count
         (format nil "~5e" 0.05) (format nil "~7e|~8e" 5.0e17 4.31e17))                ; has the digits of a small float (issue #638)
 ("5.0e-17|4.31e-17" "5.0e-3" "5.e-2" "5.0e+17|4.31e+17")
@@ -1702,10 +1717,10 @@ abcdef
 (120 121)
 > (let ((cols clara.console::*columns*) (rows clara.console::*rows*)) (clara:with-lock-held (clara.console::*lock*) (setq clara.console::*kept-count* 0 clara.console::*kept-first* 0 clara.console::*view* 0 clara.console::*row* 0 clara.console::*column* 0) (clara.unsafe:fill-memory-32 clara.console::*grid* (* rows cols) 32) (dotimes (i (+ 2 rows)) (clara.console::show (char-code (digit-char (mod i 10)))) (clara.console::show 10))) (clara.console:key-typed clara.input:+page-up+) (let ((up (plusp clara.console::*view*)) (digit (and (digit-char-p (code-char (clara.console::view-cell 0 0))) t))) (clara.console:key-typed clara.input:+page-down+) (list (plusp clara.console::*kept-count*) up digit (zerop clara.console::*view*))))
 (T T T T)
-> (list (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* t)) (length (clara.console::first-prompt-blanks))) (let ((clara.listener:*begun* "(list 1") (clara.console::*form-from-keyboard* nil)) (clara.console::first-prompt-blanks)))
+> (list (let ((clara.repl:*begun* "(list 1") (clara.console::*form-from-keyboard* t)) (length (clara.console::first-prompt-blanks))) (let ((clara.repl:*begun* "(list 1") (clara.console::*form-from-keyboard* nil)) (clara.console::first-prompt-blanks)))
 (6 NIL)
 > (list (clara.windows:running-p) (clara.windows:applications) (clara.windows:start) (clara.windows:start))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") T T)
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker") T T)
 > (list (clara:thread-name clara.windows::*timekeeper*)                 ; the clock has a thread, and says the day and
         (clara.windows:day-and-time 3976214400)                         ; the time, at the place that the machine is
         (let ((clara:*time-zone* 5)) (clara.windows:day-and-time 3976214400))) ; said to be in
@@ -2211,7 +2226,7 @@ CONSOLE-MARK
          (until (not (equal (clara.windows:window-title (clara.windows:focused-window)) "Console"))))
 OK
 > (clara.windows:launch "Files")
-error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker")
+error: there is no application "Files": the ones that there are are ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker")
 > (clara:thread-alive-p (clara.windows:launch "Jaid"))
 T
 > (until (equal (mapcar #'clara.windows:window-title (clara.windows:windows))
@@ -2406,6 +2421,27 @@ OK
           (clara.windows:close-window (clara.terminal:terminal-window terminal))
           (mapcar #'clara.windows:window-title (clara.windows:windows))))
 (11 6 0 NIL ("REPL"))
+> (defvar *sized* (clara.terminal:open-terminal "Sized" :columns 20 :rows 4 :x 60 :y 300 :font (clara.type:font "Mono" 15))) ; Ctrl steps a window's letters (issue #176)
+*SIZED*
+> (defun its-size () (clara.type:font-size (clara.terminal::terminal-font *sized*))) ; the size of its letters, now
+ITS-SIZE
+> (list 'start (its-size) (until (equal (clara.windows:window-title (clara.windows:focused-window)) "Sized"))) ; it opens focused, its letters 15
+(START 15 OK)
+> (list 'bigger (until (= (its-size) 16)))                              ; Ctrl-= gives the window the next larger letters
+^M sendkey ctrl-equal
+(BIGGER OK)
+> (list 'bigger-by-plus (until (= (its-size) 17)))                      ; Ctrl-+ (Ctrl with Shift and the "=" key) does the same
+^M sendkey ctrl-shift-equal
+(BIGGER-BY-PLUS OK)
+> (list 'smaller (until (= (its-size) 16)))                             ; Ctrl-- gives it the next smaller
+^M sendkey ctrl-minus
+(SMALLER OK)
+> (list 'smaller-again (until (= (its-size) 15)))                       ; and once more, back to the size it began at
+^M sendkey ctrl-minus
+(SMALLER-AGAIN OK)
+> (list 'shut (clara.windows:close-window (clara.terminal:terminal-window *sized*)) ; the window is shut, the REPL alone again
+        (mapcar #'clara.windows:window-title (clara.windows:windows)))
+(SHUT NIL ("REPL"))
 > (let ((heard nil)) (let ((s (clara:make-stream :write-string (lambda (text) (push text heard)))))
   (write-string "abcdefghij " s) (write '(1 2 3 4 5 6 7 8 9) :stream s :pretty t :right-margin 20) (format s
   "~%ab~5Tc")) (apply #'concatenate 'string (reverse heard)))
@@ -2468,13 +2504,29 @@ ab   c"
     (write-line "(clara.windows:define-application \"Hello\" #'hello)" out))
 "(clara.windows:define-application \"Hello\" #'hello)"
 > (list (clara.windows:install-application "Hello" "/clara/hello.lisp") (clara.windows:applications) (find-package "HELLO"))
-("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello") NIL)
+("Hello" ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker" "Hello") NIL)
 > (list (clara:thread-alive-p (clara.windows:launch "Hello" "Hello, world")) (package-name (find-package "HELLO"))
         (clara.windows:window-title (clara.windows:focused-window)))
 (T "HELLO" "Hello, world")
 > (list (clara.windows:remove-application "Hello") (find-package "HELLO") (clara.windows:applications)
         (length (clara.windows:windows)))
-("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") 1)
+("Hello" NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker") 1)
+> (defvar *emoji* (clara.windows:launch "Emoji"))                       ; the window of the pictures, to pick one and type it
+*EMOJI*
+> (list (clara:thread-alive-p *emoji*)                                  ; it opens its window and takes the focus (issue #251)
+        (until (equal (clara.windows:window-title (clara.windows:focused-window)) "Emoji")))
+(T OK)
+> (progn (setf (clara.windows:clipboard) "")                            ; an arrow moves the pick and Enter copies the picked
+         (until (and (= 1 (length (clara.windows:clipboard)))           ;   picture, which is one emoji that Ctrl-V then types
+                     (clara.draw:emoji-p (char (clara.windows:clipboard) 0)))))
+^M sendkey right
+^M sendkey down
+^M sendkey ret
+OK
+> (list (until (not (clara:thread-alive-p *emoji*)))                    ; Ctrl-Q closes the window, and its thread ends
+        (not (member "Emoji" (mapcar #'clara.windows:window-title (clara.windows:windows)) :test #'equal)))
+^M sendkey ctrl-q
+(OK T)
 > (progn (clara.windows:define-application "Faulty" (lambda () (car 5)))  ; an error in an application stops its thread in a
          (defvar *faulty* (clara.windows:launch "Faulty"))               ; window of the debugger's own, and the thread waits
          (list (clara:thread-alive-p *faulty*) (mapcar #'clara.windows:window-title (clara.windows:windows))))
@@ -2497,7 +2549,7 @@ OK
         (clara.windows:remove-application "Faulty")                      ; and the 0 out of the history again
         (clara:with-lock-held (clara.terminal::*history-lock*) (pop clara.terminal::*history*) (clara.terminal::keep-lines nil) 'out))
 (OK "REPL" "the thread #<THREAD \"Faulty\"> ended with an error: CAR wants a list, and 5 is not one" "Faulty" OUT)
-> (setq *faulty* (let ((clara.listener:*debugger* t)) (clara:make-thread (lambda () (car 6)) :name "faulty"))) ; and so does
+> (setq *faulty* (let ((clara.repl:*debugger* t)) (clara:make-thread (lambda () (car 6)) :name "faulty"))) ; and so does
 #<THREAD "faulty">
 > (list (until (= (length (clara.windows:windows)) 2)) (clara.windows:window-title (clara.windows:focused-window)) ; a thread
         (clara:thread-alive-p *faulty*))                                 ; that a form made with the debugger on

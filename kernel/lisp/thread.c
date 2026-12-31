@@ -401,7 +401,7 @@ static struct context *make(lisp name, lisp function, void (*main)(void))
 struct thread *lisp_first_thread(void (*main)(void))
 {
     g_reaper = thread_create("lisp reaper", reaper, NULL, THREAD_STACK_SIZE);
-    g_first = make(lisp_string_from_utf8("listener", 8), LISP_NIL, main);
+    g_first = make(lisp_string_from_utf8("REPL", 4), LISP_NIL, main);
     if (!g_reaper || !g_first)
         panic("lisp: no memory for the first thread of the Lisp world");
     console_break_wakes(g_first->thread);
@@ -451,14 +451,14 @@ LISP_PRIMITIVE(lisp_p_thread_name)
 {
     (void)argc;
     return lisp_is(argv[0], LISP_THREAD) ? lisp_as_thread(argv[0])->name
-                                         : lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
+                                         : lisp_wants("a thread", "CLARA:THREAD", argv[0]);
 }
 
 LISP_PRIMITIVE(lisp_p_thread_alive_p)
 {
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
+        return lisp_wants("a thread", "CLARA:THREAD", argv[0]);
     return lisp_as_thread(argv[0])->state == lisp_fixnum(LISP_RUNNING) ? T : NIL;
 }
 
@@ -483,7 +483,7 @@ LISP_PRIMITIVE(lisp_p_join_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
+        return lisp_wants("a thread", "CLARA:THREAD", argv[0]);
     if (argv[0] == me->self)
         return lisp_fail("the thread ~S cannot wait for itself to finish", argv[0]);
     while (t->state == lisp_fixnum(LISP_RUNNING)) {
@@ -512,7 +512,7 @@ LISP_PRIMITIVE(lisp_p_destroy_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
+        return lisp_wants("a thread", "CLARA:THREAD", argv[0]);
     c = first(&lisp_as_thread(argv[0])->context);
     if (c == g_first)
         return lisp_fail("the thread ~S reads from the console, and cannot be stopped", argv[0]);
@@ -535,7 +535,7 @@ LISP_PRIMITIVE(lisp_p_interrupt_thread)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_THREAD))
-        return lisp_wants("a thread", "(SATISFIES CLARA:THREADP)", argv[0]);
+        return lisp_wants("a thread", "CLARA:THREAD", argv[0]);
     c = first(&lisp_as_thread(argv[0])->context);
     if (!c)
         return NIL;
@@ -632,7 +632,7 @@ LISP_PRIMITIVE(lisp_p_acquire_lock)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_LOCK))
-        return lisp_wants("a lock", NULL, argv[0]);
+        return lisp_wants("a lock", "CLARA:LOCK", argv[0]);
     if (l->owner == me->self)
         return lisp_fail("the thread ~S holds the lock ~S already", me->self, argv[0]);
     for (;;) {
@@ -657,7 +657,7 @@ LISP_PRIMITIVE(lisp_p_release_lock)
 
     (void)argc;
     if (!lisp_is(argv[0], LISP_LOCK))
-        return lisp_wants("a lock", NULL, argv[0]);
+        return lisp_wants("a lock", "CLARA:LOCK", argv[0]);
     if (l->owner != g_running->self)
         return lisp_fail("the thread ~S does not hold the lock ~S", g_running->self, argv[0]);
     next = first(&l->waiting);
@@ -702,7 +702,7 @@ LISP_PRIMITIVE(lisp_p_signal_event) /* event, and how many times: once */
     int on;
 
     if (!lisp_is(argv[0], LISP_EVENT))
-        return lisp_wants("an event", NULL, argv[0]);
+        return lisp_wants("an event", "CLARA:EVENT", argv[0]);
     if (!lisp_is_fixnum(times) || lisp_fixnum_value(times) < 1 || lisp_fixnum_value(times) > 1 << 30)
         return lisp_wants("a number of times, a positive integer", "(INTEGER 1 1073741824)", times);
     on = arch_interrupts_off();
@@ -825,7 +825,7 @@ LISP_PRIMITIVE(lisp_p_wait_event)
     int on;
 
     if (!lisp_is(argv[0], LISP_EVENT))
-        return lisp_wants("an event", NULL, argv[0]);
+        return lisp_wants("an event", "CLARA:EVENT", argv[0]);
     if (argc > 1 && argv[1] != NIL) {
         if (!ticks_of(argv[1], 1000, &ticks))
             return NIL;

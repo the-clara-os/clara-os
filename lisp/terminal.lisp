@@ -37,7 +37,7 @@
 ;;;; each pair in a colour of its own, and while the cursor stands behind a
 ;;;; closing one, a block under the one that opens it, wherever in the
 ;;;; lines of the form that is. The rows keep those colours with what they
-;;;; say. A line of the listener's that goes on inside a form begins with
+;;;; say. A line of the REPL's that goes on inside a form begins with
 ;;;; the blanks that the convention gives a line of that form, as if they
 ;;;; had been typed, and a faint line leads down through those blanks from
 ;;;; each parenthesis that is still open: the guides. A guide is a blank in
@@ -52,17 +52,17 @@
 ;;;; Ctrl-Y type what was copied last, here or in another window, as if on
 ;;;; the keyboard.
 ;;;;
-;;;; A line that a listener read here is remembered, for every such window:
+;;;; A line that a REPL read here is remembered, for every such window:
 ;;;; while the next one is typed, the arrow up brings back the line before,
 ;;;; to be read again or changed first, and the arrow down the one after it
 ;;;; (HISTORY); with something typed, only the lines that begin with it. The
 ;;;; lines are written down in /home/history.txt, and every start takes them
 ;;;; from there.
 ;;;;
-;;;; The REPL is the first application, the listener in a window: a
+;;;; The REPL is the first application, read-evaluate-print in a window: a
 ;;;; terminal, and a thread that reads forms from it, evaluates them and
-;;;; prints what they give (lisp/listener.lisp). It is the one world that
-;;;; every listener evaluates in: what is defined in one window is defined
+;;;; prints what they give (lisp/repl.lisp). It is the one world that
+;;;; every REPL evaluates in: what is defined in one window is defined
 ;;;; on the serial port, and in the next window.
 ;;;;
 ;;;; This file loads under SBCL as well, where lisp/host/ stands in for the
@@ -70,7 +70,7 @@
 
 (defpackage "CLARA.TERMINAL"
   (:use "COMMON-LISP")
-  (:export "OPEN-TERMINAL" "TERMINAL-P" "TERMINAL-STREAM" "TERMINAL-WINDOW" "CLEAR" "*ROWS-KEPT*" "HISTORY" "*LINES-KEPT*"
+  (:export "OPEN-TERMINAL" "SET-FONT" "WITH-STYLE" "TERMINAL-P" "TERMINAL-STREAM" "TERMINAL-WINDOW" "CLEAR" "*ROWS-KEPT*" "HISTORY" "*LINES-KEPT*"
            "REPL" "CONSOLE"))
 (in-package "CLARA.TERMINAL")
 
@@ -86,12 +86,17 @@
   (row 0)
   ink         ; the pixel of a glyph,
   paper       ; and the pixel around it
+  (style 0)   ; the style that WITH-STYLE set for what is written next: a mask of +BOLD+, +ITALIC+, +UNDERLINE+
+              ; and +STRIKE+, 0 for the plain letters (issue #182)
   line        ; what the row says that is being written: a string as long as a row, with spaces where nothing is,
               ; and CLARA.DRAW:+TAKEN+ in the second cell of an emoji, which has two
   tints       ; the cells of that row that are in another colour than the ink: a list of (column . pixel)
+  notes       ; and the cells of it that have a note beside their colour: a list of (column . note), as TINTS
+              ; (issue #182: a style other than plain; issue #252: the characters that join the cell before)
   kept        ; what the rows before it say, without the spaces at their ends: a ring of strings,
   tinted      ; and a ring like it of their cells in other colours,
   joined      ; and one that says of each whether its line went on in the row after it,
+  noted       ; and one like TINTED of their cells that have a note (issue #182),
   (oldest 0)  ; in which the oldest row is at this place,
   (held 0)    ; and which holds so many rows
   (count 0)   ; so many rows were finished since the first: the number of the row that is being written
@@ -122,7 +127,11 @@
   placed      ; a click put the cursor: (line . place), the line as it was echoed and how many characters stand before it
   cut         ; and what goes at each +CUT+ that waits among the keys, the first first: (text from to . swallow),
               ; PLACED and CUT being for the thread that reads
-  follows)    ; the lines that the next prompts begin with, the next one first: what the history has of a form (issue #171)
+  follows     ; the lines that the next prompts begin with, the next one first: what the history has of a form (issue #171)
+  (title "")  ; the title that the window was opened with, which the "N rows back" of Page Up is added to (issue #146)
+  cap          ; when all rows are kept and the heap runs short, so many are kept: the oldest go then (issue #144)
+  scanned      ; CLARA.SYNTAX:SCAN's state at the end of the line being read, to go on from at the next key (issue #164)
+  (scanned-at -1))  ; and the length of the line that it is the state at the end of, or -1 when there is no such state
 
 (defconstant +keys-limit+ 1024) ; characters that wait to be read; what is typed past that is dropped
 (defconstant +pasted+ (+ char-code-limit 100)) ; what PASTE puts behind the end of a line that more of it follows: no key
@@ -132,12 +141,46 @@
 (defconstant +follows+ (+ char-code-limit 103)) ; and what a line is read with first that begins with a line of FOLLOWS
 (defconstant +ring+ 64)         ; rows that a new terminal has room to keep; the room doubles when it is used up
 
+;; The sizes that a window's letters step through with Ctrl and + and Ctrl
+;; and - (issue #176): the ones that Settings offers for the letters of a
+;; window, a whole number of pixels from 9 to 24 (lisp/system.lisp, "their
+;; size", COUNTED 9 24 1). NEXT-SIZE steps through them.
+(defconstant +least-size+ 9)
+(defconstant +most-size+ 24)
+
+;; The styles that a cell can be in beside its colour (issue #182), a mask:
+;; WITH-STYLE sets them for what a program writes, and a row keeps them of
+;; each cell that has one, as it keeps the colour. A bold or an italic
+;; letter of Mono moves on as far as the upright, so the cells stay in step.
+(defconstant +bold+ 1)
+(defconstant +italic+ 2)
+(defconstant +underline+ 4)
+(defconstant +strike+ 8)
+
+;; What a cell keeps beside its colour: its style (issue #182), the
+;; characters that join the cell before it and show nothing of their own,
+;; which a copy gives back (issue #252), and whether it is a cell of a tab,
+;; which is laid out again as a tab at another width (issue #371). A row
+;; keeps a note of each cell that has one, in NOTES and the ring NOTED, as
+;; it keeps the colours. TAB is :START for the first cell of a tab's run of
+;; spaces and T for the rest; a tab's cells carry no style and no join.
+(defstruct (note (:constructor make-note (&key (style 0) join tab)))
+  (style 0)
+  join
+  tab)
+
 ;; How many rows a terminal keeps of the ones that have left its window, the
 ;; newest of them, for Page Up to show again: a number, or NIL for all of
-;; them. They are kept in the heap, so all of them is as much as the memory
-;; holds, and a program that writes without end fills it. Every terminal
+;; them until the heap runs short, and the oldest go then (issue #144). They
+;; are kept in the heap, so a number holds what a program that writes without
+;; end keeps there; with NIL the heap itself is the limit, and the oldest go
+;; once it is nearly full, so the heap cannot fill (KEEP-ROW). Every terminal
 ;; goes by what this says when a row of its is finished.
-(defvar *rows-kept* 100000)
+(defvar *rows-kept* nil)
+
+;; A terminal that keeps all its rows asks the heap for its room once for each
+;; so many rows, never for each character (issue #144, KEEP-ROW).
+(defconstant +room-check+ 256)
 
 ;;; The rows that are kept
 ;;;
@@ -170,6 +213,11 @@
   (let ((joined (terminal-joined terminal)))
     (aref joined (mod (+ (terminal-oldest terminal) place) (length joined)))))
 
+;; And the notes of its cells (issue #182).
+(defun kept-notes (terminal place)
+  (let ((noted (terminal-noted terminal)))
+    (aref noted (mod (+ (terminal-oldest terminal) place) (length noted)))))
+
 ;; How many characters STRING has without the spaces at its end.
 (defun text-end (string)
   (let ((end (length string)))
@@ -191,12 +239,23 @@
 ;; comes.
 (defun keep-row (terminal goes-on)
   (let* ((line (terminal-line terminal)) (end (text-end line)) (limit (limit terminal))
-         (tints (terminal-tints terminal)))
+         (tints (terminal-tints terminal)) (notes (terminal-notes terminal)))
     (let ((says (if (zerop end) "" (subseq line 0 end))))
       (dotimes (i end)
         (setf (char line i) #\Space))
       (setf (terminal-tints terminal) nil
+            (terminal-notes terminal) nil
             (terminal-count terminal) (1+ (terminal-count terminal)))
+      ;; With no number to go by, the heap limits the rows (issue #144): the
+      ;; room is asked about once for each +ROOM-CHECK+ rows, and while it is
+      ;; short so many are kept as there are then, the oldest going as new ones
+      ;; come. The cap drops away once the heap has room again. Only a kernel
+      ;; knows its room, so the host keeps all the rows (CL::%HEAP-ROOM).
+      #+clara
+      (when (null limit)
+        (when (zerop (mod (terminal-count terminal) +room-check+))
+          (setf (terminal-cap terminal) (if (cl::%heap-room) nil (terminal-held terminal))))
+        (setq limit (terminal-cap terminal)))
       (loop
         (when (or (null limit) (< (terminal-held terminal) limit) (zerop (terminal-held terminal)))
           (return))
@@ -204,26 +263,31 @@
         (setf (aref (terminal-kept terminal) (terminal-oldest terminal)) ""
               (aref (terminal-tinted terminal) (terminal-oldest terminal)) nil
               (aref (terminal-joined terminal) (terminal-oldest terminal)) nil
+              (aref (terminal-noted terminal) (terminal-oldest terminal)) nil
               (terminal-oldest terminal) (mod (1+ (terminal-oldest terminal)) (length (terminal-kept terminal)))
               (terminal-held terminal) (1- (terminal-held terminal))))
       (unless (and limit (zerop limit))
         (when (= (terminal-held terminal) (length (terminal-kept terminal)))
-          ;; The rings are full: three twice as long, with the oldest row at their start.
+          ;; The rings are full: four twice as long, with the oldest row at their start.
           (let ((longer (make-array (* 2 (terminal-held terminal)) :initial-element ""))
                 (more (make-array (* 2 (terminal-held terminal)) :initial-element nil))
-                (others (make-array (* 2 (terminal-held terminal)) :initial-element nil)))
+                (others (make-array (* 2 (terminal-held terminal)) :initial-element nil))
+                (notes (make-array (* 2 (terminal-held terminal)) :initial-element nil)))
             (dotimes (i (terminal-held terminal))
               (setf (aref longer i) (kept-row terminal i)
                     (aref more i) (kept-tints terminal i)
-                    (aref others i) (kept-joined terminal i)))
+                    (aref others i) (kept-joined terminal i)
+                    (aref notes i) (kept-notes terminal i)))
             (setf (terminal-kept terminal) longer
                   (terminal-tinted terminal) more
                   (terminal-joined terminal) others
+                  (terminal-noted terminal) notes
                   (terminal-oldest terminal) 0)))
         (let ((place (mod (+ (terminal-oldest terminal) (terminal-held terminal)) (length (terminal-kept terminal)))))
           (setf (aref (terminal-kept terminal) place) says
                 (aref (terminal-tinted terminal) place) tints
                 (aref (terminal-joined terminal) place) goes-on
+                (aref (terminal-noted terminal) place) notes
                 (terminal-held terminal) (1+ (terminal-held terminal))))))))
 
 ;; What the row ROW of the window says, and which of its cells are in other
@@ -231,9 +295,9 @@
 ;; so many rows before them.
 (defun shown-row (terminal row)
   (let ((place (+ (- (top terminal) (terminal-back terminal)) row)) (held (terminal-held terminal)))
-    (cond ((< place held) (values (kept-row terminal place) (kept-tints terminal place)))
-          ((= place held) (values (terminal-line terminal) (terminal-tints terminal)))
-          (t (values "" nil)))))
+    (cond ((< place held) (values (kept-row terminal place) (kept-tints terminal place) (kept-notes terminal place)))
+          ((= place held) (values (terminal-line terminal) (terminal-tints terminal) (terminal-notes terminal)))
+          (t (values "" nil nil)))))
 
 ;;; What is highlighted
 ;;;
@@ -258,6 +322,13 @@
           ((= place held)
            (let ((line (terminal-line terminal)))
              (values (subseq line 0 (text-end line)) nil))))))
+
+;; And the notes of its cells (issue #252), or NIL for a row that is not kept
+;; any more, or not there yet.
+(defun row-notes (terminal number)
+  (let ((place (- number (- (terminal-count terminal) (terminal-held terminal)))) (held (terminal-held terminal)))
+    (cond ((< -1 place held) (kept-notes terminal place))
+          ((= place held) (terminal-notes terminal)))))
 
 ;; STRING with spaces behind it: WIDTH characters at the least.
 (defun padded (string width)
@@ -326,8 +397,9 @@
 ;; emoji is its half of the picture: the two cells are drawn, and only what
 ;; lies in this one is kept. A blank that has a colour is a guide.
 (defun draw-cell (terminal column row paper)
-  (multiple-value-bind (says tints) (shown-row terminal row)
+  (multiple-value-bind (says tints notes) (shown-row terminal row)
     (let* ((tint (assoc column tints))
+           (note (assoc column notes))
            (surface (terminal-surface terminal))
            (wide (terminal-wide terminal))
            (high (terminal-high terminal))
@@ -335,7 +407,7 @@
            (y (* row high))
            (ink (if tint (cdr tint) (terminal-ink terminal)))
            (ground (ground terminal column row paper))
-           (font (terminal-font terminal))
+           (font (styled-font (terminal-font terminal) (if note (note-style (cdr note)) 0)))
            (character (if (< column (length says)) (char says column) #\Space))
            (first (cond ((and (plusp column) (char= character clara.draw:+taken+))
                          (1- column))
@@ -358,7 +430,7 @@
         (ink (terminal-ink terminal)) (paper (terminal-paper terminal))
         (marked (terminal-marked terminal)) (font (terminal-font terminal)))
     (clara.draw:fill-rectangle surface 0 y (* (terminal-columns terminal) (terminal-wide terminal)) (terminal-high terminal) paper)
-    (multiple-value-bind (says tints) (shown-row terminal row)
+    (multiple-value-bind (says tints notes) (shown-row terminal row)
       (when (plusp (length says))
         (clara.draw:draw-cells surface 0 y says ink nil font))
       (let ((lit (and marked (lit terminal (row-number terminal row) marked))))
@@ -366,14 +438,37 @@
           (clara.draw:draw-cells surface (* (car lit) (terminal-wide terminal)) y
                                  (subseq (padded says (cdr lit)) (car lit) (cdr lit)) ink (clara.windows:highlight) font)))
       (dolist (tint tints)
-        (draw-cell terminal (car tint) row paper)))))
+        (draw-cell terminal (car tint) row paper))
+      ;; A cell in a style other than plain is drawn whole in the row's font, so the
+      ;; styled font is laid over it, unless it was drawn again as a colour already.
+      (dolist (note notes)
+        (unless (assoc (car note) tints)
+          (draw-cell terminal (car note) row paper))))))
 
 ;; What the window shows is drawn again, from what its rows say and in the
 ;; colours that they say it in: the last ones, or the ones that are so many
 ;; rows before them.
 (defun repaint (terminal)
   (dotimes (row (terminal-rows terminal))
-    (draw-row terminal row)))
+    (draw-row terminal row))
+  (retitle terminal))
+
+;; The window's title tells whether it looks back, and how far (issue #146).
+;; While Page Up has shown rows from before the last ones, it says
+;; "REPL - 46 rows back", and "REPL - first row" at the oldest row that is
+;; kept, where Page Up does nothing. Back in the last rows, or following the
+;; cursor of a line that is longer than the window (FOLLOW), it is the title
+;; that the terminal was opened with. The words change only when they must,
+;; so a line that is typed does not light the bar again.
+(defun retitle (terminal)
+  (let* ((base (terminal-title terminal))
+         (window (terminal-window terminal))
+         (back (terminal-back terminal))
+         (wanted (cond ((or (zerop back) (terminal-followed terminal)) base)
+                       ((>= back (top terminal)) (concatenate 'string base " - first row"))
+                       (t (format nil "~A - ~D row~:P back" base back)))))
+    (when (and window (not (string= wanted (clara.windows:window-title window))))
+      (clara.windows:rename-window window wanted))))
 
 ;;; Writing
 ;;;
@@ -433,9 +528,10 @@
 ;; (CLARA.DRAW:IN-CELLS), and an emoji of it is here with its second cell.
 ;; Where one cell of an emoji that the row had is written over and the other
 ;; is not, the other is blank from then on: half a picture is none.
-(defun put (terminal string start end &optional ink)
+(defun put (terminal string start end &optional ink (style 0) joins)
   (let* ((line (terminal-line terminal)) (column (terminal-column terminal)) (after (+ column (- end start)))
          (tints (terminal-tints terminal))
+         (notes (terminal-notes terminal))
          (halves (and (< start end)
                       (list (and (plusp column) (char= (char line column) clara.draw:+taken+)
                                  (clara.draw:emoji-p (char line (1- column)))
@@ -450,10 +546,23 @@
     (when tints
       (setq tints (remove-if (lambda (tint) (or (and (>= (car tint) column) (< (car tint) after)) (member (car tint) halves)))
                              tints)))
+    ;; A cell that is written over loses its note: its style and what joined it
+    ;; (issues #182 and #252). The style and the joins of the new cells go in
+    ;; beside the colours, each a (column . note). Plain text, which has no
+    ;; style and no joins, touches neither list, so the GC stress path is as it was.
+    (when (and notes (or (< start end) halves))
+      (setq notes (remove-if (lambda (note) (or (and (>= (car note) column) (< (car note) after)) (member (car note) halves)))
+                             notes)))
     (when ink
       (dotimes (i (- end start))
         (setq tints (cons (cons (+ column i) ink) tints))))
-    (setf (terminal-tints terminal) tints)
+    (when (or (/= style 0) joins)
+      (dotimes (i (- end start))
+        (let ((join (cdr (assoc i joins))))
+          (when (or (/= style 0) join)
+            (setq notes (cons (cons (+ column i) (make-note :style style :join join)) notes))))))
+    (setf (terminal-tints terminal) tints
+          (terminal-notes terminal) notes)
     (when (< start end)
       (setf (terminal-begun terminal) nil))
     (when (zerop (terminal-back terminal))
@@ -461,7 +570,7 @@
                              (* column (terminal-wide terminal))
                              (* (terminal-row terminal) (terminal-high terminal))
                              (subseq string start end) (or ink (terminal-ink terminal)) (terminal-paper terminal)
-                             (terminal-font terminal))
+                             (if (= style 0) (terminal-font terminal) (styled-font (terminal-font terminal) style)))
       (when ink
         (dotimes (i (- end start))
           (when (char= (char string (+ start i)) #\Space)
@@ -482,15 +591,23 @@
     (put terminal (string clara.draw:+taken+) 0 1)
     (new-row terminal t)))
 
-;; A tab: spaces up to the next column that is a multiple of eight.
+;; A tab: spaces up to the next column that is a multiple of eight. Each
+;; space is noted a cell of the tab (issue #371), the first of the run with
+;; :START and the rest with T, so the tab is laid out again as a tab, as
+;; wide as its new place needs, when the rows have another width.
 (defun tab (terminal)
-  (loop
-    (when (= (terminal-column terminal) (terminal-columns terminal))
-      (new-row terminal t))
-    (put terminal " " 0 1)
-    (when (or (zerop (mod (terminal-column terminal) 8))
-              (= (terminal-column terminal) (terminal-columns terminal)))
-      (return))))
+  (let ((start t))
+    (loop
+      (when (= (terminal-column terminal) (terminal-columns terminal))
+        (new-row terminal t))
+      (let ((column (terminal-column terminal)))
+        (put terminal " " 0 1)
+        (setf (terminal-notes terminal)
+              (cons (cons column (make-note :tab (if start :start t))) (terminal-notes terminal)))
+        (setq start nil))
+      (when (or (zerop (mod (terminal-column terminal) 8))
+                (= (terminal-column terminal) (terminal-columns terminal)))
+        (return)))))
 
 ;; The four characters that move the place of the next one and draw nothing.
 (defun moves-p (code)
@@ -543,15 +660,37 @@
             (draw-cell terminal column row shade)
             (setf (terminal-hint terminal) (cons column row))))))))
 
+;; The characters of TEXT that each cell of CELLS, which is
+;; (CLARA.DRAW:IN-CELLS TEXT), keeps for a copy (issue #252): the ones that
+;; show nothing of their own and join the cell before them, the joiner
+;; U+200D and the "as a picture" U+FE0F among them. A vector as long as
+;; CELLS, NIL where a cell keeps none, so a flag gives back its two letters
+;; and a heart with U+FE0F gives back both. It walks TEXT as IN-CELLS does.
+(defun join-map (text cells)
+  (let ((map (make-array (length cells) :initial-element nil)) (at 0) (last -1))
+    (dotimes (i (length text) map)
+      (let ((c (char text i)))
+        (cond ((char= c clara.draw:+taken+))
+              ((clara.draw::silent-p c)
+               (when (>= last 0)
+                 (setf (aref map last) (concatenate 'string (or (aref map last) "") (string c)))))
+              (t
+               (setq last at at (1+ at))
+               (when (clara.draw:emoji-p c)
+                 (setq last at at (1+ at)))))))))
+
 ;; A string: its characters are drawn, as many to the call as a row has
 ;; room for, and then the window shows what has changed. No other thread's
 ;; string gets in between. An emoji has two cells, and the characters that
 ;; show nothing by themselves have none (CLARA.DRAW:IN-CELLS): a terminal is
-;; cells, and what it shows of a text is what a cell can hold.
+;; cells, and what it shows of a text is what a cell can hold. A cell keeps
+;; the ones that joined it, so that a copy gives the text as it was written
+;; (issue #252, JOIN-MAP).
 (defun write-text (terminal text)
   (clara:with-lock-held ((terminal-lock terminal))
     (hide-cursor terminal)
-    (let* ((string (clara.draw:in-cells text)) (start 0) (length (length string)))
+    (let* ((string (clara.draw:in-cells text)) (start 0) (length (length string))
+           (joins (unless (eq string text) (join-map text string))))
       (loop
         (when (= start length)
           (return))
@@ -585,7 +724,13 @@
                    ;; An emoji whose second cell the row has no room for waits for the next row.
                    (when (and (< end length) (> end (1+ start)) (char= (char string end) clara.draw:+taken+))
                      (setq end (1- end)))
-                   (put terminal string start end)
+                   (let ((local nil))
+                     (when joins
+                       (do ((i (1- end) (1- i)))
+                           ((< i start))
+                         (when (aref joins i)
+                           (setq local (cons (cons (- i start) (aref joins i)) local)))))
+                     (put terminal string start end nil (terminal-style terminal) local))
                    (setq start end)))))))
     (show-cursor terminal)
     (clara.windows:show (terminal-window terminal)))
@@ -606,12 +751,15 @@
           (terminal-column terminal) 0
           (terminal-row terminal) 0
           (terminal-tints terminal) nil
+          (terminal-notes terminal) nil
           (terminal-kept terminal) (make-array +ring+ :initial-element "")
           (terminal-tinted terminal) (make-array +ring+ :initial-element nil)
           (terminal-joined terminal) (make-array +ring+ :initial-element nil)
+          (terminal-noted terminal) (make-array +ring+ :initial-element nil)
           (terminal-oldest terminal) 0
           (terminal-held terminal) 0
           (terminal-count terminal) 0
+          (terminal-cap terminal) nil
           (terminal-back terminal) 0
           (terminal-pressed terminal) nil
           (terminal-marked terminal) nil
@@ -620,9 +768,11 @@
           ;; Where what was typed was drawn is nowhere now.
           (terminal-cells terminal) nil
           (terminal-point terminal) nil
+          (terminal-scanned-at terminal) -1
           (terminal-lines terminal) nil
           (terminal-match terminal) nil)
     (show-cursor terminal)
+    (retitle terminal)
     (clara.windows:show (terminal-window terminal)))
   nil)
 
@@ -695,8 +845,24 @@
       (show-cursor terminal)
       (clara.windows:show (terminal-window terminal)))))
 
+;; The text of the cells of SAYS from FROM to before TO, with the characters
+;; that joined each cell put back from its note in NOTES (issue #252): a
+;; +TAKEN+ shows nothing, and a cell's join comes after its character. So a
+;; flag gives its two letters and a heart with U+FE0F both characters, as
+;; they were written. With no notes, this is CLARA.DRAW:FROM-CELLS.
+(defun cells-text (says notes from to)
+  (with-output-to-string (out)
+    (do ((i from (1+ i)))
+        ((>= i to))
+      (let ((c (char says i)) (note (cdr (assoc i notes))))
+        (unless (char= c clara.draw:+taken+)
+          (write-char c out))
+        (when (and note (note-join note))
+          (write-string (note-join note) out))))))
+
 ;; What is highlighted, as text: what its rows say, with a new line after
 ;; each but the last, and none after a row whose line goes on in the next.
+;; What joined a cell comes with it (issue #252).
 (defun marked-text (terminal)
   (let* ((marked (terminal-marked terminal)) (first (car (car marked))) (last (car (cdr marked))))
     (with-output-to-string (out)
@@ -704,12 +870,13 @@
           ((> number last))
         (multiple-value-bind (says joined) (row-says terminal number)
           (when says
-            (let* ((says (if joined (padded says (terminal-columns terminal)) says))
+            (let* ((notes (row-notes terminal number))
+                   (says (if joined (padded says (terminal-columns terminal)) says))
                    (from (if (= number first) (min (cdr (car marked)) (length says)) 0))
                    (to (if (= number last) (min (cdr (cdr marked)) (length says)) (length says))))
               (multiple-value-bind (from to) (whole says from to)
                 (when (< from to)
-                  (write-string (clara.draw:from-cells (subseq says from to)) out)))
+                  (write-string (cells-text says notes from to) out)))
               (unless (or joined (= number last))
                 (write-char #\Newline out)))))))))
 
@@ -799,7 +966,7 @@
 ;; its characters, the ends of its lines, and a tab as one. So each line of
 ;; it that is whole is read as it stands, and its last, which has no end,
 ;; waits for Enter. A line of it that comes after another begins as it was
-;; copied: +PASTED+ before it takes away the blanks that the listener gives
+;; copied: +PASTED+ before it takes away the blanks that the REPL gives
 ;; a line which goes on inside a form (FIRST-BLANKS), since the line has its
 ;; own. TEXT is what the pointer let go on the window, when it is that
 ;; (issue #191): it is typed in the same way.
@@ -884,6 +1051,11 @@
 ;; something.
 (defun dragged (terminal x y buttons)
   (when (= 1 (logand buttons 1))
+    ;; A pointer held past the top or the foot of the window reveals one more row
+    ;; toward it, so a drag, or the window manager's thread, highlights on past the
+    ;; edge (issue #161). SCROLL takes the lock, so it runs before MARK's lock.
+    (cond ((< y 0) (scroll terminal 1))
+          ((>= y (* (terminal-rows terminal) (terminal-high terminal))) (scroll terminal -1)))
     (clara:with-lock-held ((terminal-lock terminal))
       (let ((pressed (terminal-pressed terminal)) (at (cell-at terminal x y)))
         (when pressed
@@ -951,21 +1123,35 @@
 ;;; echo of the key then takes care of.
 
 (defun key-typed (terminal code)
-  (let ((page (max 1 (1- (terminal-rows terminal)))))
-    (cond ((= code clara.input:+page-up+)
+  (let ((page (max 1 (1- (terminal-rows terminal))))
+        (shift (logtest code clara.input:+shift+))
+        (plain (logandc2 code clara.input:+shift+)))
+    (cond ((= plain clara.input:+page-up+)
            (scroll terminal page))
-          ((= code clara.input:+page-down+)
+          ((= plain clara.input:+page-down+)
            (scroll terminal (- page)))
-          ((and (or (= code 3) (= code 24)) (copy terminal (= code 24))))
-          ((and (terminal-marked terminal) (type-over terminal code)))
+          ;; Ctrl with + (or Ctrl with =) gives the window the next larger
+          ;; letters, and Ctrl with - the next smaller (issue #176). Alt with
+          ;; + and - is the window manager's, and never reaches here.
+          ((or (= plain (+ clara.input:+control+ 43)) (= plain (+ clara.input:+control+ 61)))
+           (step-font terminal t) t)
+          ((= plain (+ clara.input:+control+ 45))
+           (step-font terminal nil) t)
+          ;; Shift with Ctrl-C copies and never stops a form, and Shift with Ctrl-V
+          ;; pastes, as terminals on Linux have it, so that Ctrl-C alone always stops
+          ;; (issue #159). Ctrl-C, Ctrl-X and Ctrl-V keep their rules below.
+          ((and shift (= plain 3)) (copy terminal nil) t)
+          ((and shift (= plain 22)) (paste terminal) t)
+          ((and (or (= plain 3) (= plain 24)) (copy terminal (= plain 24))))
+          ((and (terminal-marked terminal) (type-over terminal plain)))
           (t
            (when (and (plusp (terminal-back terminal)) (not (terminal-followed terminal)))
              (scroll terminal nil))
-           (if (or (= code 22) (= code 25))
+           (if (or (= plain 22) (= plain 25))
                (paste terminal)
                (let ((stops nil))
                  (clara:with-lock-held ((terminal-keys-lock terminal))
-                   (cond ((and (= code 3)
+                   (cond ((and (= plain 3)
                                (or (not (terminal-reading terminal))
                                    (member 10 (terminal-keys terminal))
                                    (member 13 (terminal-keys terminal))))
@@ -973,7 +1159,7 @@
                                 (terminal-cut terminal) nil)
                           (setq stops t))
                          ((< (length (terminal-keys terminal)) +keys-limit+)
-                          (setf (terminal-keys terminal) (append (terminal-keys terminal) (list code))))))
+                          (setf (terminal-keys terminal) (append (terminal-keys terminal) (list plain))))))
                  (if stops
                      (when (terminal-thread terminal)
                        (clara:interrupt-thread (terminal-thread terminal)))
@@ -982,9 +1168,9 @@
 
 ;; The next character that was typed. With the end of a line the reading
 ;; is over, there and then: a Ctrl-C that comes after it finds a thread
-;; that computes. A listener that reads the line is told that the line
-;; has its Enter (CLARA.LISTENER:*ENDED*, issue #444): the Ctrl-C can come
-;; before the line is handed over, and the listener then knows that it is
+;; that computes. A REPL that reads the line is told that the line
+;; has its Enter (CLARA.REPL:*ENDED*, issue #444): the Ctrl-C can come
+;; before the line is handed over, and the REPL then knows that it is
 ;; for the form of a whole line.
 (defun next-code (terminal)
   (loop
@@ -993,8 +1179,8 @@
                     (setf (terminal-keys terminal) (cdr (terminal-keys terminal)))
                     (when (and code (or (= code 10) (= code 13)))
                       (setf (terminal-reading terminal) nil)
-                      (when (stringp clara.listener:*begun*)
-                        (setq clara.listener:*ended* t)))
+                      (when (stringp clara.repl:*begun*)
+                        (setq clara.repl:*ended* t)))
                     code))))
       (when code
         (return code)))
@@ -1012,10 +1198,10 @@
 ;;; A line that is read is echoed here and not by writing to the stream,
 ;;; because its parentheses have colours (lisp/syntax.lisp). Which colour
 ;;; one has, and which one opens it, is a matter of the whole text that it
-;;; is in, and a form is often more lines than one: the listener says what
-;;; the line goes on from (CLARA.LISTENER:*BEGUN*), and the terminal
+;;; is in, and a form is often more lines than one: the REPL says what
+;;; the line goes on from (CLARA.REPL:*BEGUN*), and the terminal
 ;;; remembers where it drew every character of the lines that it read, for
-;;; as long as the listener still has them to make something of. The row
+;;; as long as the REPL still has them to make something of. The row
 ;;; of a character is remembered by its number, counted from the first row
 ;;; that there was, since the rows of a window move up.
 ;;;
@@ -1071,13 +1257,13 @@
 ;; A line is about to be read. The text that it goes on from is gone
 ;; through for what its parentheses leave open, and of the lines that were
 ;; read here before, the last ones are remembered, as many as that text is
-;; made of. A line that goes on from nothing the listener knows of, some
-;; program's, leaves those lines be: the listener may go on from them yet.
+;; made of. A line that goes on from nothing the REPL knows of, some
+;; program's, leaves those lines be: the REPL may go on from them yet.
 ;; The parentheses that are left open are where the guides of the line
 ;; are, each under its parenthesis, and the innermost says how many blanks
 ;; the line is given to begin with.
 (defun begin (terminal)
-  (let ((begun clara.listener:*begun*) (lines nil))
+  (let ((begun clara.repl:*begun*) (lines nil))
     (clara:with-lock-held ((terminal-lock terminal))
       (when (stringp begun)
         (let ((more (length begun)))
@@ -1092,6 +1278,7 @@
             (terminal-echoed terminal) ""
             (terminal-cells terminal) nil
             (terminal-point terminal) nil
+            (terminal-scanned-at terminal) -1
             (terminal-match terminal) nil)
       (setf (terminal-guides terminal) (and (stringp begun)
                                             (clara.syntax:guides (terminal-start terminal)
@@ -1130,9 +1317,11 @@
     (dotimes (i (terminal-columns terminal))
       (setf (char line i) (if (< i (length says)) (char says i) #\Space)))
     (setf (terminal-tints terminal) (aref (terminal-tinted terminal) place)
+          (terminal-notes terminal) (aref (terminal-noted terminal) place)
           (aref kept place) ""
           (aref (terminal-tinted terminal) place) nil
           (aref (terminal-joined terminal) place) nil
+          (aref (terminal-noted terminal) place) nil
           (terminal-held terminal) held
           (terminal-count terminal) (1- (terminal-count terminal))
           (terminal-begun terminal) nil)
@@ -1213,7 +1402,11 @@
     (hide-cursor terminal)
     (let* ((shown (and (terminal-followed terminal) (row-number terminal 0)))
            (was (terminal-echoed terminal))
-           (same (clara.console::alike was line))
+           ;; How many of the line's first characters did not change: what
+           ;; READ-EDITED-LINE reckoned, so the whole line is not gone through
+           ;; at each key of a long one that CTRL-V types (issue #164). It is
+           ;; the same count that ALIKE gives, which the host tests still use.
+           (same (or clara.console::*echo-same* (clara.console::alike was line)))
            (guides (terminal-guides terminal))
            (guide (and guides (clara.syntax:guide)))
            ;; So many blanks the line begins with: its guides are in those.
@@ -1224,14 +1417,29 @@
                              (return count))
                            (setq count (1+ count))))
                        0))
-           (inks nil) (open nil) (again nil))
-      (clara.syntax:scan line (terminal-start terminal) :line
-                         (lambda (at depth opening)
-                           (when (>= at same)
-                             (setq inks (cons (cons at (clara.syntax:color depth)) inks)))
-                           ;; Is the character before the cursor a parenthesis that counts?
-                           (when (= at (1- point))
-                             (setq open opening))))
+           (inks nil) (open nil) (again nil)
+           ;; One character added at the end of the line is coloured by going
+           ;; on from where the line was left, not by scanning the whole of it
+           ;; again, so that a long line that CTRL-V types is not slow (issue
+           ;; #164). SCANNED is the state at the end of the line as it was, and
+           ;; SCANNED-AT its length. Anything else is scanned from the start.
+           (on (and (= (terminal-scanned-at terminal) (length was))
+                    (= same (length was))
+                    (= (length line) (1+ same))
+                    (= point (length line)))))
+      (setf (terminal-scanned terminal)
+            (clara.syntax:scan line
+                               (if on (terminal-scanned terminal) (terminal-start terminal))
+                               :line
+                               (lambda (at depth opening)
+                                 (when (>= at same)
+                                   (setq inks (cons (cons at (clara.syntax:color depth)) inks)))
+                                 ;; Is the character before the cursor a parenthesis that counts?
+                                 (when (= at (1- point))
+                                   (setq open opening)))
+                               nil
+                               (if on same 0))
+            (terminal-scanned-at terminal) (length line))
       (setq inks (nreverse inks))
       (dotimes (i (- (length was) same))
         (when (take-back terminal t)
@@ -1293,10 +1501,10 @@
 
 ;;; What was typed before
 ;;;
-;;; The lines that a listener read in a window are remembered, the newest
+;;; The lines that a REPL read in a window are remembered, the newest
 ;;; first, in one list for all the windows: they are prompts of the one
 ;;; world, so a line that was typed in one comes back in the next, and in a
-;;; window that is opened when the first is long closed. While a listener's
+;;; window that is opened when the first is long closed. While a REPL's
 ;;; line is read, the arrow up puts the line before it in its place, and
 ;;; the arrow down the line after it, down to the one that was being typed.
 ;;; With something typed at the prompt, the two arrows pass the lines that
@@ -1420,7 +1628,7 @@
 
 (defsetf history set-history)
 
-;; LINE was read by a listener, and is the newest of the lines from now
+;; LINE was read by a REPL, and is the newest of the lines from now
 ;; on: unless it says nothing, or is what the line before it was. CONTINUED
 ;; says that it went on with the form of the line before it. It is written
 ;; down at once.
@@ -1504,20 +1712,20 @@
         (setq rest (cons (car entry) rest))))
     (nreverse rest)))
 
-;; The console loads before syntax and the listener, so it cannot work out
+;; The console loads before syntax and the REPL, so it cannot work out
 ;; the indentation itself (issue #531). It is handed two functions here: one
 ;; says whether a form is open that the next line goes on inside, and one how
 ;; far in that line begins, in columns of the form's text, from
-;; CLARA.SYNTAX:INDENTATION over the form so far (CLARA.LISTENER:*BEGUN*).
+;; CLARA.SYNTAX:INDENTATION over the form so far (CLARA.REPL:*BEGUN*).
 ;; The console draws every line behind a prompt of two columns, so the
 ;; indentation in columns is the count of blanks to give; a line that wrapped
 ;; is the rare case it does not adjust for.
 (clara.console::provide-indent
  (lambda ()
-   (let ((begun clara.listener:*begun*))
+   (let ((begun clara.repl:*begun*))
      (and (stringp begun) (plusp (length begun)))))
  (lambda ()
-   (let ((begun clara.listener:*begun*))
+   (let ((begun clara.repl:*begun*))
      (and (stringp begun) (plusp (length begun))
           (values (clara.syntax:indentation (clara.syntax:scan begun nil :before nil)
                                             (lambda (tag) (declare (ignore tag)) begun)))))))
@@ -1531,14 +1739,14 @@
 ;; #705). Ctrl-K cuts the rest of the line, and Ctrl-W the word before the
 ;; cursor. A click puts the cursor where it is (PLACED), and Ctrl-X and
 ;; what types over what is highlighted take characters out (CUT). The
-;; arrows up and down, with Ctrl or without, are for a listener's line.
+;; arrows up and down, with Ctrl or without, are for a REPL's line.
 (defun read-text-line (terminal)
   (setf (terminal-thread terminal) (clara:current-thread)
         (terminal-reading terminal) t)
   (begin terminal)
   (cursor-shows terminal)
   (unwind-protect
-       (let* ((begun clara.listener:*begun*)
+       (let* ((begun clara.repl:*begun*)
               (listening (stringp begun))
               (going-on (and listening (plusp (length begun)))) ; the line goes on with a form
               (follows (and going-on (terminal-follows terminal))) ; the lines of that form that are to come
@@ -1631,7 +1839,7 @@
                                        (>= at 0))
                                   (goes-to (or (next-entry asked at -1 (cdr (assoc -1 left))) -1))))))
                        blanks))))
-         ;; A line of the listener's is one that the next may go on from, and that the arrows bring back.
+         ;; A line of the REPL's is one that the next may go on from, and that the arrows bring back.
          (when (and line listening)
            (clara:with-lock-held ((terminal-lock terminal))
              (setf (terminal-lines terminal) (cons (cons line (terminal-cells terminal)) (terminal-lines terminal))))
@@ -1672,11 +1880,12 @@
 ;; being written says as much as was written of it, spaces and all.
 (defun any-row (terminal place)
   (if (< place (terminal-held terminal))
-      (values (kept-row terminal place) (kept-tints terminal place) (kept-joined terminal place))
+      (values (kept-row terminal place) (kept-tints terminal place) (kept-joined terminal place) (kept-notes terminal place))
       (let ((line (terminal-line terminal)))
         (values (subseq line 0 (max (text-end line) (min (terminal-column terminal) (length line))))
                 (terminal-tints terminal)
-                nil))))
+                nil
+                (terminal-notes terminal)))))
 
 ;; Was the last cell of a row that says SAYS, of COLUMNS cells, left to
 ;; nobody? An emoji came next, which begins the row after it (MAKE-ROOM).
@@ -1686,26 +1895,140 @@
        (not (clara.draw:emoji-p (char says (- columns 2))))))
 
 ;; TEXT, the cells of a line, as rows of COLUMNS cells: a list of the rows
-;; in order, each (says tints start), what it says, its cells in other
-;; colours, of which INKS are the line's, each (place . pixel), and where in
+;; in order, each (says tints notes start), what it says, its cells in other
+;; colours, of which INKS are the line's, each (place . pixel), its cells
+;; that have a note, of which NOTES are the line's (issue #182), and where in
 ;; TEXT it begins. Every row but the last is written to its last cell, but
 ;; for a cell before an emoji that had no room for its two.
-(defun wrapped (text inks columns)
-  (let ((at 0) (end (length text)) (rows nil))
+(defun wrapped (text inks notes columns)
+  ;; A line with a tab in it (one #\Tab for each tab, which LAY-OUT puts back
+  ;; from the tab notes, issue #371) is laid out a cell at a time, the tab as
+  ;; the spaces its place needs. A line with none is laid out as it always
+  ;; was, so every row that has no tab is what it was.
+  (if (find #\Tab text)
+      (wrapped/tabs text inks notes columns)
+      (let ((at 0) (end (length text)) (rows nil))
+        (loop
+          (let* ((full (min end (+ at columns)))
+                 (spare (and (< full end) (> columns 1) (char= (char text full) clara.draw:+taken+)
+                             (clara.draw:emoji-p (char text (1- full)))))
+                 (stop (if spare (1- full) full))
+                 (says (subseq text at stop))
+                 (tints nil)
+                 (cells nil))
+            (dolist (ink inks)
+              (when (and (<= at (car ink)) (< (car ink) stop))
+                (setq tints (cons (cons (- (car ink) at) (cdr ink)) tints))))
+            (dolist (note notes)
+              (when (and (<= at (car note)) (< (car note) stop))
+                (setq cells (cons (cons (- (car note) at) (cdr note)) cells))))
+            (setq rows (cons (list (if spare (concatenate 'string says (string clara.draw:+taken+)) says) tints cells at) rows))
+            (when (= stop end)
+              (return (nreverse rows)))
+            (setq at stop))))))
+
+;; TEXT holds one #\Tab for each tab. Lay it out COLUMNS cells to the row,
+;; a tab as the spaces its place needs: to the next column that is a
+;; multiple of eight, or to the row's end, as a tab is written (TAB). Each
+;; row is (says tints cells start), as WRAPPED has it, and the cells of each
+;; tab are noted again (issue #371) so another width lays them out afresh.
+;; INKS and NOTES are the line's colours and notes, by offset in TEXT, and a
+;; tab is never a colour's cell. A place that TEXT does not reach by its
+;; cells is left where WRAPPED's STARTS put it, which is right while the line
+;; it is in has no tab (a line that is typed has none).
+(defun wrapped/tabs (text inks notes columns)
+  (let ((end (length text)) (rows nil) (rowstart 0))
     (loop
-      (let* ((full (min end (+ at columns)))
-             (spare (and (< full end) (> columns 1) (char= (char text full) clara.draw:+taken+)
-                         (clara.draw:emoji-p (char text (1- full)))))
-             (stop (if spare (1- full) full))
-             (says (subseq text at stop))
-             (tints nil))
-        (dolist (ink inks)
-          (when (and (<= at (car ink)) (< (car ink) stop))
-            (setq tints (cons (cons (- (car ink) at) (cdr ink)) tints))))
-        (setq rows (cons (list (if spare (concatenate 'string says (string clara.draw:+taken+)) says) tints at) rows))
-        (when (= stop end)
-          (return (nreverse rows)))
-        (setq at stop)))))
+      (let ((says (make-string-output-stream))
+            (col 0)
+            (cells nil)
+            (offs (make-array columns :initial-element nil))
+            (o rowstart))
+        (loop
+          (when (or (= col columns) (>= o end))
+            (return))
+          (let ((ch (char text o)))
+            (cond ((char= ch #\Tab)
+                   (let ((first t))
+                     (loop
+                       (when (= col columns)
+                         (return))
+                       (write-char #\Space says)
+                       (setf (aref offs col) o)
+                       (setq cells (cons (cons col (make-note :tab (if first :start t))) cells)
+                             first nil
+                             col (1+ col))
+                       (when (zerop (mod col 8))
+                         (return))))
+                   (incf o))
+                  ((and (= col (1- columns)) (< (1+ o) end)
+                        (char= (char text (1+ o)) clara.draw:+taken+) (clara.draw:emoji-p ch))
+                   ;; an emoji with no room for its two cells: the last is nobody's
+                   (write-char clara.draw:+taken+ says)
+                   (setq col (1+ col)))
+                  (t
+                   (write-char ch says)
+                   (setf (aref offs col) o)
+                   (setq col (1+ col))
+                   (incf o)))))
+        (let ((text2 (get-output-stream-string says)) (tints nil))
+          (dolist (ink inks)
+            (let ((c (position (car ink) offs :end col)))
+              (when c
+                (setq tints (cons (cons c (cdr ink)) tints)))))
+          (dolist (note notes)
+            (let ((c (position (car note) offs :end col)))
+              (when c
+                (setq cells (cons (cons c (cdr note)) cells)))))
+          (setq rows (cons (list text2 tints cells rowstart) rows)))
+        (setq rowstart o)
+        (when (>= o end)
+          (return (nreverse rows)))))))
+
+;; A row of a line that is being laid out again, with each tab put back as
+;; one #\Tab (issue #371): TEXT is what the row says, TINTS its colours and
+;; CELLS its notes, each by column. A tab's cells are noted (:START for the
+;; first, T for the rest), so the run becomes one #\Tab, and the colours and
+;; notes past it move back to match. A trailing tab, whose spaces a kept row
+;; drops, is put back from its note even past the end of TEXT. A row with no
+;; tab note is given back as it is. What comes back is the text, the colours
+;; and the notes without the tab notes.
+;; A fourth value comes back too: an array that maps each cell of the row as
+;; it was to its cell in the text with tabs (a tab's run to the tab's one
+;; cell), so the place that the next character goes, which is a cell of the
+;; row that is being written, is found in the text with tabs. It is NIL when
+;; the row has no tab, and the cell is then the cell as it was.
+(defun collapse-row (text tints cells)
+  (if (notany (lambda (cell) (note-tab (cdr cell))) cells)
+      (values text tints cells nil)
+      (let* ((wide (max (length text) (1+ (loop for cell in cells when (note-tab (cdr cell)) maximize (car cell)))))
+             (tab (make-array wide :initial-element nil))
+             (map (make-array (1+ wide)))
+             (out (make-string-output-stream))
+             (new 0) (o 0))
+        (dolist (cell cells)
+          (when (note-tab (cdr cell))
+            (setf (aref tab (car cell)) (note-tab (cdr cell)))))
+        (loop
+          (when (= o wide)
+            (return))
+          (cond ((eq (aref tab o) :start)
+                 (setf (aref map o) new)
+                 (write-char #\Tab out)
+                 (setq new (1+ new) o (1+ o))
+                 (loop while (and (< o wide) (eq (aref tab o) t))
+                       do (setf (aref map o) (1- new)) (setq o (1+ o))))
+                (t
+                 (setf (aref map o) new)
+                 (write-char (if (< o (length text)) (char text o) #\Space) out)
+                 (setq new (1+ new) o (1+ o)))))
+        (setf (aref map wide) new)
+        (values (get-output-stream-string out)
+                (loop for tnt in tints when (< (car tnt) wide) collect (cons (aref map (car tnt)) (cdr tnt)))
+                (loop for cell in cells
+                      when (and (< (car cell) wide) (not (note-tab (cdr cell))))
+                        collect (cons (aref map (car cell)) (cdr cell)))
+                map))))
 
 ;; The numbers of the rows that the terminal remembers a place in, and
 ;; NUMBER with them: each once.
@@ -1757,28 +2080,41 @@
   (let* ((was (terminal-columns terminal)) (held (terminal-held terminal))
          (first (- (terminal-count terminal) held))
          (wanted (remembered-rows terminal top))
-         (rows nil) (made 0)            ; the rows as they are now, the newest first, each (says tints joined)
-         (parts nil) (inks nil) (length 0) (inside nil) ; the line that is being put together: what its rows said,
-         (seen nil)                     ;   and the rows of it that a place is remembered in: (number place length)
+         (rows nil) (made 0)            ; the rows as they are now, the newest first, each (says tints joined notes)
+         (parts nil) (inks nil) (notes nil) (length 0) (inside nil) ; the line that is being put together: what its rows
+         (seen nil)                     ;   said, and the rows of it that a place is remembered in: (number place length)
          (spots nil)
          (column 0))                    ; where the next character goes, in the last row
     (dotimes (place (1+ held))
-      (multiple-value-bind (says tints joined) (any-row terminal place)
+      (multiple-value-bind (says tints joined cells) (any-row terminal place)
         (let ((number (+ first place)))
-          (if (and (not inside) (not joined) (< place held) (<= (length says) columns) (not (member number wanted)))
+          (if (and (not inside) (not joined) (< place held) (<= (length says) columns) (not (member number wanted))
+                   ;; but a row with a tab is laid out again, as wide as the tab's place needs (issue #371)
+                   (notany (lambda (cell) (note-tab (cdr cell))) cells))
               ;; A line of one row that has room as it is.
-              (setq rows (cons (list says tints nil) rows)
+              (setq rows (cons (list says tints nil cells) rows)
                     made (1+ made))
               (let ((text (cond ((not joined) says)
                                 ((spare-p says was) (subseq says 0 (1- was)))
-                                (t (padded says was)))))
+                                (t (padded says was))))
+                    (map nil))
+                ;; A tab in the row becomes one #\Tab again, and the colours and
+                ;; notes past it move back, before the line is laid out (issue #371).
+                (multiple-value-setq (text tints cells map) (collapse-row text tints cells))
                 (when (member number wanted)
                   (setq seen (cons (list number length (length text)) seen)))
                 (dolist (tint tints)
                   (when (< (car tint) (length text))
                     (setq inks (cons (cons (+ length (car tint)) (cdr tint)) inks))))
+                (dolist (note cells)
+                  (when (< (car note) (length text))
+                    (setq notes (cons (cons (+ length (car note)) (cdr note)) notes))))
                 (when (= place held)
-                  (setq column (+ length (terminal-column terminal))))
+                  ;; The next character goes where it did in the line; with a tab
+                  ;; in the row, that cell is where the tab map puts it (issue #371).
+                  (setq column (+ length (if map
+                                             (aref map (min (terminal-column terminal) (1- (length map))))
+                                             (terminal-column terminal)))))
                 (setq parts (cons text parts)
                       length (+ length (length text))
                       inside joined)
@@ -1789,8 +2125,8 @@
                                       (dolist (part (reverse parts))
                                         (write-string part out)))
                                     (car parts)))
-                         (laid (wrapped whole inks columns))
-                         (starts (mapcar #'caddr laid)))
+                         (laid (wrapped whole inks notes columns))
+                         (starts (mapcar #'cadddr laid)))
                     (dolist (entry seen)
                       (setq spots (cons (list* (car entry) (+ first made) (cadr entry) (caddr entry) starts) spots)))
                     (when (= place held)
@@ -1799,12 +2135,18 @@
                       (when (null laid)
                         (return))
                       (let ((says (car (car laid))) (more (cdr laid)))
-                        (setq rows (cons (list (if more (subseq says 0 (text-end says)) says) (cadr (car laid)) (and more t))
+                        ;; A kept row keeps no spaces at its end; only the row
+                        ;; that is being written (the last of the last line) does,
+                        ;; so a tab's trailing spaces are kept there alone (#371).
+                        (setq rows (cons (list (if (or more (< place held)) (subseq says 0 (text-end says)) says)
+                                              (cadr (car laid))
+                                              (and more t) (caddr (car laid)))
                                          rows)
                               made (1+ made)
                               laid more)))
                     (setq parts nil
                           inks nil
+                          notes nil
                           length 0
                           seen nil))))))))
     ;; The last of the rows is the one that is being written; the others are
@@ -1815,23 +2157,27 @@
            (says (make-array size :initial-element ""))
            (tinted (make-array size :initial-element nil))
            (joined (make-array size :initial-element nil))
+           (noted (make-array size :initial-element nil))
            (line (make-string columns :initial-element #\Space))
            (rest (cdr rows)))
       (dotimes (i kept)
         (let ((row (car rest)) (at (- kept i 1)))
           (setf (aref says at) (car row)
                 (aref tinted at) (cadr row)
-                (aref joined at) (caddr row))
+                (aref joined at) (caddr row)
+                (aref noted at) (cadddr row))
           (setq rest (cdr rest))))
       (dotimes (i (min columns (length (car last))))
         (setf (char line i) (char (car last) i)))
       (setf (terminal-columns terminal) columns
             (terminal-line terminal) line
             (terminal-tints terminal) (cadr last)
+            (terminal-notes terminal) (cadddr last)
             (terminal-column terminal) column
             (terminal-kept terminal) says
             (terminal-tinted terminal) tinted
             (terminal-joined terminal) joined
+            (terminal-noted terminal) noted
             (terminal-oldest terminal) 0
             (terminal-held terminal) kept
             (terminal-count terminal) (+ first (1- made))
@@ -1885,6 +2231,106 @@
       (clara.windows:show (terminal-window terminal))))
   nil)
 
+;; The terminal takes the font FONT, keeping the columns and the rows that
+;; it has (issue #176): its cells are as large as the font asks, and the
+;; window is wished the size that the font needs. When that size has no room
+;; on the screen the terminal keeps the font that it had, and says so.
+;; CLARA.WINDOWS:*TEXT-FONT* stays the font that the next window opens in.
+;; A program calls this; the keys Ctrl with + and Ctrl with - do it in the
+;; window. It has the terminal's lock, and the window manager's by way of
+;; NEW-SURFACE, and returns the font when it took, or NIL when it did not.
+(defun set-font (terminal font)
+  (let* ((wide (clara.draw:cell-width font))
+         (high (clara.draw:cell-height font))
+         (width (max 24 (* (terminal-columns terminal) wide)))
+         (height (* (terminal-rows terminal) high))
+         (screen (clara.draw:screen)))
+    (cond ((and screen (or (> width (clara.draw:surface-width screen))
+                           (> height (clara.draw:surface-height screen))))
+           (write-text terminal (format nil "~&the font stays: ~D by ~D cells in it would not fit the screen~%"
+                                        (terminal-columns terminal) (terminal-rows terminal)))
+           nil)
+          (t
+           (clara:with-lock-held ((terminal-lock terminal))
+             (let ((surface (clara.windows:new-surface (terminal-window terminal) width height)))
+               (setf (terminal-font terminal) font
+                     (terminal-wide terminal) wide
+                     (terminal-high terminal) high
+                     (terminal-surface terminal) surface
+                     (terminal-cursor terminal) nil
+                     (terminal-hint terminal) nil)
+               (clara.draw:fill-rectangle surface 0 0 width height (terminal-paper terminal))
+               (repaint terminal)
+               (show-cursor terminal)
+               (clara.windows:show (terminal-window terminal))))
+           font))))
+
+;; The next of the sizes that a window's letters step through, the larger
+;; one when LARGER and the smaller one otherwise, or NIL when SIZE is
+;; already the largest or the smallest (issue #176). Emma, Jaid and Parker
+;; call this for their own keys, as the terminal does for Ctrl with + and
+;; Ctrl with -: the one step is here, so that the four windows go by the
+;; same sizes.
+(defun next-size (size larger)
+  (let ((next (if larger (1+ size) (1- size))))
+    (and (<= +least-size+ next +most-size+) next)))
+
+;; The terminal takes the next larger or the next smaller of those sizes,
+;; keeping its family, its bold and italic, and its lines (issue #176):
+;; LARGER tells which. A window of the console's letters has no such sizes
+;; and keeps them. The step is refused in words when the window would not
+;; fit the screen, as SET-FONT does it, and then nothing changes. True when
+;; the font changed.
+(defun step-font (terminal larger)
+  (let ((font (terminal-font terminal)))
+    (when font
+      (let ((next (next-size (clara.type:font-size font) larger)))
+        (when next
+          (and (set-font terminal (clara.type:font (clara.type:font-name font) next
+                                                   :bold (clara.type:font-bold-p font)
+                                                   :italic (clara.type:font-italic-p font)
+                                                   :underline (clara.type:font-underline-p font)
+                                                   :strike (clara.type:font-strike-p font)))
+               t))))))
+
+;;; One font, in styles (issue #182)
+;;;
+;;; A program that writes to a terminal's stream can have words of it bold,
+;;; italic, underlined or struck through, around WITH-STYLE: the terminal
+;;; is written in its one font, and a row keeps the style of each cell as it
+;;; keeps the colour. The letters move on as far as the upright, which holds
+;;; in Mono, so the cells stay in step. The console's letters have no such
+;;; styles, so a terminal in them, the serial port and the first prompt get
+;;; plain text.
+
+;; FONT in the style STYLE, a mask of +BOLD+ and the rest, for the cells
+;; that a row keeps a style of: a variant of FONT, which CLARA.TYPE caches,
+;; with the style added to what the font already is. FONT itself for the
+;; plain style, and for the console's letters (NIL), which have no variants.
+(defun styled-font (font style)
+  (if (or (null font) (= style 0))
+      font
+      (clara.type:font (clara.type:font-name font) (clara.type:font-size font)
+                       :bold (or (logtest style +bold+) (clara.type:font-bold-p font))
+                       :italic (or (logtest style +italic+) (clara.type:font-italic-p font))
+                       :underline (or (logtest style +underline+) (clara.type:font-underline-p font))
+                       :strike (or (logtest style +strike+) (clara.type:font-strike-p font)))))
+
+;; What a program writes to TERMINAL's stream in the body is written in the
+;; style that the keywords ask for: :BOLD, :ITALIC, :UNDERLINE and :STRIKE,
+;; each true or not (issue #182). The style before is put back after,
+;; whichever way the body leaves. A nested WITH-STYLE sets the style of its
+;; body outright, not added to the one around it.
+(defmacro with-style ((terminal &key bold italic underline strike) &body body)
+  (let ((g (gensym)) (saved (gensym)))
+    `(let* ((,g ,terminal) (,saved (terminal-style ,g)))
+       (unwind-protect
+            (progn
+              (setf (terminal-style ,g) (logior (if ,bold +bold+ 0) (if ,italic +italic+ 0)
+                                                (if ,underline +underline+ 0) (if ,strike +strike+ 0)))
+              ,@body)
+         (setf (terminal-style ,g) ,saved)))))
+
 ;;; A terminal
 
 ;; A window of COLUMNS by ROWS cells with that title, and the terminal in
@@ -1905,10 +2351,12 @@
   (let* ((wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
          (terminal (make-terminal :columns columns :rows rows :font font :wide wide :high high
+                                  :title title
                                   :line (make-string columns :initial-element #\Space)
                                   :kept (make-array +ring+ :initial-element "")
                                   :tinted (make-array +ring+ :initial-element nil)
                                   :joined (make-array +ring+ :initial-element nil)
+                                  :noted (make-array +ring+ :initial-element nil)
                                   :ink (clara.draw:color 232 227 244) :paper (clara.draw:color 30 27 46)
                                   :lock (clara:make-lock "terminal") :keys-lock (clara:make-lock "keys")
                                   :typed (clara:make-event "typed")))
@@ -1933,10 +2381,10 @@
 ;;;
 ;;; An application, for the launcher: a terminal of 80 by 24 cells, or as
 ;;; many as the screen has room for in the font that its text is written
-;;; in, and the listener reading from it and writing to it, with a package
+;;; in, and the REPL reading from it and writing to it, with a package
 ;;; of its own to be in. Ctrl-D at its prompt ends it, and so does the close
 ;;; box; either way the window goes with it. A form that fails here stops
-;;; in the debugger (CLARA.LISTENER:*DEBUGGER*), where the console gives it
+;;; in the debugger (CLARA.REPL:*DEBUGGER*), where the console gives it
 ;;; up: somebody is at a window, and what the console is typed at may be a
 ;;; script.
 
@@ -1953,12 +2401,12 @@
          (*standard-input* (terminal-stream terminal))
          (*terminal-io* (terminal-stream terminal))
          (*package* (find-package "COMMON-LISP-USER"))
-         (clara.listener:*debugger* t))
+         (clara.repl:*debugger* t))
     (write-line "ClaraOS: a form is evaluated, Ctrl-C stops it, and Ctrl-D closes the window")
-    ;; A condition that comes all the way out of the listener is said, and
-    ;; the listener goes on.
+    ;; A condition that comes all the way out of the REPL is said, and
+    ;; the REPL goes on.
     (loop
-      (handler-case (return (clara.listener:answer-lines))
+      (handler-case (return (clara.repl:answer-lines))
         (serious-condition (condition)
           (fresh-line)
           (format t "error: ~A~%" condition))))))
@@ -1968,7 +2416,7 @@
 ;;; The debugger of a thread in a window of its own (issue #454)
 ;;;
 ;;; An error that nothing handled in a thread that may have a debugger
-;;; (CLARA.LISTENER::RUN-DEBUGGED) opens a terminal for it, with the name
+;;; (CLARA.REPL::RUN-DEBUGGED) opens a terminal for it, with the name
 ;;; of the thread in its title, and the debugger reads and writes there
 ;;; with the thread's restarts and the one that ends the thread, which is
 ;;; what TOP, Ctrl-D and the close box do. The window goes when the
@@ -1976,7 +2424,7 @@
 ;;; With no window manager, or no window to be had, nothing is done, and
 ;;; the error ends the thread.
 (defun window-debugger (condition)
-  (when (and (clara.windows:running-p) clara.listener::*thread-end*)
+  (when (and (clara.windows:running-p) clara.repl::*thread-end*)
     (let* ((thread (clara:current-thread))
            (font (clara.windows:text-font))
            (screen (clara.draw:screen))
@@ -1994,13 +2442,13 @@
                     (*debug-io* stream) (*query-io* stream) (*terminal-io* stream)
                     (*standard-output* stream) (*standard-input* stream)
                     (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil)
-                    (clara.listener:*debugger* t)
-                    (clara.listener::*top* clara.listener::*thread-end*)
-                    (clara.listener::*level* 0))
+                    (clara.repl:*debugger* t)
+                    (clara.repl::*top* clara.repl::*thread-end*)
+                    (clara.repl::*level* 0))
                (invoke-debugger condition))
           (clara.windows:close-window (terminal-window terminal)))))))
 
-(setq clara.listener::*window-debugger* #'window-debugger)
+(setq clara.repl::*window-debugger* #'window-debugger)
 
 ;;; The applications that come with the system, after the REPL in the
 ;;; launcher's list. Each is a file of its own among the system's, which

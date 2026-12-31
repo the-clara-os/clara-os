@@ -175,7 +175,7 @@ run-%: all
 
 # The Lisp files, loaded under SBCL on top of a machine that lisp/host/
 # makes up, and checked there: what the console sends, draws and reads,
-# and what the listener answers.
+# and what the REPL answers.
 host-test:
 	$(SBCL) --script lisp/host/tests.lisp
 
@@ -439,7 +439,7 @@ ansi: $(ANSI)/clara
 # like the other long sessions: a form that is typed is a tenth of a
 # second there, and there are six hundred of them.) Then the heap when it
 # is full: a machine of 128 MiB (MEM=) in that same world is typed
-# tools/memory.txt. It fills the heap for a handler, for the listener and
+# tools/memory.txt. It fills the heap for a handler, for the REPL and
 # for the debugger, prints seven million digits, and takes an image of the
 # heap. After each the heap has to be as short as it was before, and the
 # image wants its page frames side by side, which they were not on x86_64

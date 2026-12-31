@@ -967,10 +967,10 @@ NIL
       <tr><td><code>~/name/</code></td><td>Calls the function of that name. The function gets the stream, the argument, two values that are true or false, and the parameters. The first value is true if the directive has a colon, and the second is true if it has an at-sign. The directive reads the name in capitals, and in <code>COMMON-LISP-USER</code> unless a package stands before it. Examples: <code>~/pprint-linear/</code>, <code>~/shapes:write-point/</code>.</td></tr>
     </table>
     <p>The last six rows are for <a href="#pretty">the pretty printer</a>. Common Lisp refuses a control string that has one of them between a <code>~&lt;</code> and its <code>~&gt;</code>. It also refuses one of them anywhere beside a <code>~&lt;</code> to <code>~&gt;</code> that has a <code>~:;</code> in it. This <code>format</code> refuses the two cases too.</p>
-    <p><code>~T</code> counts the columns of a line that started in the same call of <code>format</code>. Otherwise it counts from the place where that call started to write. <code>~X</code> and the others write a value that is not an integer as <code>~A</code> writes it, with the integers in it in their own base. For example, <code>(format nil "~X" '(255 ten))</code> is <code>"(FF TEN)"</code>.</p>
+    <p><code>~T</code> counts the columns of the line from where it began, even in an earlier call of <code>format</code> or in other code that wrote to the stream. <code>~X</code> and the others write a value that is not an integer as <code>~A</code> writes it, with the integers in it in their own base. For example, <code>(format nil "~X" '(255 ten))</code> is <code>"(FF TEN)"</code>.</p>
     <p><code>~A</code>, <code>~S</code>, <code>~D</code>, <code>~B</code>, <code>~O</code>, <code>~X</code> and <code>~R</code> ignore a width that is less than zero. For example, <code>(format nil "~VD" -5 42)</code> gives <code>"42"</code>. SBCL rejects that width. The text of an <code>error</code> uses the same pattern, so <code>(error "~D file~:P could not be read" 2)</code> gives the correct text.</p>
     <p>A function can stand in the place of a control string, in <code>format</code> itself and as the argument of <code>~?</code> and <code>~{~}</code>. The function gets the stream and the arguments, and writes to the stream. It gives back the arguments that it did not use. <code>~@?</code> and <code>~{~}</code> continue with those arguments.</p>
-    <p><code>(formatter "~A and ~A")</code> makes such a function of a control string. The function writes the same text that <code>format</code> writes of the string. The function takes the control string apart each time you call it. Thus the function is no faster than the string. Also, a mistake in the string is an error when you call the function. A <code>~T</code> in the string counts its columns from the place where the function started to write.</p>
+    <p><code>(formatter "~A and ~A")</code> makes such a function of a control string. The function writes the same text that <code>format</code> writes of the string. The function takes the control string apart each time you call it. Thus the function is no faster than the string. Also, a mistake in the string is an error when you call the function. A <code>~T</code> in the string counts the columns of the line the same way, from where it began.</p>
     <p>Such a function can also stand for the text of a condition. <code>error</code>, <code>warn</code>, <code>cerror</code>, <code>signal</code>, <code>break</code> and <code>assert</code> take one where they take a control string.</p>
 
     <h3 id="questions">Questions</h3>
@@ -995,6 +995,7 @@ Rating: <kbd class="answer">8 or so</kbd>
 8</pre>
     <p><code>y-or-n-p</code> asks a question and waits for a line. A line that starts with a <code>y</code> gives <code>T</code>, and a line that starts with an <code>n</code> gives <code>NIL</code>. The letter can be a capital or a small letter. For any other line, the function tells you what to type, and asks the question again. The question is a control string of <code>format</code> with its arguments. After the question, the function writes the form of an answer.</p>
     <p><code>yes-or-no-p</code> is for a question that one key must not answer. It wants the word, <code>yes</code> or <code>no</code>. With no question at all, each of the two functions writes the form of an answer and waits.</p>
+    <p>Before it asks, <code>yes-or-no-p</code> plays one short tone on a machine with a <a href="#sound">sound card</a>, to ask for your attention. <code>y-or-n-p</code> plays none. A machine without a card asks in the same way and stays silent. The tone is the one that <code>clara.sound:beep</code> plays: the sound code hands the function over when it loads, as it hands over the pretty-printer and <code>format</code>.</p>
     <p>The two functions ask on <code>*query-io*</code>. This stream stands for <code>*terminal-io*</code>, the stream of the terminal where you typed the form. At this prompt, that terminal is the console. In a REPL <a href="#windows">window</a>, it is that window.</p>
     <p>The stream stays the terminal when <code>*standard-output*</code> and <code>*standard-input*</code> lead somewhere else, into a string or a file. So a program writes its questions for the person at the terminal to <code>*query-io*</code>. It reads the answer from the same stream with <code>read-line</code>, as <code>prompt-read</code> does above.</p>
     <p>The answer to <code>y-or-n-p</code> and <code>yes-or-no-p</code> is a line that you type after the question. When they ask, they forget what a form left unread of an earlier line. At the end of the input, <kbd>Ctrl-D</kbd> at the keyboard, a question is an error like any <code>read-line</code>. <kbd>Ctrl-C</kbd> gives the question up.</p>
@@ -1343,14 +1344,14 @@ EMPTY-TANK
 error: empty since noon
 &gt; (handler-case (error 'empty-tank :since "noon")
     (error (c) (list (princ-to-string c) c)))
-("empty since noon" #&lt;EMPTY-TANK "empty since noon"&gt;)
+("empty since noon" #&lt;EMPTY-TANK :SINCE "noon"&gt;)
 &gt; (define-condition bone-dry (empty-tank) () (:report "not a drop left"))
 BONE-DRY
 &gt; (error 'bone-dry :since "noon")
 error: not a drop left</pre>
     <p>A type of condition can give its conditions a text in its own words. <code>(:report ...)</code> in <code>define-condition</code> is a string, or a function of the condition and a stream that writes the words. The function can be a <code>lambda</code> form or a name. The types below use the same report, until a type has a report of its own.</p>
     <p><code>(:default-initargs :left 0)</code> gives a key a value for when <code>make-condition</code>, <code>error</code> or <code>signal</code> does not get the key. The system evaluates the form each time, and a type below can give another value.</p>
-    <p>The report is what an error shows at the prompt, and what <code>~A</code> and <code>princ</code> write. It is also the text in quotes after the type when <code>~S</code> writes the condition. The system makes the words when it makes the condition.</p>
+    <p>The report is what an error shows at the prompt, and what <code>~A</code> and <code>princ</code> write. A report that is a string is also the text in quotes after the type when <code>~S</code> writes the condition. A report that is a function runs when the system writes the condition with <code>~A</code> or <code>princ</code>. <code>~S</code> does not call the function. It writes the type and the slots, as in the answer above.</p>
     <p>A slot of a condition can have a <code>:reader</code>, a <code>:writer</code> and an <code>:accessor</code>, as <a href="#classes">a slot of a class</a> can. It can have more than one <code>:initarg</code>. The first keyword of a call that is one of them fills the slot.</p>
     <p><code>make-condition</code> takes the name of a type or its class. It also takes an <code>or</code> of types of condition, and makes a condition of the first type. For an <code>and</code> of them, it makes a condition of the type that is below the others. Sometimes no type is below the others, as in <code>(and simple-error type-error)</code>. Then the system makes a type below each of them, with a name in no package. Any other list is a <code>type-error</code>.</p>
     <p>Each reader, writer and accessor is a method of a generic function, for the conditions of that type. Thus a class and a type of condition can have a reader of one name. You can also write your own methods for that name. <code>define-condition</code> refuses a name that has an ordinary function, as <code>defclass</code> does, and then changes nothing. The readers of the conditions that the language defines are ordinary functions: <code>type-error-datum</code> is one.</p>
@@ -1417,12 +1418,12 @@ break: at NOON</pre>
 
     <h3 id="debugger">The debugger</h3>
     <p>A form that fails in a REPL <a href="#windows">window</a> is not given up. It stops where it failed, in the debugger. The debugger follows the model of SBCL. It says what happened, and lists the restarts in force there, the innermost first. It shows the call where the error happened, and waits for a line.</p>
-    <p>The prompt of the console gives a form up, as above. Thus a script that types at the console is never left to wait. <code>(setq clara.listener:*debugger* t)</code> makes the console stop in the debugger as well, and <code>nil</code> makes it give up again.</p>
-<pre class="session">&gt; (setq clara.listener:*debugger* t)
+    <p>The prompt of the console gives a form up, as above. Thus a script that types at the console is never left to wait. <code>(setq clara.repl:*debugger* t)</code> makes the console stop in the debugger as well, and <code>nil</code> makes it give up again.</p>
+<pre class="session">&gt; (setq clara.repl:*debugger* t)
 T
 &gt; (tank 3)
 
-debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "REPL"&gt;:
  only 3 litres
 
 Type HELP for debugger help.
@@ -1437,7 +1438,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 60
 &gt; (let ((*depth* 3)) (list (tank (depth)) 'litres))
 
-debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "REPL"&gt;:
  only 3 litres
 
 Type HELP for debugger help.
@@ -1452,7 +1453,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (3 3)
 0] <kbd class="answer">(car *depth*)</kbd>
 
-debugger invoked on a TYPE-ERROR in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a TYPE-ERROR in thread #&lt;THREAD "REPL"&gt;:
  CAR wants a list, and 3 is not one
 
 Type HELP for debugger help.
@@ -1484,19 +1485,19 @@ restarts (invokable by number or by possibly-abbreviated name):
       <tr><td><code>restart-frame</code></td><td>leaves the current call, and calls its function again with the same arguments.</td></tr>
       <tr><td><code>step</code></td><td>goes on to the next call, and into a function that the current call makes. It needs a restart to go on from, which <kbd>Ctrl-C</kbd> and <code>break</code> leave and an error does not.</td></tr>
       <tr><td><code>next</code></td><td>goes on to the next step point of the current call, over the calls that it makes.</td></tr>
-      <tr><td><code>out</code></td><td>goes on until the current call returns, and stops in the call that it returned to.</td></tr>
+      <tr><td><code>out</code></td><td>goes on until the current call returns, and stops in the call that it returned to. It shows the values that the call returned, unless the call ran as code for the processor.</td></tr>
       <tr><td><code>toplevel</code>, <code>top</code></td><td>gives up the form that you typed at the prompt, from any depth. <kbd>Ctrl-D</kbd> does the same.</td></tr>
       <tr><td><code>help</code>, <code>?</code></td><td>says what you can type.</td></tr>
       <tr><td>Any other form</td><td>goes to the evaluator, and the debugger prints its values, as at the prompt. The form sees the variables of the current call by their names. It cannot set a variable that a function inside the call can keep a copy of, and the debugger says so.</td></tr>
     </table>
     <p>The program did not leave the form that failed. What the form bound is still bound, so <code>*depth*</code> is 3 for a form that you type there. Such a form can also invoke the restarts that the failed form offered, with the values that they take: <code>(use-value 12)</code>.</p>
-    <p><code>step</code>, <code>next</code> and <code>out</code> walk the program from the point where it stopped. A step point is a call of a function and a jump backwards, so the program stops between the calls, not at every form. <code>step</code> stops at the next one, into a call; <code>next</code> stops at the next one of the current call, over its calls; <code>out</code> runs the current call to its end and stops in its caller. Each one needs a way to go on, so you can step from <kbd>Ctrl-C</kbd> and <code>break</code> but not from an error that offers no <code>continue</code>. At each stop the debugger comes back, and you step again or go on.</p>
+    <p><code>step</code>, <code>next</code> and <code>out</code> walk the program from the point where it stopped. A step point is a call of a function and a jump backwards, so the program stops between the calls, not at every form. <code>step</code> stops at the next one, into a call; <code>next</code> stops at the next one of the current call, over its calls; <code>out</code> runs the current call to its end and stops in its caller. There it shows the values that the call returned, when the call ran on the machine. It shows none when the compiler had turned the call into code for the processor. Each one needs a way to go on, so you can step from <kbd>Ctrl-C</kbd> and <code>break</code> but not from an error that offers no <code>continue</code>. At each stop the debugger comes back, and you step again or go on.</p>
     <p>A form that fails in its turn stops in a debugger of its own, one level deeper. The prompt shows that level in brackets. The first restart of that debugger goes back to the debugger before. The system <a href="#defined">writes down</a> what a form defines there, as it does for a definition at the prompt. You can give up a line with <kbd>Ctrl-C</kbd>. In a window, you edit the line, and it <a href="#history">comes back</a> as a line of the prompt does.</p>
     <p>You can shorten a name to any start of it that no other name starts with. For example, <code>c</code> is enough for <code>continue</code> below. <code>t</code> could be <code>toplevel</code> or <code>top</code>, so the debugger says that and does nothing. A command comes before a restart that has its name, and that restart still has its number.</p>
     <p>A number or a symbol that is none of these is a form like any other. So, to ask for a variable whose name is one of these or the start of one, put it inside a form: <code>(progn a)</code>.</p>
 <pre class="session">&gt; (list (break "at ~A" 'noon) 'on)
 
-debugger invoked on a SIMPLE-CONDITION in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a SIMPLE-CONDITION in thread #&lt;THREAD "REPL"&gt;:
  at NOON
 
 Type HELP for debugger help.
@@ -1510,7 +1511,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (NIL ON)
 &gt; (let ((speed 'fast)) (check-type speed integer) speed)
 
-debugger invoked on a SIMPLE-TYPE-ERROR in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a SIMPLE-TYPE-ERROR in thread #&lt;THREAD "REPL"&gt;:
  the value of SPEED is FAST, which is not of the type INTEGER
 
 Type HELP for debugger help.
@@ -1529,7 +1530,7 @@ Type a form to be evaluated: <kbd class="answer">(* 9 10)</kbd>
 REFILL
 &gt; (refill "main")
 
-debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a SIMPLE-ERROR in thread #&lt;THREAD "REPL"&gt;:
  only 3 litres
 
 Type HELP for debugger help.
@@ -1541,15 +1542,15 @@ restarts (invokable by number or by possibly-abbreviated name):
 
 (TANK 3)
 0] <kbd class="answer">backtrace</kbd>
-Backtrace for: #&lt;THREAD "listener"&gt;
+Backtrace for: #&lt;THREAD "REPL"&gt;
 0: (TANK 3)
 1: (REFILL "main")
 2: ((LAMBDA NIL))
 3: (CLARA.COMPILER:EVALUATE (REFILL "main"))
-4: (CLARA.LISTENER:ANSWER (REFILL "main"))
-5: (CLARA.LISTENER:READ-AND-ANSWER "(refill \"main\") " (NIL))
-6: (CLARA.LISTENER:ANSWER-LINES)
-7: (CLARA.LISTENER:RUN)
+4: (CLARA.REPL:ANSWER (REFILL "main"))
+5: (CLARA.REPL:READ-AND-ANSWER "(refill \"main\") " (NIL))
+6: (CLARA.REPL:ANSWER-LINES)
+7: (CLARA.REPL:RUN)
 0] <kbd class="answer">down</kbd>
 (REFILL "main")
 1] <kbd class="answer">l</kbd>
@@ -1561,7 +1562,7 @@ LITRES = 3
 (TANK 3)
 0] <kbd class="answer">1</kbd>
 ("main" 60)
-&gt; (setq clara.listener:*debugger* nil)
+&gt; (setq clara.repl:*debugger* nil)
 NIL</pre>
     <p>The form that you typed is the third call. The prompt makes it a function that takes nothing, <code>(lambda nil)</code>, and calls it. Under it are the calls of the prompt itself. A function without a name shows as it is written, like that one. A call of a <a href="#objects">generic function</a> takes several lines, and the line of the method is the innermost.</p>
     <p>A function of the system that is written in C is not a call here. <code>error</code>, <code>car</code> and <code>+</code> are not in the list. The innermost call is the Lisp function that called one of them. That function can belong to the system too. After the <code>check-type</code> above, it is the function that says what is wrong with a type.</p>
@@ -1569,13 +1570,13 @@ NIL</pre>
     <p>A form that you type sees the variables of the current call by their names. After <code>down</code> above, <code>litres</code> is the variable of <code>refill</code>. The form can read it, and <code>setq</code> can set it. <code>l</code> lists the variables of the current call with their values. A variable that has no value yet says so. The form still sees what the failed form bound, as before.</p>
     <p>A function can have two variables of one name, one inside the other. The form then sees the inner one. A special variable keeps its current value, whichever call you look at.</p>
     <p>You can also leave the current call, and the program goes on from there:</p>
-<pre class="session">&gt; (setq clara.listener:*debugger* t)
+<pre class="session">&gt; (setq clara.repl:*debugger* t)
 T
 &gt; (defun share (total people) (/ total people))
 SHARE
 &gt; (list (share 12 0) (share 12 4))
 
-debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "REPL"&gt;:
  division by zero
 
 Type HELP for debugger help.
@@ -1588,7 +1589,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (24 3)
 &gt; (list (share 12 0) 'each)
 
-debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "listener"&gt;:
+debugger invoked on a DIVISION-BY-ZERO in thread #&lt;THREAD "REPL"&gt;:
  division by zero
 
 Type HELP for debugger help.
@@ -1601,14 +1602,14 @@ restarts (invokable by number or by possibly-abbreviated name):
 SHARE
 0] <kbd class="answer">restart-frame</kbd>
 (12 EACH)
-&gt; (setq clara.listener:*debugger* nil)
+&gt; (setq clara.repl:*debugger* nil)
 NIL</pre>
     <p><code>return (* 12 2)</code> leaves the call <code>(SHARE 12 0)</code>, and the call returns 24. The form after <code>return</code> sees the variables of the call, as any other form does. <code>restart-frame</code> calls the function again with the arguments that the call shows. If you changed the definition of the name meanwhile, as above, the new definition runs.</p>
     <p>On the way out of the call, the system undoes what the calls inside it did, as for each exit. It runs the cleanups of <code>unwind-protect</code>, and the bindings of special variables end. The debugger cannot leave a call of the prompt itself, such as the outermost call. It says so and does nothing.</p>
     <p>A call shows the parameters that its caller passed, as the caller wrote the call. Nobody passed <code>:litres</code> above, so <code>(REFILL "main")</code> leaves it out. An <code>&amp;optional</code> parameter that took its default stays out too. A parameter shows what it holds now, because nothing keeps the values that a function got. If the function set a parameter after the call started, the parameter shows the new value. So does a parameter that a function inside the call sets.</p>
     <p>The elements of a <code>&amp;rest</code> list show as the call passed them. A line ends after 160 characters, with three dots, whatever an argument holds. <code>(clara:backtrace)</code> gives the list to a program, with the asking call first. Each call is a list of the function and those values.</p>
-    <p>When a form fails, the system decides if the form stops there. <code>clara.listener:*debugger*</code> is true in a REPL window and <code>nil</code> at the console. A form can bind it around the forms that it calls. A value that you give the console with <code>setq</code> stays with a <a href="#image">world that you save</a>.</p>
-    <p>An error, <code>break</code>, <code>invoke-debugger</code> and <kbd>Ctrl-C</kbd> stop there. After <kbd>Ctrl-C</kbd>, you can look at the calls and the variables of the form. The restart <code>continue</code> lets the form go on from where it stopped, and <code>abort</code> or <code>top</code> gives it up. In a long sum of two integers, the form cannot go on, and the debugger offers only <code>abort</code>. For a full stack and a full heap, the system reports the problem and gives the form up. It does this in a window as at the console.</p>
+    <p>When a form fails, the system decides if the form stops there. <code>clara.repl:*debugger*</code> is true in a REPL window and <code>nil</code> at the console. A form can bind it around the forms that it calls. A value that you give the console with <code>setq</code> stays with a <a href="#image">world that you save</a>.</p>
+    <p>An error, <code>break</code>, <code>invoke-debugger</code> and <kbd>Ctrl-C</kbd> stop there. After <kbd>Ctrl-C</kbd>, you can look at the calls and the variables of the form. The restart <code>continue</code> lets the form go on from where it stopped, and <code>abort</code> or <code>top</code> gives it up. In a long product or division, or the reading or printing of a long integer, <code>continue</code> goes on from the row where <kbd>Ctrl-C</kbd> stopped it. For a full stack and a full heap, the system reports the problem and gives the form up. It does this in a window as at the console.</p>
     <p>A thread that is not at a prompt can have a debugger too. That is a thread that a form at the prompt makes while the debugger is on, and the thread of an application or of a command of the launcher. When the window manager runs, an error that nothing handles there opens a window of its own, <code>Debugger: </code> and the name of the thread. The thread waits in it with its restarts. One more restart, <code>End the thread.</code>, lets the error <a href="#threads">end the thread</a>, as it does without the window manager. <code>top</code> and <kbd>Ctrl-D</kbd> do the same. The close box of the window stops the thread. A thread of the system, such as a driver or the clock, never stops in the debugger.</p>
 
     <h3 id="trace">Trace</h3>
@@ -1646,9 +1647,9 @@ inspect&gt; s 1 (* 6 7)
  1: Y  42
 inspect&gt; q
 </code></pre>
-    <p><code>(inspect object)</code> is a <code>describe</code> that asks questions. It says what the object is and numbers its parts. The parts are the elements of a list or a vector, and the slots of a structure or an instance. They are also the entries of a hash table, and what a symbol has.</p>
+    <p><code>(inspect object)</code> is a <code>describe</code> that asks questions. It says what the object is and numbers its parts. The parts are the elements of a list or a vector, and the slots of a structure or an instance. They are also the entries of a hash table, and what a symbol has. The parts of an array of several dimensions are its elements in row-major order, each with its subscripts as the name, as in <code>(1 0)</code>.</p>
     <p>A number looks at that part. <code>u</code> goes back to the object that holds the part. <code>s</code> with a number and a form puts the value of the form in the place of that part. <code>q</code> ends the inspection.</p>
-    <p><code>(dribble "/talk.txt")</code> starts a record of the prompt. Each line that you type and all that the prompt prints also go into the file, after its current contents. <code>(dribble)</code> ends the record. The prompt of a window keeps its own record. The debugger and a warning write their lines to the terminal by another path, so these lines are not in the file.</p>
+    <p><code>(dribble "/talk.txt")</code> starts a record of the prompt. Each line that you type and all that the prompt prints also go into the file, after its current contents. <code>(dribble)</code> ends the record. The prompt of a window keeps its own record. A warning, which goes to <code>*error-output*</code>, is in the file too while the record is open. The debugger writes its lines to the terminal by another path, so those lines are not in the file.</p>
     <p><code>(ed)</code> opens Emma, the editor, and <code>(ed "/notes.txt")</code> opens Emma with that file. The prompt comes back at once. Emma has a window and a thread of its own, and <code>ed</code> answers with the thread.</p>
     <h3 id="sharp">The <code>#</code> syntax</h3>
 <pre class="session">&gt; (list #b101 #o17 #xFF #3r201 #36rClara)
@@ -1911,7 +1912,7 @@ five six"
     <h3 id="differs">Limits of the language</h3>
     <p>When the system refuses something, it signals an error that says so. The system never silently takes one thing for another, so a program does not mean one thing here and another thing elsewhere.</p>
     <ul>
-      <li>The system refuses <code>(ed 'name)</code>. Nothing keeps the text that defined a function, so <code>ed</code> opens only files. <code>inspect</code> shows no parts of an array of several dimensions.</li>
+      <li>The system refuses <code>(ed 'name)</code>. Nothing keeps the text that defined a function, so <code>ed</code> opens only files.</li>
       <li>The numbers are integers of any length, ratios of two integers, single and double floats, and complex numbers of two of those. For floats, the system has the four arithmetic operations, the comparisons, <code>float</code>, <code>floatp</code> and <code>abs</code>. It has <code>floor</code>, <code>ceiling</code>, <code>truncate</code> and <code>round</code>, with their four that give a float, and <code>mod</code> and <code>rem</code>. It has the seven functions that take a float apart, and <code>sqrt</code>, <code>isqrt</code>, <code>exp</code>, <code>log</code> and <code>expt</code>. It has <code>sin</code>, <code>cos</code>, <code>tan</code>, the three that give an angle, the six hyperbolic functions, <code>pi</code> and <code>random</code>.
         The reader takes an integer, a ratio, a float or a name of any number of characters. It gives the float that is nearest to the number of all its digits.
         The system does a sum of two integers in one go. If each integer has a million digits, a product takes seconds. To write the digits of such a number takes most of a minute. Ctrl-C stops such a sum, at the prompt of the console and in a <a href="#windows">window</a>. The sum cannot go on after that. The other threads run during the sum. The window manager is one of them. The system frees no memory until the sum stops, and a thread that makes many objects waits for the sum.</li>
@@ -2032,20 +2033,20 @@ error: the class KAYAK cannot be used yet: VESSEL, a class above it, is not defi
     (when (&gt; amount (balance account))
       (error "~A has only ~D" (owner account) (balance account)))
     (decf (balance account) amount))
-#&lt;STANDARD-METHOD WITHDRAW (ACCOUNT T)&gt;
+#&lt;STANDARD-METHOD WITHDRAW (ACCOUNT T) {...}&gt;
 &gt; (withdraw *account* 50)
 300
 &gt; (withdraw *account* 1000)
 error: Clara has only 300
 &gt; (defmethod withdraw :before ((account savings) amount)
     (when (&gt; amount 500) (error "no more than 500 at a time comes out of savings")))
-#&lt;STANDARD-METHOD WITHDRAW :BEFORE (SAVINGS T)&gt;
+#&lt;STANDARD-METHOD WITHDRAW :BEFORE (SAVINGS T) {...}&gt;
 &gt; (withdraw *savings* 600)
 error: no more than 500 at a time comes out of savings
 &gt; (withdraw *savings* 100)
 900
 &gt; (defmethod withdraw :around ((account account) (amount (eql 0))) 'nothing-to-do)
-#&lt;STANDARD-METHOD WITHDRAW :AROUND (ACCOUNT (EQL 0))&gt;
+#&lt;STANDARD-METHOD WITHDRAW :AROUND (ACCOUNT (EQL 0)) {...}&gt;
 &gt; (withdraw *savings* 0)
 NOTHING-TO-DO
 &gt; (defgeneric describe-account (account)
@@ -2085,7 +2086,7 @@ NOTHING-TO-DO
     <p>If a call has <code>:allow-other-keys</code> two times, the first one counts. This is true for each keyword, and for an ordinary function too. <code>(function-keywords method)</code> gives the keywords that a method names. Its second value tells if the method says <code>&amp;allow-other-keys</code>.</p>
 <pre class="session">&gt; (defmethod statement ((account account) &amp;key heading)
     (list heading (owner account) (balance account)))
-#&lt;STANDARD-METHOD STATEMENT (ACCOUNT)&gt;
+#&lt;STANDARD-METHOD STATEMENT (ACCOUNT) {...}&gt;
 &gt; (statement *account* :heading "March")
 ("March" "Clara" 300)
 &gt; (statement *account* :heding "March")
@@ -2094,7 +2095,7 @@ error: STATEMENT does not take the keyword argument :HEDING for these arguments
     (if rate-too
         (append (call-next-method) (list (rate account)))
         (call-next-method)))
-#&lt;STANDARD-METHOD STATEMENT :AROUND (SAVINGS)&gt;
+#&lt;STANDARD-METHOD STATEMENT :AROUND (SAVINGS) {...}&gt;
 &gt; (statement *savings* :heading "March" :rate-too t)
 ("March" "Julio" 900 2)
 &gt; (statement *account* :rate-too t)
@@ -2122,7 +2123,7 @@ error: SIZE has no method for the arguments (#\a)</pre>
 &gt; (list (funcall *double* 21) (eq *double* #'double) (functionp *double*))
 (42 T T)
 &gt; (defmethod double ((thing string)) (concatenate 'string thing thing))
-#&lt;STANDARD-METHOD DOUBLE (STRING)&gt;
+#&lt;STANDARD-METHOD DOUBLE (STRING) {...}&gt;
 &gt; (list *double* (mapcar *double* '(1 "ab")))
 (#&lt;STANDARD-GENERIC-FUNCTION DOUBLE (2)&gt; (2 "abab"))
 &gt; (list #'withdraw (class-name (class-of #'withdraw)))
@@ -2161,7 +2162,7 @@ error: EXTENT is an ordinary function or a macro: FMAKUNBOUND takes it away firs
 &gt; (list (extent 3) (fmakunbound 'extent) (fboundp 'extent))
 (9 EXTENT NIL)
 &gt; (defmethod extent ((thing string)) (length thing))
-#&lt;STANDARD-METHOD EXTENT (STRING)&gt;
+#&lt;STANDARD-METHOD EXTENT (STRING) {...}&gt;
 &gt; (extent "four")
 4
 &gt; (fmakunbound 'car)
@@ -2171,9 +2172,9 @@ error: CAR is a function of the system's, and cannot be taken away</pre>
 <pre class="session">&gt; (defgeneric total (thing) (:method-combination +))
 #&lt;STANDARD-GENERIC-FUNCTION TOTAL (0)&gt;
 &gt; (defmethod total + ((n integer)) n)
-#&lt;STANDARD-METHOD TOTAL + (INTEGER)&gt;
+#&lt;STANDARD-METHOD TOTAL + (INTEGER) {...}&gt;
 &gt; (defmethod total + ((n number)) 100)
-#&lt;STANDARD-METHOD TOTAL + (NUMBER)&gt;
+#&lt;STANDARD-METHOD TOTAL + (NUMBER) {...}&gt;
 &gt; (total 5)
 105
 &gt; (defgeneric kinds (thing) (:method-combination list :most-specific-last)
@@ -2251,10 +2252,10 @@ INTEGER-SECOND</pre>
 #&lt;STANDARD-CLASS AUDITED&gt;
 &gt; (defmethod initialize-instance :after ((account audited) &amp;key)
     (push (list 'opened (balance account)) (entries account)))
-#&lt;STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (AUDITED)&gt;
+#&lt;STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (AUDITED) {...}&gt;
 &gt; (defmethod withdraw :after ((account audited) amount)
     (push (list 'withdrew amount) (entries account)))
-#&lt;STANDARD-METHOD WITHDRAW :AFTER (AUDITED T)&gt;
+#&lt;STANDARD-METHOD WITHDRAW :AFTER (AUDITED T) {...}&gt;
 &gt; (let ((account (make-instance 'audited :owner "Gray" :balance 10)))
     (withdraw account 4)
     (entries account))
@@ -2267,7 +2268,7 @@ INTEGER-SECOND</pre>
 <pre class="session">&gt; (defmethod print-object ((account account) stream)
     (print-unreadable-object (account stream :type t)
       (format stream "~A ~D" (owner account) (balance account))))
-#&lt;STANDARD-METHOD PRINT-OBJECT (ACCOUNT T)&gt;
+#&lt;STANDARD-METHOD PRINT-OBJECT (ACCOUNT T) {...}&gt;
 &gt; (list *account* *savings*)
 (#&lt;ACCOUNT Clara 300&gt; #&lt;SAVINGS Julio 900&gt;)
 &gt; (format nil "~A is its owner's" *account*)
@@ -2276,23 +2277,24 @@ INTEGER-SECOND</pre>
 COIN
 &gt; (defmethod print-object ((coin coin) stream) (format stream "a coin of ~D"
   (coin-value coin)))
-#&lt;STANDARD-METHOD PRINT-OBJECT (COIN T)&gt;
+#&lt;STANDARD-METHOD PRINT-OBJECT (COIN T) {...}&gt;
 &gt; (list (make-coin :value 5) (make-point :x 1))
 (a coin of 5 #S(POINT :X 1 :Y 0))
 &gt; (defmethod print-object ((account audited) stream)
     (print-unreadable-object (account stream :type t :identity t)
       (format stream "~A" (owner account))))
-#&lt;STANDARD-METHOD PRINT-OBJECT (AUDITED T)&gt;
+#&lt;STANDARD-METHOD PRINT-OBJECT (AUDITED T) {...}&gt;
 &gt; (list (make-instance 'audited :owner "Gray") (make-instance 'audited :owner
   "Gray"))
 (#&lt;AUDITED Gray {4000003AD318}&gt; #&lt;AUDITED Gray {4000003AD728}&gt;)</pre>
     <p>The printer writes an instance as its class and its address between <code>#&lt;</code> and <code>&gt;</code>. These signs say that you cannot read the instance back from the text. The address is where the instance lies in memory, a number in hexadecimal between braces.</p>
     <p>No two objects have the same address. An object keeps its address for as long as it exists, also in a world that you <a href="#image">save</a> and that comes back. The address tells one instance from another that looks the same. On your machine it is a different number than on this page.</p>
+    <p><code>(clara:object-at address)</code> gives the object that lies at an address back. It walks the heap from the first object, so it follows no number on trust: a number that names no object is refused. An address keeps nothing alive. An object that only the text of an error named is gone at the next collection, and its memory is another object's by then. So a number that gave one object can give another later, or nothing at all.</p>
     <p>A method of <code>print-object</code> for the class of an instance writes the instance as you like. It does so wherever the instance is written: at the prompt, by <code>format</code>, inside a list. The method gets the object and a stream.</p>
     <p><code>print-unreadable-object</code> writes the <code>#&lt;</code> and the <code>&gt;</code> around the output of its body. If <code>:type</code> says so, it writes the name of the class first. If <code>:identity</code> says so, it writes the address last. It takes any object. An integer or a character has no place in memory, and gets no address. The same is true for the structures of a type that you write such a method for.</p>
 <pre class="session">&gt; (defmethod print-object ((c low-fuel) stream)
     (format stream "#&lt;LOW-FUEL with ~D left&gt;" (fuel-left c)))
-#&lt;STANDARD-METHOD PRINT-OBJECT (LOW-FUEL T)&gt;
+#&lt;STANDARD-METHOD PRINT-OBJECT (LOW-FUEL T) {...}&gt;
 &gt; (list (make-condition 'low-fuel :left 3)
         (princ-to-string (make-condition 'low-fuel :left 2)))
 (#&lt;LOW-FUEL with 3 left&gt; "#&lt;LOW-FUEL with 2 left&gt;")
@@ -2333,7 +2335,7 @@ error: #&lt;LOW-FUEL with 1 left&gt;</pre>
     (when (member 'owed added)
       (setf (slot-value loan 'owed)
             (- (getf held 'amount) (getf held 'paid)))))
-#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (LOAN T T T)&gt;
+#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (LOAN T T T) {...}&gt;
 &gt; (defclass loan () ((owed :initform 0 :accessor owed)))
 #&lt;STANDARD-CLASS LOAN&gt;
 &gt; (owed *loan*)
@@ -2372,7 +2374,7 @@ error: no more than 500 at a time comes out of savings
       ((old account) (new closed) &amp;key)
     (setf (slot-value new 'paid-out) (balance old)
           (balance new) 0))
-#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT CLOSED)&gt;
+#&lt;STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT CLOSED) {...}&gt;
 &gt; (change-class *gift* 'closed :reson 'moved)
 error: an instance of ACCOUNT cannot be given the class CLOSED with :RESON: no slot is filled by it, and no method takes it
 &gt; *gift*
@@ -2442,11 +2444,11 @@ error: URN is not a class</pre>
 #&lt;STANDARD-CLASS TALLIED&gt;
 &gt; (defmethod clara.mop:validate-superclass ((class tallied) (above standard-class))
   t)
-#&lt;STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS)&gt;
+#&lt;STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS) {...}&gt;
 &gt; (defmethod make-instance :after ((class tallied) &amp;rest initargs)
     (declare (ignore initargs))
     (incf (made class)))
-#&lt;STANDARD-METHOD MAKE-INSTANCE :AFTER (TALLIED)&gt;
+#&lt;STANDARD-METHOD MAKE-INSTANCE :AFTER (TALLIED) {...}&gt;
 &gt; (defclass ticket () ((seat :initarg :seat :reader seat)) (:metaclass tallied))
 #&lt;TALLIED TICKET&gt;
 &gt; (list (seat (make-instance 'ticket :seat 12)) (seat (make-instance 'ticket :seat
@@ -2457,7 +2459,7 @@ error: URN is not a class</pre>
     (if (eq (clara.mop:slot-definition-name slot) 'seat)
         (list 'seat (call-next-method))
         (call-next-method)))
-#&lt;STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS :AROUND (TALLIED T T)&gt;
+#&lt;STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS :AROUND (TALLIED T T) {...}&gt;
 &gt; (seat (make-instance 'ticket :seat 14))
 (SEAT 14)
 &gt; (let ((class (make-instance 'standard-class :name 'stub
@@ -2489,9 +2491,9 @@ error: VOUCHER, a class of STANDARD-CLASS, cannot be defined as a kind of TICKET
 <pre class="session">&gt; (defgeneric toll (vehicle))
 #&lt;STANDARD-GENERIC-FUNCTION TOLL (0)&gt;
 &gt; (defmethod toll ((axles integer)) (* 3 axles))
-#&lt;STANDARD-METHOD TOLL (INTEGER)&gt;
+#&lt;STANDARD-METHOD TOLL (INTEGER) {...}&gt;
 &gt; (defmethod toll ((plate string)) 'a-mistake)
-#&lt;STANDARD-METHOD TOLL (STRING)&gt;
+#&lt;STANDARD-METHOD TOLL (STRING) {...}&gt;
 &gt; (remove-method #'toll (find-method #'toll nil (list (find-class 'string))))
 #&lt;STANDARD-GENERIC-FUNCTION TOLL (1)&gt;
 &gt; (toll "x")
@@ -2502,7 +2504,7 @@ NIL
   "What a ride costs.")
 #&lt;STANDARD-GENERIC-FUNCTION FARE (0)&gt;
 &gt; (add-method #'fare (find-method #'toll nil '(integer)))
-error: #&lt;STANDARD-METHOD TOLL (INTEGER)&gt; is a method of TOLL: REMOVE-METHOD takes it out of there first
+error: #&lt;STANDARD-METHOD TOLL (INTEGER) {...}&gt; is a method of TOLL: REMOVE-METHOD takes it out of there first
 &gt; (let ((method (find-method #'toll nil '(integer))))
     (remove-method #'toll method)
     (add-method #'fare method))
@@ -2529,7 +2531,7 @@ error: #&lt;STANDARD-METHOD TOLL (INTEGER)&gt; is a method of TOLL: REMOVE-METHO
 #&lt;STANDARD-GENERIC-FUNCTION POSTAGE (0)&gt;
 &gt; (defmethod postage ((thing parcel)) "A cent for every ten grams." (ceiling (weight
   thing) 10))
-#&lt;STANDARD-METHOD POSTAGE (PARCEL)&gt;
+#&lt;STANDARD-METHOD POSTAGE (PARCEL) {...}&gt;
 &gt; (list (documentation 'parcel 'type) (documentation 'postage 'function))
 ("Something to deliver." "What it costs to send a thing.")
 &gt; (describe #'postage)
@@ -2561,7 +2563,7 @@ IF is a symbol of the package COMMON-LISP, which exports it.
 It names a special form.
 &gt; (defmethod describe-object ((parcel parcel) stream)
     (format stream "A parcel of ~D grams.~%" (weight parcel)))
-#&lt;STANDARD-METHOD DESCRIBE-OBJECT (PARCEL T)&gt;
+#&lt;STANDARD-METHOD DESCRIBE-OBJECT (PARCEL T) {...}&gt;
 &gt; (describe (make-instance 'parcel :weight 250))
 A parcel of 250 grams.</pre>
     <p>A definition can hold a text that tells what it defines. <code>(documentation object kind)</code> gives that text, or <code>nil</code>. The object can be the thing itself. Then the kind is <code>t</code>.</p>
@@ -2614,7 +2616,7 @@ KIND
 &gt; (list (type-of #\a) (type-of #'car) (type-of 1.5) (type-of *savings*))
 (STANDARD-CHAR COMPILED-FUNCTION SINGLE-FLOAT SAVINGS)
 &gt; (defmethod half ((n fixnum)) (ash n -1))
-#&lt;STANDARD-METHOD HALF (FIXNUM)&gt;
+#&lt;STANDARD-METHOD HALF (FIXNUM) {...}&gt;
 &gt; (list (half 10) (typep 10 'fixnum) (typep 10 'integer))
 (5 T T)
 &gt; (list (class-name (class-of (expt 2 62))) (type-of (expt 2 62)) (typep (expt 2 62)
@@ -2698,7 +2700,7 @@ error: the value of N is 70, which is not a digit
 (FIND-CLASS 'PIN)
 &gt; (defmethod make-load-form ((pin pin) &amp;optional environment)
     (make-load-form-saving-slots pin :environment environment))
-#&lt;STANDARD-METHOD MAKE-LOAD-FORM (PIN)&gt;
+#&lt;STANDARD-METHOD MAKE-LOAD-FORM (PIN) {...}&gt;
 &gt; (let* ((old (make-instance 'pin :x 1 :y 2))
          (forms (multiple-value-list (make-load-form old)))
          (new (eval (first forms))))
@@ -2724,9 +2726,9 @@ error: the value of N is 70, which is not a digit
         A slot is of one kind. There are no classes of slots, and the system refuses a slot option of a program's own. Generic functions and methods are also of one kind. The system refuses <code>:generic-function-class</code> and <code>:method-class</code>. A call does not go through <code>compute-applicable-methods</code>, <code>compute-effective-method</code> or <code>compute-discriminating-function</code>.
         There is no <code>funcallable-standard-class</code>. The system tells nothing when a class or a generic function changes (<code>add-dependent</code>). If you define a class again, it keeps the class that it is an instance of. A class does not know the classes below it, so there is no <code>class-direct-subclasses</code>. Only a class that <code>defclass</code> made can have a class below it. Only an instance of such a class can get another class.</li>
       <li>The system compares the parameters of a method with the parameters of the generic function only by the number of required and optional parameters. So it accepts a method with <code>&amp;key</code> for a generic function that has neither <code>&amp;key</code> nor <code>&amp;rest</code>. It also accepts a method that does not take a keyword that <code>defgeneric</code> names.</li>
-      <li>The system makes the text of a type of condition when it makes the condition, not when it writes the condition. A function of <code>:report</code> gets a condition that says nothing yet. It writes with <a href="#printer">the variables of the printer</a> as the system starts with them.</li>
+      <li>The system calls a function of <code>:report</code> when it writes the condition with <code>~A</code> or <code>princ</code>, not when it makes the condition. An error in the function is an error of that write. <code>~S</code> and <code>prin1</code> write the type and the slots, and call no function. The function writes with <a href="#printer">the variables of the printer</a> as the system starts with them.</li>
       <li>Some classes of the language are not a structure, condition or function, for example <code>integer</code> or <code>cons</code>. The system accepts a method of <code>print-object</code> for such a class, but the printer never calls it.</li>
-      <li>The printer writes only an instance with its address on its own. A function, a thread, a lock and an event also have no text to read back, but the printer writes them without an address. So two functions that have no name look alike.</li>
+      <li>The printer writes the address of an object that no name tells apart: an instance, a function that has no name, a thread, a lock, an event and a method. A function that has a name, a class, a generic function and a package show their name and no address.</li>
       <li><code>typep</code> refuses two kinds of type: a <code>(function ...)</code> that says more than <code>function</code> does, and <code>(values ...)</code>.
         <code>subtypep</code> compares two such <code>(function ...)</code> types as SBCL does. The type of each argument of the first one must be inside the type of the same argument of the second one. The same is true for the values. If one of the two has <code>&amp;rest</code> or <code>&amp;key</code>, <code>subtypep</code> says that it does not know.
         <code>subtypep</code> knows an array by the length of each dimension. For example, <code>(array t (2 3))</code> is inside <code>(array t (2 *))</code>.
@@ -2891,7 +2893,7 @@ NIL</pre>
 &gt; (clara.system:system-file "boot.lisp")
 "/clara/{{version}}-8f3a1c2e/boot.lisp"</code></pre>
 <pre class="session">&gt; (clara.fat:names (clara.system:system-file ""))
-("ares.lisp" "arm64.lisp" "boot.lisp" "BOOTAA64.EFI" "BOOTX64.EFI" "Charter-Bold-Italic.ttf" "Charter-Bold.ttf" "Charter-Italic.ttf" "Charter-Regular.ttf" "clos.lisp" "compiler.lisp" "console.lisp" "disk.lisp" "draw.lisp" "ehci.lisp" "emma.lisp" "fat.lisp" "font.lisp" "format.lisp" "Go-Bold-Italic.ttf" "Go-Bold.ttf" "Go-Italic.ttf" "Go-Mono-Bold-Italic.ttf" "Go-Mono-Bold.ttf" "Go-Mono-Italic.ttf" "Go-Mono.ttf" "Go-Regular.ttf" "hda.lisp" "input.lisp" "jaid.lisp" "listener.lisp" "loop.lisp" "manifest" "names.txt" "native.lisp" "net.lisp" "parker.lisp" "pci.lisp" "pprint.lisp" "random.lisp" "roots.pem" "sara.lisp" "self-test.lisp" "settings.lisp" "sound.lisp" "syntax.lisp" "system.lisp" "terminal.lisp" "tls.lisp" "Twemoji.Mozilla.ttf" "type.lisp" "uhci.lisp" "usb.lisp" "violet.lisp" "virtio.lisp" "windows.lisp" "x86-64.lisp")</pre>
+("ares.lisp" "arm64.lisp" "boot.lisp" "BOOTAA64.EFI" "BOOTX64.EFI" "Charter-Bold-Italic.ttf" "Charter-Bold.ttf" "Charter-Italic.ttf" "Charter-Regular.ttf" "clos.lisp" "compiler.lisp" "console.lisp" "disk.lisp" "draw.lisp" "ehci.lisp" "emma.lisp" "emoji.lisp" "fat.lisp" "font.lisp" "format.lisp" "Go-Bold-Italic.ttf" "Go-Bold.ttf" "Go-Italic.ttf" "Go-Mono-Bold-Italic.ttf" "Go-Mono-Bold.ttf" "Go-Mono-Italic.ttf" "Go-Mono.ttf" "Go-Regular.ttf" "hda.lisp" "input.lisp" "jaid.lisp" "loop.lisp" "manifest" "names.txt" "native.lisp" "net.lisp" "parker.lisp" "pci.lisp" "pprint.lisp" "random.lisp" "repl.lisp" "roots.pem" "sara.lisp" "self-test.lisp" "settings.lisp" "sound.lisp" "syntax.lisp" "system.lisp" "terminal.lisp" "tls.lisp" "Twemoji.Mozilla.ttf" "type.lisp" "uhci.lisp" "usb.lisp" "violet.lisp" "virtio.lisp" "windows.lisp" "x86-64.lisp")</pre>
     <p>Those are the Lisp files of the system:</p>
     <ul>
       <li>the part of the language that is written in Lisp,</li>
@@ -2899,7 +2901,7 @@ NIL</pre>
       <li>the compiler, the console, the drivers, the file system and the window manager,</li>
       <li>the code that knows which <a href="#parentheses">parentheses</a> of a text belong together,</li>
       <li>the code that looks after <a href="#stop">the machine as a whole</a>, and the code that installs <a href="#parker">packages</a>,</li>
-      <li>six files that do not load until you need them, the <a href="#applications">applications</a> <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>settings.lisp</code>, <code>sara.lisp</code> and <code>violet.lisp</code>.</li>
+      <li>seven files that do not load until you need them, the <a href="#applications">applications</a> <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>settings.lisp</code>, <code>sara.lisp</code>, <code>violet.lisp</code> and <code>emoji.lisp</code>.</li>
     </ul>
     <p><code>native.lisp</code> <a href="#processor">translates for the processor</a>. It has a file for each kind of processor, <code>arm64.lisp</code> and <code>x86-64.lisp</code>, and a machine loads the file for its own processor.</p>
     <p>Beside them are a second copy of the kernels, and <code>manifest</code>, the list of the parts of the system. <a href="#upgrade">Another machine reads that list</a> when it takes this system from this disk.</p>
@@ -2907,10 +2909,10 @@ NIL</pre>
     <p>All that is outside <code>/clara</code> and <code>/EFI</code> is yours. No system writes there, except one file in <code>/home</code>.</p>
 
     <h3 id="reading">Read and load a file</h3>
-<pre class="session">&gt; (with-open-file (in (clara.system:system-file "listener.lisp")) (list (read-line
+<pre class="session">&gt; (with-open-file (in (clara.system:system-file "repl.lisp")) (list (read-line
   in) (read-line in)))
-(";;;; listener.lisp: read, evaluate, print" ";;;;")
-&gt; (load (clara.system:system-file "listener.lisp"))
+(";;;; repl.lisp: read, evaluate, print" ";;;;")
+&gt; (load (clara.system:system-file "repl.lisp"))
 T
 &gt; (merge-pathnames "names.txt" "/home/microgpt.lisp")
 #P"/home/names.txt"
@@ -3161,7 +3163,7 @@ NIL
       <li><strong>Other sizes.</strong> The element type can be any type of integers that has a size: <code>(unsigned-byte 16)</code>, <code>(signed-byte 8)</code>, <code>(mod 300)</code>, or an <code>or</code> of such types. That last type is as wide as its widest part: <code>(or (integer 0 1) (integer 100 200))</code> makes a stream of <code>(unsigned-byte 8)</code>. An integer takes one, two, four or eight bytes of the file, the lowest byte first. <code>stream-element-type</code> tells which size the stream took. <code>write-byte</code> refuses an integer that does not fit.</li>
       <li><strong>The position of a stream.</strong> <code>file-position</code> tells how many bytes of the file come before the next byte. For a stream of longer integers, it counts those integers. With a second argument, it moves the stream to <code>:start</code>, <code>:end</code> or a position. <code>file-length</code> tells the length of the file, with the same count. A stream that you write to counts what you wrote so far. If you move it back, it writes over the bytes that are there.</li>
       <li><strong>Text counts in bytes too.</strong> The text of a file is UTF-8, so a letter beyond ASCII takes two bytes or more. <code>é</code> takes two. <code>file-string-length</code> tells how many bytes a string or a character takes. <code>stream-external-format</code> answers <code>:utf-8</code> for a file. You can move a stream of characters only to a byte where a character starts.</li>
-      <li><strong>Streams that are not files.</strong> For a string stream, <code>file-position</code> counts the characters. For a stream that has no position, such as the terminal, it answers <code>NIL</code>. <code>file-length</code> wants a stream that <code>open</code> made.</li>
+      <li><strong>Streams that are not files.</strong> For a string stream, <code>file-position</code> counts the characters. A string stream that you write to moves as well. Move it back, and the next writing goes over the characters that are there. <code>get-output-stream-string</code> gives the string as far as the writing ever came. For a stream that has no position, such as the terminal, it answers <code>NIL</code>. <code>file-length</code> wants a stream that <code>open</code> made.</li>
     </ul>
 
     <h3 id="work">A disk of your own</h3>
@@ -3346,7 +3348,7 @@ AREA
   ;; of a rectangle
   (* width height))</code></pre>
     <ul>
-      <li>The system writes a form down if you typed it at a prompt, in any listener, on the serial port or in a window. The form must also stand by itself, not inside a <code>progn</code> or a <code>let</code>. It must succeed, and its first word must say that it defines something. That word can be one of the language's own: <code>defun</code>, <code>defmacro</code>, <code>defvar</code>, <code>defparameter</code>, <code>defstruct</code>. It can also be one of <code>defpackage</code>, <code>define-condition</code>, <code>defclass</code>, <code>defgeneric</code> or <code>defmethod</code>. It can be a macro of yours whose name starts with <code>def</code>. It can be any name that starts with <code>define-</code>, such as <code>clara.windows:define-application</code>, and also <code>clara.windows:install-application</code>. The system does not write down any other function call, whatever the name of the function. <code>clara.windows:move-up</code> is not a definition, and <a href="#kept"><code>/home/settings.lisp</code></a> has its change to the list. The system writes a <code>load</code> down, because no typed form holds what a file defined. The exception is a load of one of the three files of <code>/home</code>.</li>
+      <li>The system writes a form down if you typed it at a prompt, in any REPL, on the serial port or in a window. The form must also stand by itself, not inside a <code>progn</code> or a <code>let</code>. It must succeed, and its first word must say that it defines something. That word can be one of the language's own: <code>defun</code>, <code>defmacro</code>, <code>defvar</code>, <code>defparameter</code>, <code>defstruct</code>. It can also be one of <code>defpackage</code>, <code>define-condition</code>, <code>defclass</code>, <code>defgeneric</code> or <code>defmethod</code>. It can be a macro of yours whose name starts with <code>def</code>. It can be any name that starts with <code>define-</code>, such as <code>clara.windows:define-application</code>, and also <code>clara.windows:install-application</code>. The system does not write down any other function call, whatever the name of the function. <code>clara.windows:move-up</code> is not a definition, and <a href="#kept"><code>/home/settings.lisp</code></a> has its change to the list. The system writes a <code>load</code> down, because no typed form holds what a file defined. The exception is a load of one of the three files of <code>/home</code>.</li>
       <li>A form that defines a name again replaces the form that defined it before. So the file has each definition once, in the order in which you first made each one. Thus a form can come before something that it needs, which you defined after you first typed the form. A world made from the text loads it all the same, because ClaraOS <a href="#init">tries again</a> the forms that fail there when the rest is loaded. The <a href="#generic">methods</a> of a generic function are separate definitions. Each <code>defmethod</code> is in the file. One replaces another if it is the same method, for the same classes and with the same word before its parameters.</li>
       <li>If forms were read in a different package from the forms before them, a line <code>(cl:in-package "NAME")</code> stands before them.</li>
       <li>The system reads the file in base ten and with the standard readtable, whatever a prompt set. If that reader gives the same form, the file has the form as you typed it. If not, the system writes the form as the printer writes it for that reader. After <code>(setq *read-base* 8)</code>, <code>(defun ten () 10)</code> is in the file as <code>(DEFUN TEN NIL 8)</code>, without its comments. The system does not write down a form without text that reads back, such as a form that holds a function. A line on the console says so.</li>
@@ -3373,7 +3375,7 @@ AREA
 (setq clara.sound:*volume* 40)
 (setq clara:*time-zone* 5)
 (clara.windows::arrange
- '("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker")
+ '("Emma" "REPL" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker")
  '("Restart" "Shut Down"))</code></pre>
     <ul>
       <li>The file has a form for each variable of a line of Settings whose value is not the value that the system came with. It also has the <a href="#parentheses">colours</a> and <code>clara.windows:*highlight*</code>. A line that <a href="#settings">a form defined</a> is in the file too. The form that puts the list in order is last, if you moved a line of the list.</li>
@@ -3656,7 +3658,7 @@ system: {{version}}-41d0c97b has come to its prompt, and is the system of this m
       <li>The <a href="#order">order of the list</a> under <code>Applications</code>, if you moved a line of it. The names stand as they stood. An application or a command that is new with the system stands behind the name that it is defined after. An application that the newer system has under another name stands where it stood under its old name. Jaid, for example, was <code>Files</code> until 0.0.54.</li>
       <li>The lines that you typed in a REPL window, which <a href="#history">the arrow up</a> brings back. They are in <code>/home/history.txt</code>.</li>
       <li>The <a href="#clock">time zone</a> that the machine was told, <code>clara:*time-zone*</code>. The clock tells the time of the same place.</li>
-      <li>The other settings of the system that you changed from how the system came, in <a href="#settings">Settings</a> or at a prompt. These are the variables of the lines of Settings, and the colours of the parentheses and of highlighted text. They are variables of the system, <code>clara.windows:*font*</code> for one, and the report names them among your own. <code>/home/settings.lisp</code> has them as well. A value that is not text does not come across, and the report says that too. An example is a clock that is a function and not the name of one.</li>
+      <li>The other settings of the system that you changed from how the system came, in <a href="#settings">Settings</a> or at a prompt. These are the variables of the lines of Settings, among them the colour of highlighted text, and the colours of the parentheses. They are variables of the system, <code>clara.windows:*font*</code> for one, and the report names them among your own. <code>/home/settings.lisp</code> has them as well. A value that is not text does not come across, and the report says that too. An example is a clock that is a function and not the name of one.</li>
       <li>Not the world itself. A world belongs to the system that saved it. So the newer system makes a world from its own files, and saves it without a request from you. The next start is in that world. The world has nothing that is not text. Examples are a function that no form of the text defines, a thread, a lock, or a circular list. A variable that held such a thing has the value that its form makes again.</li>
     </ul>
     <p>As it starts, the newer system tells which is which, by name:</p>
@@ -3675,9 +3677,9 @@ world: it is saved as it is now, and the next start is in it; (clara.system:repo
 
   <section id="threads">
     <h2>{{spleen:Threads}}</h2>
-    <p>A thread is a function that runs beside the others. The prompt is one thread, the listener, and each keyboard and pointer has a thread. The names are the ones that Bordeaux Threads made usual, in the package <code>CLARA</code>.</p>
+    <p>A thread is a function that runs beside the others. The prompt is one thread, the REPL, and each keyboard and pointer has a thread. The names are the ones that Bordeaux Threads made usual, in the package <code>CLARA</code>.</p>
 <pre class="session">&gt; (clara:current-thread)
-#&lt;THREAD "listener"&gt;
+#&lt;THREAD "REPL"&gt;
 &gt; (clara:join-thread (clara:make-thread (lambda () (* 6 7)) :name "worker"))
 42
 &gt; (defvar *jobs* 0)
@@ -3878,7 +3880,7 @@ T</pre>
         </ul>
       A character stands in the middle of its cell. ClaraOS does not draw the parts of it that lie outside the cell, such as the tip of a leaning letter. So you can draw one cell again, and the cells beside it stay as they are.</li>
     </ul>
-    <p>The windows of the <a href="#windows">REPL</a>, of <a href="#editor">Emma</a>, <a href="#browser">Jaid</a> and <a href="#parker-window">Parker</a> are such grids. You choose <a href="#letters">their font</a>.</p>
+    <p>The windows of the <a href="#windows">REPL</a> and of <a href="#editor">Emma</a> are such grids. <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a> and <a href="#settings">Settings</a> are grids too for a font of one width, such as <code>Mono</code>. For a font whose letters differ in width, these three write each row as a line of text instead, so its words are not spaced. You choose <a href="#letters">their font</a>.</p>
 
     <h3 id="emoji">Emoji</h3>
     <p>An emoji is a character like any other, in a string and in a file. ClaraOS draws it as a picture in colours of its own. The pictures are the fourth family, <code>Emoji</code>. They are Twemoji, the emoji that Twitter drew, in the font that Mozilla made of them. That is about 3,700 pictures, the emoji of Unicode 14. A text in any font gets its emoji from there, at the size of the font. So does a text in the letters of the console, where an emoji is as wide as two letters.</p>
@@ -3906,11 +3908,11 @@ T
 78</pre>
     <ul>
       <li><code>clara.draw:emoji-p</code> tells if a character is an emoji. Unicode decides which characters are emoji: 1,424 characters, from <code>U+203C</code> on. The list of Unicode also has the digits, <code>#</code>, <code>*</code>, and the signs for a copyright and a registered mark. This list does not have them. They are letters wherever they stand by themselves.</li>
-      <li>In a line of text, if the picture font has one picture for some characters together, those characters are that picture. The two letters of a country are its flag, as the two of <code>*flag*</code> are the flag of the United Nations. A hand or a face with one of the five colours of skin is the hand in that colour. People with the joiner character, <code>U+200D</code>, between them are a family. A character that only says how to show another character shows nothing by itself. Such characters are the joiner, and <code>U+FE0F</code>, which says that the character before it is meant as a picture.</li>
+      <li>In a line of text, if the picture font has one picture for some characters together, those characters are that picture. The two letters of a country are its flag, as the two of <code>*flag*</code> are the flag of the United Nations. A hand or a face with one of the five colours of skin is the hand in that colour. People with the joiner character, <code>U+200D</code>, between them are a family. A character that only says how to show another character shows nothing by itself. Such characters are the joiner and <code>U+FE0F</code>, which says that the character before it is meant as a picture. ClaraOS draws nothing for any character that Unicode passes over, in a font and in the letters of the console alike. The space of no width <code>U+200B</code> and the soft hyphen <code>U+00AD</code> are two of them.</li>
       <li>If a font of letters has a shape for a character, the character uses the shape of the font. For example, in <code>Sans</code> the heart of a suit of cards is the heart of <code>Sans</code>, in the text colour. That is so unless <code>U+FE0F</code> follows it. The letters of the console have none of these shapes, so there each emoji is its picture.</li>
-      <li>In cells, an emoji takes two cells, its own and the next one, and its picture stands in the middle of them. <code>clara.draw:in-cells</code> makes from a text the string that <code>clara.draw:draw-cells</code> draws that way. After each emoji, it puts the character <code>clara.draw:+taken+</code>, which stands for the second cell and shows nothing. Thus a place in the string is still a cell. It also leaves out the characters that show nothing by themselves. <code>clara.draw:from-cells</code> gives the text of such a string. An emoji without <code>clara.draw:+taken+</code> after it takes one cell, as a box. Nothing is joined in cells. A flag there is its two letters, with a picture for each.</li>
-      <li>A <a href="#terminals">terminal</a> does the same with the text that is written to it and typed in it, among them the terminal of the <a href="#windows">REPL</a>. The titles of the windows, the bar and the list of the launcher are lines of text, and so is a page in <a href="#ares">Ares</a>. <a href="#editor">Emma</a>, <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a> and <a href="#settings">Settings</a> show a box for an emoji, and keep the emoji as it is. The screen before the window manager has it draws an emoji as its picture.</li>
-      <li>No key types an emoji. <code>(code-char 128640)</code> is one, and <code>#\U+1F680</code> is the same one written as a character. <code>format</code> puts either into a string. You can type any character at the serial port. <kbd>Ctrl-V</kbd> types what you <a href="#copying">copied</a> from a window.</li>
+      <li>In cells, an emoji takes two cells, its own and the next one, and its picture stands in the middle of them. <code>clara.draw:in-cells</code> makes from a text the string that <code>clara.draw:draw-cells</code> draws that way. After each emoji, it puts the character <code>clara.draw:+taken+</code>, which stands for the second cell and shows nothing. Thus a place in the string is still a cell. It also leaves out the characters that show nothing by themselves. <code>clara.draw:from-cells</code> gives the text of such a string. An emoji without <code>clara.draw:+taken+</code> after it takes one cell, as a box. An emoji that a font of letters draws as a letter until it is told takes one cell all the same, unless <code>U+FE0F</code> follows it, which makes it the picture across two (issue #254). Nothing is joined in cells. A flag there is its two letters, with a picture for each.</li>
+      <li>A <a href="#terminals">terminal</a> does the same with the text that is written to it and typed in it, among them the terminal of the <a href="#windows">REPL</a>. The titles of the windows, the bar and the list of the launcher are lines of text, and so is a page in <a href="#ares">Ares</a>. <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a> and <a href="#settings">Settings</a> draw an emoji the same way, one cell or two (issue #254). A cut to a name or a value falls between two characters, never inside an emoji. <a href="#editor">Emma</a>, the editor, draws an emoji as its picture across two cells too. A line with an emoji is not spaced and shows no box (issue #249). A step from a place in a line to its cell, or back, goes by the width of the characters before it. So the cursor counts an emoji as two cells. A click lands on the character a pixel is on. A highlight holds the two cells of an emoji together. The screen before the window manager draws an emoji as its picture. When you <a href="#copying">copy</a> from a terminal, the characters that join a cell come back with it. What you copy is the text as it was written. A flag gives its two letters, and a heart that is meant as a picture keeps its <code>U+FE0F</code>.</li>
+      <li>No key types an emoji. The application <a href="#emoji-app">Emoji</a> shows the pictures, and you copy one from it. <code>(code-char 128640)</code> is an emoji also, and <code>#\U+1F680</code> is the same one written as a character. <code>format</code> puts either into a string. You can type any character at the serial port. <kbd>Ctrl-V</kbd> types what you <a href="#copying">copied</a> from a window.</li>
       <li><code>(clara.type:font "Emoji" 64)</code> is the family as a font, for a picture at a size of its own. <code>clara.type:define-family</code> can give the name to another file of pictures. Its pictures can be layers of one colour each, or plain outlines, which ClaraOS draws in the colour of the text. An emoji that the file has no picture of is a box, as are the emoji that are newer than the file.</li>
     </ul>
 
@@ -3956,6 +3958,7 @@ T
       <tr><td><kbd>Alt</kbd> and <kbd>Tab</kbd></td><td>brings the lowest window to the top. Thus each window on the screen comes to the top in its turn. With no window on the screen, the keys bring back the window that you minimized last.</td></tr>
       <tr><td><kbd>Alt</kbd> and the arrow up</td><td>maximizes the window that has the focus.</td></tr>
       <tr><td><kbd>Alt</kbd> and the arrow down</td><td>gives a maximized window its earlier size again. Any other window goes off the screen, as with its <code>-</code>.</td></tr>
+      <tr><td><kbd>Alt</kbd> and <code>+</code></td><td>makes the window that has the focus larger by a step, and <kbd>Alt</kbd> and <code>-</code> makes it smaller. The window stays on the screen, and never grows past its edge. A window of text takes whole columns and rows. A window whose program gives it no other size does not change.</td></tr>
     </table>
     <p>The bar, the list and the titles use a <a href="#fonts">font</a>, <code>Sans</code> at 13 pixels. The variable <code>clara.windows:*font*</code> sets the font. It can hold one of these values:</p>
     <ul>
@@ -3991,7 +3994,7 @@ T</pre>
     <p>The cursor moves only in the line that you type now. Thus you change a form of several lines one line at a time. To bring back a line that was read, use <a href="#history">the arrow up</a>. Each line that such a window reads has the cursor. This is also true of a line that a program of your own reads with <code>read-line</code>. A click in a REPL window also starts <a href="#copying">a highlight</a>, on the line or anywhere else.</p>
     <p id="follow">A line can be longer than the window has rows. Then the window follows the cursor. If the cursor goes into a row above the window, the window shows that row. When the cursor comes back into the last rows, or the window reads the line, the window shows the last rows again.</p>
     <p id="back">A REPL window keeps its output when the output leaves the window at the top. <kbd>Page Up</kbd> shows the rows before the rows on view. It moves back by one window of rows less one, so the first row is now the last. Press it again to go further back, as far as the first row that the window ever had. <kbd>Page Down</kbd> shows the rows after them, down to the last row.</p>
-    <p>New output goes into the window while you look back, and the window continues to show the same rows. Thus you can evaluate a form and look at its output while it goes by. Any other key brings back the last rows, where the prompt is, and the key goes in there. The window keeps the <a href="#terminals">newest 100000 rows</a> that left it, while it is open.</p>
+    <p>New output goes into the window while you look back, and the window continues to show the same rows. Thus you can evaluate a form and look at its output while it goes by. The title says how far back you are: <code>REPL - 46 rows back</code>, and <code>REPL - first row</code> at the first row. Any other key brings back the last rows, where the prompt is, and the key goes in there. The window keeps the <a href="#terminals">rows that left it</a> for as long as the heap has room, while it is open.</p>
     <p>The wheel of a mouse also moves the rows while the pointer is on the window. Turn it away from you for the rows before, and towards you for the rows after. Each step of the wheel moves three rows. Under QEMU, two fingers on a trackpad turn the wheel.</p>
     <p id="history">A REPL window also keeps the lines that you typed at its prompt, after <kbd>Enter</kbd> ends each one. The arrow up puts the last line that was read at the prompt again. The line is as you typed it, in its colours, with <a href="#cursor">the cursor</a> at its end. Press <kbd>Enter</kbd> to read it again, or change it first.</p>
     <p>Press the arrow up again for the line before that one, and so on back to the oldest. The arrow down goes the other way. It goes down to the line that was at the prompt when you pressed the first arrow. That line is as you left it.</p>
@@ -4015,6 +4018,7 @@ T</pre>
     <p>You can minimize a window, maximize it, or give it another size. The band of a window has at most three boxes at its right-hand end: <code>-</code>, <code>+</code> and <code>x</code>. A window can be narrower than the boxes and a part of the band to hold it by. Such a window has fewer boxes, and the <code>-</code> goes first.</p>
     <p>A minimized window is off the screen, and nothing more changes. Its program goes on, and its output goes into the window. The window shows the output when it is back. Meanwhile, the keys that you type go to the window on top. <kbd>Alt</kbd> and <kbd>Tab</kbd> go through the windows on the screen, and leave the minimized windows where they are. When no window is on the screen, they bring back the window that you minimized last.</p>
     <p><kbd>Alt</kbd> and the arrow up maximize the window that has the focus. <kbd>Alt</kbd> and the arrow down give a maximized window its earlier size and place. They minimize any other window.</p>
+    <p><kbd>Alt</kbd> and <code>+</code> make the window that has the focus larger by a step, and <kbd>Alt</kbd> and <code>-</code> make it smaller. The window keeps its upper left corner and grows or shrinks by 32 pixels in each direction. It grows no further than leaves it on the screen. It shrinks no smaller than 72 pixels wide by 24 high, as the pointer makes it. A window of text takes the nearest whole columns and rows. A window whose program gives it no other size, such as <a href="#settings">Settings</a>, does not change.</p>
     <p id="titles">The bar has a place for each window, after <code>Applications</code>, in the order in which the windows opened. The place shows the title of the window. Thus a title stays in its place while the windows come to the top and leave it.</p>
     <ul>
       <li>The title of the window that has the focus is on a lit ground, as the title on the window is.</li>
@@ -4206,17 +4210,18 @@ b))                           b))</pre>
     <p>The line after <code>(let ((a 1)</code> starts 6 columns in, under the first binding. The second value is the parenthesis that the function counted from, as <code>clara.syntax:scan</code> remembers it. With no open form, and inside a string, the function gives <code>NIL</code>.</p>
     <p><code>clara.syntax:depth</code> tells how many parentheses are open in what is known of a text. <code>clara.syntax:guides</code> gives the columns of their guides, the outermost first. It takes a function that gives the column of each parenthesis. <code>clara.syntax:guide</code> gives the pixel of the colour of the guides, or <code>NIL</code> when there are to be none.</p>
     <h3 id="copying">Copy and paste</h3>
-    <p>You highlight text in a window with the pointer. Press the left button where the text starts. Move the pointer with the button held, and let go where the text ends. The highlighted text is on a blue ground, from the one place to the other in reading order, over all the lines between. A character counts once the pointer passes its middle. A click without a move highlights nothing, and removes the earlier highlight. Three keys go with it:</p>
+    <p>You highlight text in a window with the pointer. Press the left button where the text starts. Move the pointer with the button held, and let go where the text ends. The highlighted text is on a blue ground, from the one place to the other in reading order, over all the lines between. A character counts once the pointer passes its middle. A click without a move highlights nothing, and removes the earlier highlight. While you hold the button with the pointer past an edge of the window, the window goes on by itself. It moves a row or a line further at a time, faster the further out the pointer is. It goes until you move back inside or let go. Three keys go with it:</p>
     <table class="wrap">
       <tr><td><kbd>Ctrl-C</kbd></td><td>copies the highlighted text.</td></tr>
       <tr><td><kbd>Ctrl-X</kbd></td><td>cuts it. It copies the highlighted text and takes it out of the text.</td></tr>
       <tr><td><kbd>Ctrl-V</kbd></td><td>puts in the text that was cut or copied last, in this window or in any other.</td></tr>
     </table>
+    <p>In <a href="#editor">Emma</a> you also highlight from the cursor with the keyboard. Hold <kbd>Shift</kbd> and press an arrow, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> or <kbd>Page Down</kbd>. The highlight runs from where the cursor was to where the key takes it, and grows as you press again. A key that moves the cursor without <kbd>Shift</kbd> removes the highlight. <kbd>Shift</kbd> with <kbd>Ctrl-C</kbd> copies and <kbd>Shift</kbd> with <kbd>Ctrl-V</kbd> pastes, the same as the keys without <kbd>Shift</kbd>, in every window of text. In a REPL window, <kbd>Shift</kbd> with <kbd>Ctrl-C</kbd> copies and never stops a form, so <kbd>Ctrl-C</kbd> alone is the key that stops. Every other window gives <kbd>Shift</kbd> no meaning: <kbd>Shift</kbd> with a key is the key. This holds for the terminal's <kbd>Page Up</kbd>, <a href="#browser">Jaid</a>, <a href="#parker-window">Parker</a>, <a href="#ares">Ares</a>, <a href="#settings">Settings</a> and the launcher's list.</p>
     <p>In a REPL window and in Emma, a double click highlights the word under the pointer. Click two times at one place, with at most half a second between the two clicks. A word is what Lisp reads as one name or one number. A parenthesis, a quote or a space is highlighted alone. A third click highlights the line. In Emma, <kbd>Ctrl-A</kbd> highlights all of the text. <code>clara.windows:*double-click*</code> holds that time in milliseconds, 500 at first. With <code>NIL</code> there, no click is a double click.</p>
     <p>All the windows share one copied text. Thus text that you copy in a REPL window can go into Emma. Text that you cut in Emma can go in at a prompt. Each window uses the keys in the way that fits it:</p>
     <table class="wrap">
-      <tr><td>A REPL window</td><td>lets you highlight any of its rows, the text that you typed and the text that it printed. <kbd>Page Up</kbd> and <kbd>Page Down</kbd> work while you hold the button, so the text can be more than the window holds. <kbd>Ctrl-C</kbd> copies it and removes the highlight. With nothing highlighted, the key does what it always did, and stops the evaluation in the window. <kbd>Ctrl-X</kbd> copies all of the highlighted text. It takes out only the part that is in the line that you type, and the printed text stays. While part of that line is highlighted, a character that you type replaces that part. <kbd>Backspace</kbd> and <kbd>Delete</kbd> remove it. When the line changes in another way, the highlight goes. <kbd>Ctrl-V</kbd> and <kbd>Ctrl-Y</kbd> type the copied text at <a href="#cursor">the cursor</a>, as if on the keyboard. The window reads each line of it that has an end as it is. Its last line waits at the prompt for <kbd>Enter</kbd>. A line that was too long for one row is copied as one line.</td></tr>
-      <tr><td><a href="#editor">Emma</a></td><td>has all three keys. Text that you type replaces the highlighted text, and <kbd>Backspace</kbd> and <kbd>Delete</kbd> remove it. The cursor is at the end of the highlight where the pointer is. A pointer that you move above or below the window takes the text along. A key that moves the cursor removes the highlight.</td></tr>
+      <tr><td>A REPL window</td><td>lets you highlight any of its rows, the text that you typed and the text that it printed. <kbd>Page Up</kbd> and <kbd>Page Down</kbd> work while you hold the button, so the text can be more than the window holds. A pointer held above or below the window reveals a row further at a time on its own. <kbd>Ctrl-C</kbd> copies it and removes the highlight. With nothing highlighted, the key does what it always did, and stops the evaluation in the window. <kbd>Ctrl-X</kbd> copies all of the highlighted text. It takes out only the part that is in the line that you type, and the printed text stays. While part of that line is highlighted, a character that you type replaces that part. <kbd>Backspace</kbd> and <kbd>Delete</kbd> remove it. When the line changes in another way, the highlight goes. <kbd>Ctrl-V</kbd> and <kbd>Ctrl-Y</kbd> type the copied text at <a href="#cursor">the cursor</a>, as if on the keyboard. The window reads each line of it that has an end as it is. Its last line waits at the prompt for <kbd>Enter</kbd>. A line holds 4096 characters at most. The window drops what you paste past that limit. It says so once, when it reads the line. A line that was too long for one row is copied as one line.</td></tr>
+      <tr><td><a href="#editor">Emma</a></td><td>has all three keys. Text that you type replaces the highlighted text, and <kbd>Backspace</kbd> and <kbd>Delete</kbd> remove it. The cursor is at the end of the highlight where the pointer is. A pointer held above or below the window takes the text along, a line at a time on its own. You also highlight from the cursor with <kbd>Shift</kbd> and a key that moves it. A key that moves the cursor without <kbd>Shift</kbd> removes the highlight.</td></tr>
       <tr><td><a href="#browser">Jaid</a></td><td>copies the picked name with its directory when you press <kbd>Ctrl-C</kbd>, as in <code>/clara/notes.txt</code>. Use it in a form at a prompt or for Emma's <kbd>Ctrl-O</kbd>.</td></tr>
       <tr><td><a href="#ares">Ares</a></td><td>puts the copied text into the row of the address at <kbd>Ctrl-V</kbd>, while you type an address there. You cannot highlight the text of a page yet.</td></tr>
       <tr><td><a href="#violet">Violet</a></td><td>puts the first line of the copied text into the line that you type, at <kbd>Ctrl-V</kbd>. You cannot highlight the lines of a conversation yet.</td></tr>
@@ -4355,7 +4360,7 @@ NIL</pre>
       <li>With <code>:click t</code>, the window keeps <code>(:click 40 30 2)</code> for a second or a third press in a row, after the <code>:pointer</code> of that press.</li>
       <li>With <code>:wheel t</code>, the window keeps <code>(:wheel 3)</code> for the steps of the wheel. It adds the steps that nobody took yet into one number.</li>
       <li>The program of such a window sets what the pointer carries only after it takes the event of the button that went down. <code>carry</code> gives <code>NIL</code> while a button event is still among the events that the window keeps.</li>
-      <li>A key is the code of the character that it types. The keys that type no character have codes too, after the last code that a character can have, which is <code>char-code-limit</code>. They are <code>clara.input:+up+</code>, <code>+down+</code>, <code>+left+</code>, <code>+right+</code>, <code>+home+</code>, <code>+end+</code>, <code>+page-up+</code>, <code>+page-down+</code>, <code>+insert+</code> and <code>+f1+</code>. The last is the first of the twelve function keys, and the others come after it. Escape is 27, and Delete is 127. A key that you type with <kbd>Alt</kbd> held has <code>clara.input:+alt+</code> added to its code. An arrow that you type with <kbd>Ctrl</kbd> held has <code>clara.input:+control+</code> added to its code. Each program decides what that means. <code>clara.input:plain-arrow</code> gives the code of the arrow alone, for a program that treats it as the arrow.</li>
+      <li>A key is the code of the character that it types. The keys that type no character have codes too, after the last code that a character can have, which is <code>char-code-limit</code>. They are <code>clara.input:+up+</code>, <code>+down+</code>, <code>+left+</code>, <code>+right+</code>, <code>+home+</code>, <code>+end+</code>, <code>+page-up+</code>, <code>+page-down+</code>, <code>+insert+</code> and <code>+f1+</code>. The last is the first of the twelve function keys, and the others come after it. Escape is 27, and Delete is 127. A key that you type with <kbd>Alt</kbd> held has <code>clara.input:+alt+</code> added to its code. An arrow that you type with <kbd>Ctrl</kbd> held has <code>clara.input:+control+</code> added to its code. A key that types no character, that you type with <kbd>Shift</kbd> held, has <code>clara.input:+shift+</code> added to its code. A window can then highlight from the cursor. A key that types a character does not carry it. <kbd>Shift</kbd> there gives the upper character instead. <kbd>Ctrl</kbd> with a letter and <kbd>Shift</kbd> adds <code>+shift+</code> as well. Each program decides what that means. <code>clara.input:plain-arrow</code> gives the code of the arrow alone, for a program that treats it as the arrow.</li>
       <li><code>clara.windows:rename-window</code> gives a window another title.</li>
     </ul>
     <p>A window keeps the size that it opened with, unless its program gives it another size. The inside of a window is a surface that the program draws on. Thus only the program can put another surface in its place. The window manager only tells which size is <a href="#sizes">wished for</a>.</p>
@@ -4387,7 +4392,7 @@ NIL</pre>
 &gt; (format (clara.terminal:terminal-stream *notes*) "written from the serial port~%")
 NIL
 &gt; clara.terminal:*rows-kept*
-100000
+NIL
 &gt; (clara.terminal:clear *notes*)
 NIL
 &gt; (clara.windows:close-window (clara.terminal:terminal-window *notes*))
@@ -4395,15 +4400,15 @@ NIL</pre>
     <p><code>clara.terminal:open-terminal</code> takes a title and gives a terminal of 80 columns and 24 rows, unless <code>:columns</code> and <code>:rows</code> give other numbers. <code>:x</code>, <code>:y</code> and <code>:close</code> are the arguments of the window. <code>:font</code> sets <a href="#letters">its letters</a>. With <code>:drop t</code>, a text that <a href="#carrying">the pointer carries</a> and lets go on the window goes in at the cursor.</p>
     <p><code>clara.terminal:terminal-stream</code> is its stream, for <code>format</code>, <code>write-line</code> and <code>read-line</code>. <code>clara.terminal:terminal-window</code> is its window. <code>clara.terminal:clear</code> makes all rows blank, and forgets the rows that left the window. You type a line for the stream as you type a line at the prompt of a REPL, with its <a href="#parentheses">parentheses</a> in their colours. You can <a href="#copying">highlight and copy</a> the text of the window as in a REPL window.</p>
     <p>A terminal of your own keeps the rows that left its window, as a REPL window does. <kbd>Page Up</kbd> and <kbd>Page Down</kbd> <a href="#back">show them again</a>. The window uses the two keys, and they never come back from the stream.</p>
-    <p><code>clara.terminal:*rows-kept*</code> tells how many rows a terminal keeps in addition to the rows in its window. It keeps the newest 100000, until you set the variable to another number, or to <code>NIL</code> for all rows.</p>
+    <p><code>clara.terminal:*rows-kept*</code> tells how many rows a terminal keeps in addition to the rows in its window. As ClaraOS comes, it is <code>NIL</code>: a terminal keeps every row until the heap runs short, and the oldest go then. Set it to a number to keep only the newest so many.</p>
     <ul>
-      <li>Without a limit, a terminal keeps as many rows as the memory holds, since the rows are in the heap like everything else. A program that writes without end then fills the heap. Each prompt answers <code>the heap is full</code> until you close the window with all those rows.</li>
-      <li>With a number, the oldest rows go as new rows come, and the program can go on as long as it likes.</li>
-      <li>The rows of a window are part of a saved world while the window is open. A window with its 100000 rows makes that world about 27 MiB larger, and the world stays so.</li>
+      <li>With <code>NIL</code>, a terminal keeps all its rows while the heap has room. Once the heap runs short, the oldest go as new ones come, so a program that writes without end cannot fill it. The terminal asks the heap for its room once for each 256 rows, never for each character, so the keys that type stay as quick as ever.</li>
+      <li>With a number, a terminal keeps the newest so many rows. The oldest go as new rows come, and the program can go on as long as it likes.</li>
+      <li>The rows of a window are part of a saved world while the window is open. A window that has kept many rows makes that world larger. A window that keeps 100000 rows of output adds about 27 MiB to it.</li>
       <li>Each terminal uses the value of the variable when a row is finished. Thus <code>(setq clara.terminal:*rows-kept* nil)</code> at a prompt applies also to the window that you type it in.</li>
       <li>The variable stays with a <a href="#image">saved world</a>. To set it for each world that ClaraOS makes anew, put it in <a href="#init"><code>/home/init.lisp</code></a>.</li>
     </ul>
-    <p>The window of a terminal takes <a href="#sizes">other sizes</a>, like the window of a REPL, which is a terminal. It has the columns and rows that the size has space for. At another width, it lays out its rows again, each line in as many rows as it then needs. A line is the text that was written up to its end. A tab is the spaces that it was when it was written.</p>
+    <p>The window of a terminal takes <a href="#sizes">other sizes</a>, like the window of a REPL, which is a terminal. It has the columns and rows that the size has space for. At another width, it lays out its rows again, each line in as many rows as it then needs. A line is the text that was written up to its end. A tab is the spaces that its place needs at the width. It goes to the next of the columns 0, 8, 16 and so on, or to the row's end.</p>
     <p>A row has a number of cells, and an <a href="#emoji">emoji</a> takes two. If a row has only one cell left, the emoji starts the next row. A highlight and a copy take whole emoji. The copy is the text that was written, without the characters that show nothing by themselves. A terminal does not keep those characters.</p>
     <p id="lines">The lines that <a href="#history">the arrows bring back</a> at the prompt of a REPL are a list. A program can read and write it:</p>
 <pre class="session">&gt; (setf (clara.terminal:history) (list "(+ 1 2)" "(list 'a 'b)"))
@@ -4437,7 +4442,7 @@ NIL</pre>
     <p><code>:font</code> is a font that <code>clara.type:font</code> makes, or <code>NIL</code> for the letters of the console. A terminal without a font uses the font of <code>clara.windows:*text-font*</code>. So do the windows of the applications that are grids of text: the REPL, <a href="#editor">Emma</a>, <a href="#browser">Jaid</a> and <a href="#parker-window">Parker</a>.</p>
     <p>You set the variable like <code>clara.windows:*font*</code>. It is a list of a name, a size and any other arguments that <code>clara.type:font</code> takes, or a font. It can also be <code>NIL</code>, the value when you get the system, which gives the letters of the console. <code>(clara.windows:text-font)</code> gives the font that the variable names, or <code>NIL</code>.</p>
     <p>After <code>(setq clara.windows:*text-font* (list "Mono" 16))</code>, the next REPL window and the next window of each of the others use <code>Mono</code> at 16 pixels. They have as many columns and rows as before, where the screen has space for them.</p>
-    <p>A window reads the variable when it opens, and keeps its font while it is open. Thus the open windows stay as they are. You can give one window its own font when you launch it, whatever the variable says:</p>
+    <p>A window reads the variable when it opens, and keeps that font while it is open. A later change to the variable is for the next window. You can give one window its own font when you launch it, whatever the variable says:</p>
 <pre><code>&gt; (clara.windows:launch "REPL" :font (clara.type:font "Mono" 20))
 #&lt;THREAD "REPL"&gt;
 &gt; (clara.windows:launch "Emma" "/hello.lisp" :font (clara.type:font "Mono" 14
@@ -4445,7 +4450,14 @@ NIL</pre>
 #&lt;THREAD "Emma"&gt;
 &gt; (clara.windows:launch "Jaid" "/" :font nil)
 #&lt;THREAD "Jaid"&gt;</code></pre>
-    <p><code>Mono</code> is the family that is made for this. You can also use a font with letters of different widths. It puts each letter in a cell as wide as its widest letter, so its words come out spaced.</p>
+    <p><code>clara.terminal:set-font</code> gives an open terminal, such as a REPL window, another font. The terminal keeps the columns and the rows that it has. Its cells grow or shrink to the font, and the window takes the size that the font needs. When that size has no room on the screen, the terminal keeps the font that it had and says so. <a href="#editor">Emma</a>, <a href="#browser">Jaid</a> and <a href="#parker-window">Parker</a> have the same with <code>clara.emma:set-font</code>, <code>clara.jaid:set-font</code> and <code>clara.parker:set-font</code>.</p>
+    <p>In a window of text, <kbd>Ctrl</kbd> and <code>+</code> give it the next larger letters, and <kbd>Ctrl</kbd> and <code>-</code> the next smaller. The sizes are the ones that <a href="#settings">Settings</a> offers for the letters of a window, from 9 to 24 pixels. The family, the bold, the italic and the lines stay. A window of the console's letters has no such sizes and keeps them. A size that would not fit the screen is refused in words, as <code>set-font</code> does it. The letters go back to the ones that the window opened with when it closes and opens again.</p>
+    <p>A terminal has one font, but a program can set apart what it writes with <code>clara.terminal:with-style</code>. Inside the body, what it writes to the stream is bold, italic, underlined or struck through. The terminal keeps the style of each cell, as it keeps the colour:</p>
+<pre><code>&gt; (clara.terminal:with-style (*large* :bold t :underline t)
+    (write-line "a heading" (clara.terminal:terminal-stream *large*)))
+NIL</code></pre>
+    <p>The keywords are <code>:bold</code>, <code>:italic</code>, <code>:underline</code> and <code>:strike</code>, each true or not. The style holds for the body alone, and a nested <code>with-style</code> sets its own. The letters keep their width, so the cells stay in step. A window of <code>Mono</code> is drawn in its bold and italic, which move on as far as the upright. A window of the console's letters, the serial port and the first prompt have no such styles, and get the text plain.</p>
+    <p><code>Mono</code> is the family that is made for this. You can also use a font with letters of different widths, such as <code>Sans</code> or <code>Serif</code>. A terminal and Emma put each letter in a cell as wide as the widest, so their words come out spaced. Jaid, Parker and Settings write each row as a line of text instead, so their words are not spaced. Their columns no longer line up.</p>
     <p>If a font is not available, for example because its file is not there, the serial port reports it. The window then opens in the letters of the console. The variable stays with a <a href="#image">saved world</a> and <a href="#across">comes across</a> to the world that a newer system makes. To set it for any other world that ClaraOS makes anew, use <a href="#init"><code>/home/init.lisp</code></a>. The first prompt, before the window manager, keeps the letters of the console. So do the messages of the system when something <a href="#trouble">goes wrong</a>.</p>
 
     <h3 id="console">The Console</h3>
@@ -4476,14 +4488,14 @@ to the console
         (sleep 2))))
 "Hello"
 &gt; (clara.windows:applications)
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker" "Hello")
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker" "Hello")
 &gt; (clara:join-thread (clara.windows:launch "Hello"))
 NIL</pre>
-    <p>The window is there for two seconds, and goes with its application. From now on, <code>Hello</code> is in the list under <code>Applications</code>, below the eight that come with the system, until you <a href="#order">move</a> it.</p>
+    <p>The window is there for two seconds, and goes with its application. From now on, <code>Hello</code> is in the list under <code>Applications</code>, below the applications that come with the system, until you <a href="#order">move</a> it.</p>
     <ul>
       <li><code>REPL</code> is <code>clara.terminal:repl</code>. It is the first application, and the window manager launches it when it starts.</li>
       <li><code>Console</code> is <code>clara.terminal:console</code>, <a href="#console">the window that shows the output of the console</a>.</li>
-      <li><a href="#applications">The next chapter</a> is about <code>Emma</code>, <code>Jaid</code>, <code>Ares</code>, <code>Settings</code> and <code>Sara</code>. <a href="#parker">The chapter after it</a> is about <code>Parker</code>.</li>
+      <li><a href="#applications">The next chapter</a> is about <code>Emma</code>, <code>Jaid</code>, <code>Ares</code>, <code>Violet</code>, <code>Settings</code>, <code>Sara</code> and <code>Emoji</code>. <a href="#parker">The chapter after it</a> is about <code>Parker</code>.</li>
     </ul>
     <p>The items under the line of the list are commands. A command is a name and a function of no arguments. When you pick the name, ClaraOS calls the function in a thread of its own. The function opens no window that anything waits for.</p>
 <pre class="session">&gt; (clara.windows:commands)
@@ -4496,7 +4508,7 @@ NIL</pre>
     <h3 id="order">The order of the list</h3>
     <p>Each name stands in the list where it was first defined, under the names that were there before. <code>clara.windows:move-up</code> and <code>clara.windows:move-down</code> move a line one place up or down, by its name. They return the names of its kind in their new order. <a href="#settings">Settings</a> also moves a name.</p>
 <pre class="session">&gt; (clara.windows:move-up "Hello")
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker")
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Hello" "Parker")
 &gt; (clara.windows:move-down "restart")
 ("Shut Down" "Restart")
 &gt; (clara.windows:move-down "Restart")
@@ -4515,7 +4527,7 @@ NIL</pre>
       <tr><td><code>Development</code></td><td>REPL and Emma.</td></tr>
       <tr><td><code>Internet</code></td><td>Ares and Violet.</td></tr>
       <tr><td><code>Science</code></td><td>Sara.</td></tr>
-      <tr><td><code>System</code></td><td>Jaid, Settings, Console and Parker.</td></tr>
+      <tr><td><code>System</code></td><td>Jaid, Settings, Console, Emoji and Parker.</td></tr>
     </table>
     <p>An application that is in no category has a line of its own in the list, under the categories. <code>Hello</code> is such an application, and so is the application of a <a href="#parker">package</a>.</p>
     <p>The categories are in the variable <code>clara.windows:*categories*</code>. Each entry is a list: the name of the category, and then the names of its applications.</p>
@@ -4547,7 +4559,7 @@ NIL</pre>
   (clara.windows:windows)))
 (T ("REPL"))
 &gt; (list (clara.windows:applications) (clara.windows:commands))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker") ("Shut Down" "Restart"))
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Hello" "Parker") ("Shut Down" "Restart"))
 &gt; (clara.windows:stop)
 T</pre>
     <p>The definitions come back, with the applications among them, in the order that you left the list in. The open windows do not come back. A window is pixels and a thread, and an image has neither. So the window manager starts with what <a href="#order"><code>clara.windows:*opens*</code></a> names, one REPL as the system comes, as it does the first time. <code>clara.windows:stop</code> ends the applications and gives the screen back to the console, cleared. A world that you save after that starts at the console again.</p>
@@ -4556,7 +4568,7 @@ T</pre>
 
   <section id="applications">
     <h2>{{spleen:Applications}}</h2>
-    <p>Six applications come with the system in addition to the REPL:</p>
+    <p>Seven applications come with the system in addition to the REPL:</p>
     <ul>
       <li>Emma, an editor for text.</li>
       <li>Jaid, a browser for the files of the disk.</li>
@@ -4564,8 +4576,9 @@ T</pre>
       <li>Violet, an IRC client.</li>
       <li>Settings, a window that lists the settings of the system.</li>
       <li>Sara, a small language model that learns names.</li>
+      <li>Emoji, a grid of the pictures that copies the one you pick.</li>
     </ul>
-    <p>Each is a file of Lisp among <a href="#listing">the files of the system</a>: <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>violet.lisp</code>, <code>settings.lisp</code> and <code>sara.lisp</code>. The system does not load these files when it starts. ClaraOS loads a file the first time that you pick its application from <code>Applications</code>, or launch it from a prompt. You can unload the application again while everything else goes on.</p>
+    <p>Each is a file of Lisp among <a href="#listing">the files of the system</a>: <code>emma.lisp</code>, <code>jaid.lisp</code>, <code>ares.lisp</code>, <code>violet.lisp</code>, <code>settings.lisp</code>, <code>sara.lisp</code> and <code>emoji.lisp</code>. The system does not load these files when it starts. ClaraOS loads a file the first time that you pick its application from <code>Applications</code>, or launch it from a prompt. You can unload the application again while everything else goes on.</p>
     <h3 id="editor">Emma, the editor</h3>
     <p>Emma is the text editor of the system. <code>Emma</code> in the list opens a window with no text in it yet, with the title <code>Emma</code>. From a prompt, you launch Emma with the name of a file. The title of the window is then <code>Emma - </code> and that name:</p>
 <pre class="session">&gt; (find-package "CLARA.EMMA")
@@ -4587,6 +4600,7 @@ NIL
       <tr><td><kbd>Ctrl</kbd> and the arrow left, <kbd>Ctrl</kbd> and the arrow right</td><td>move the cursor to the start of the word before it, and to the end of the word after it. A word is a run of characters without a space or a parenthesis. The cursor goes on through the ends of lines.</td></tr>
       <tr><td><kbd>Home</kbd>, <kbd>End</kbd></td><td>go to the start and the end of the line.</td></tr>
       <tr><td><kbd>Page Up</kbd>, <kbd>Page Down</kbd></td><td>move one window of lines up or down.</td></tr>
+      <tr><td><kbd>Shift</kbd> with an arrow, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> or <kbd>Page Down</kbd></td><td><a href="#copying">highlight</a> from where the cursor was to where the key takes it. Another such key grows the highlight. A key that moves the cursor without <kbd>Shift</kbd> removes it.</td></tr>
       <tr><td>A click</td><td>puts the cursor where the pointer is.</td></tr>
       <tr><td>The pointer, moved with its left button held</td><td><a href="#copying">highlights</a> the text from where the button went down to where the pointer is. Text that you type then replaces it, and <kbd>Backspace</kbd> and <kbd>Delete</kbd> remove it.</td></tr>
       <tr><td>A double click, a third click</td><td>highlight the word under the pointer, and the line.</td></tr>
@@ -4639,7 +4653,7 @@ NIL
     <p>Facts about Emma as it is now:</p>
     <ul>
       <li>A file is its lines. Emma saves it with a new line after each line, so a file that did not end in one has one afterwards. The empty line after the last line is where the text ends.</li>
-      <li>A character that the font of the screen does not have shows as a box. Tabs and <a href="#emoji">emoji</a> are among these characters. Emma keeps such a character as it is.</li>
+      <li>A character that the font of the screen does not have shows as a box, such as a tab. Emma keeps such a character as it is. An <a href="#emoji">emoji</a> shows as its picture, across two cells, not as a box (issue #249).</li>
       <li>There is no undo. The pointer highlights text, and <kbd>Ctrl-A</kbd> highlights all of it. No other key highlights.</li>
       <li>Emma finds the text as you typed it. If the text has no capital letter, the case of the letters from <code>a</code> to <code>z</code> does not matter. No command uses a pattern.</li>
       <li>The output of the forms of <kbd>Ctrl-E</kbd> goes to the console. While the windows are on the screen, the console is the serial port. Emma reads the forms in the package <code>COMMON-LISP-USER</code>, unless the text has <code>in-package</code>.</li>
@@ -4854,6 +4868,7 @@ NIL
       <tr><td><code>Rows that it keeps</code></td><td><a href="#terminals"><code>clara.terminal:*rows-kept*</code></a>, how far back <kbd>Page Up</kbd> goes in a REPL window: 100, 1000, 10000 or 100000 rows, or all of them.</td></tr>
       <tr><td><code>Lines that it remembers</code></td><td><a href="#lines"><code>clara.terminal:*lines-kept*</code></a>, how many typed lines the arrow up brings back: 100, 1000 or 10000, or all of them.</td></tr>
       <tr><td><code>Page that it opens</code>, under <code>Ares</code></td><td><a href="#ares"><code>clara.ares:*home*</code></a>, a text: the page that a new window of Ares opens. With no text, Ares opens its own page. <kbd>Enter</kbd> on the line loads the file of Ares first.</td></tr>
+      <tr><td><code>Colour</code>, under <code>Highlight</code></td><td><a href="#copying"><code>clara.windows:*highlight*</code></a>, the colour that highlighted text stands on: three numbers from 0 to 255, red green and blue, <code>48 64 112</code> at first. <kbd>Enter</kbd> on the line asks for the three as one text.</td></tr>
     </table>
     <p>Under the lines, the part <code>The list under Applications</code> has the applications and the commands of the <a href="#order">list</a>, in their order. The part <code>Package sources</code> after it has a line for each <a href="#parker-sources">source that Parker installs packages from</a>, with its address and its key. <kbd>Enter</kbd> on a source asks for the two as one text, an address and a key with a space between them. <kbd>Delete</kbd> takes a source out, and the last line, <code>(add a source)</code>, adds one.</p>
     <p>Settings has these properties at this time:</p>
@@ -4864,7 +4879,7 @@ NIL
       <li>A <a href="#image">saved world</a> keeps the values that you set. ClaraOS also writes them down in <a href="#kept"><code>/home/settings.lisp</code></a>, so a world that it makes from the files has them again. They <a href="#across">come across</a> to the world that a newer system makes, as values that you set at a prompt do.</li>
       <li>Not every setting has a line. You set these at a prompt:
         <ul>
-          <li>the colours of the <a href="#parentheses">parentheses</a> and of <a href="#copying">highlighted</a> text. They go into <code>/home/settings.lisp</code> and across an upgrade all the same.</li>
+          <li>the colours of the <a href="#parentheses">parentheses</a>. They go into <code>/home/settings.lisp</code> and across an upgrade all the same. The colour of <a href="#copying">highlighted</a> text has a line, <code>Colour</code> under <code>Highlight</code>.</li>
           <li>a clock of your own</li>
           <li>underlined letters, and letters with a line through them</li>
         </ul>
@@ -4968,8 +4983,18 @@ NIL
       <li>Each Sara window is a lesson and a thread of its own. Two of them learn side by side and share the processor. Its function is <code>clara.sara:sara</code>. The function takes the arguments that <code>launch</code> takes after the name, and returns when the window closes.</li>
     </ul>
 
+    <h3 id="emoji-app">Emoji, the pictures</h3>
+    <p>No key of the keyboard types an <a href="#emoji">emoji</a>. Emoji shows the pictures in a grid, so you pick one and type it in any window. <code>Emoji</code> in the list opens the window, and <code>(clara.windows:launch "Emoji")</code> opens it from a prompt.</p>
+    <p>The window shows the pictures that stand by themselves, several to a row, as many rows as it has room for. A heart, a suit of cards and the other characters that are a picture only when <a href="#emoji">they are told</a>, the letters that a flag is spelt in, and the five tones of skin are not among them, because none is a picture of its own.</p>
+    <table class="wrap">
+      <tr><td>The arrows</td><td>move the pick by a picture and by a row. The window follows the pick, so the picked picture is always in it.</td></tr>
+      <tr><td><kbd>Enter</kbd>, a click</td><td>copy the picked picture, as <kbd>Ctrl-C</kbd> copies in a window of text. <kbd>Ctrl-V</kbd> then types it in any window.</td></tr>
+      <tr><td><kbd>Ctrl-Q</kbd>, the <code>x</code> in the title</td><td>close the window.</td></tr>
+    </table>
+    <p>The row at the lower edge shows the code of the picked picture, such as <code>U+1F600</code>, and says that <kbd>Enter</kbd> or a click copies it and <kbd>Ctrl-V</kbd> types it. After a copy it says so. There is no table of names: a picture and its code are all that the window shows. <kbd>Shift</kbd> with a key is the key. A prompt can ask for <code>:cols</code>, <code>:rows</code>, <code>:x</code> and <code>:y</code>, as it can for the other applications.</p>
+
     <h3 id="installed">Applications in files</h3>
-    <p>The launcher knows Emma, Jaid, Ares, Settings, Sara and Violet by a name and the name of a file. <code>clara.windows:install-application</code> does the same for any file. As its last form, the file itself calls <code>clara.windows:define-application</code> for the function, under the same name.</p>
+    <p>The launcher knows Emma, Jaid, Ares, Settings, Sara, Violet and Emoji by a name and the name of a file. <code>clara.windows:install-application</code> does the same for any file. As its last form, the file itself calls <code>clara.windows:define-application</code> for the function, under the same name.</p>
     <p>Here is such a file, written from the prompt, with one line of it in each string. Thus you can try this page as it stands. To write a file of your own, use Emma.</p>
 <pre class="session">&gt; (defvar *greeting*
     '("(defpackage \"GREETING\" (:use \"COMMON-LISP\"))"
@@ -4993,7 +5018,7 @@ NIL
 &gt; (clara.windows:install-application "Greeting" "/greeting.lisp")
 "Greeting"
 &gt; (list (clara.windows:applications) (find-package "GREETING"))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker" "Greeting") NIL)
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Hello" "Parker" "Greeting") NIL)
 &gt; (clara.windows:launch "Greeting" "Good morning")
 #&lt;THREAD "Greeting"&gt;
 &gt; (list (package-name (find-package "GREETING"))
@@ -5003,11 +5028,11 @@ NIL
 <pre class="session">&gt; (clara.windows:unload-application "Greeting")
 "Greeting"
 &gt; (list (find-package "GREETING") (clara.windows:applications))
-(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker" "Greeting"))
+(NIL ("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Hello" "Parker" "Greeting"))
 &gt; (clara.windows:remove-application "Greeting")
 "Greeting"
 &gt; (clara.windows:applications)
-("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Hello" "Parker")</pre>
+("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Hello" "Parker")</pre>
     <ul>
       <li><code>clara.windows:unload-application</code> stops the application wherever it runs, and so closes its windows. It also deletes the packages that its file made. Thus the definitions of the file leave the world, and the system gets back their memory. The application stays in the list, and the next launch loads the file as it is at that time. To try a change to an application, save the file, unload, and launch.</li>
       <li><code>clara.windows:remove-application</code> does the same, and also removes the name from the list. It also removes an application that you defined at a prompt, like <code>Hello</code>.</li>
@@ -5016,7 +5041,7 @@ NIL
       <li><code>(clara.windows:package-application package)</code> returns the name of the application whose file made a package, or <code>nil</code>.</li>
       <li>The launcher reads the file of an application <a href="#printer">in tens and with the standard readtable</a>, in <code>common-lisp-user</code>, whatever a prompt has set.</li>
       <li>If an application fails, in its file or later, it ends and its windows close. The console shows the reason, as for any thread: <code>error in #&lt;THREAD "Greeting"&gt;:</code> and the error.</li>
-      <li>You unload and launch again Emma, Jaid, Ares, Settings, Sara and Violet in the same way. You can change the <code>emma.lisp</code> of the system in Emma: <code>(clara.system:system-file "emma.lisp")</code> is its name. A file that you install by a name without a directory, as those six are, is a file of the system.</li>
+      <li>You unload and launch again Emma, Jaid, Ares, Settings, Sara, Violet and Emoji in the same way. You can change the <code>emma.lisp</code> of the system in Emma: <code>(clara.system:system-file "emma.lisp")</code> is its name. A file that you install by a name without a directory, as those seven are, is a file of the system.</li>
       <li>The installation of an application is part of the world, and a saved world keeps it. The world also keeps if the file is loaded: a world that you save after you used Emma starts with Emma in it.</li>
     </ul>
   </section>
@@ -5443,7 +5468,7 @@ error: nothing is mapped at #x0</pre>
 
     <h3>The system</h3>
 <p class="names"><code>room</code> <code>time</code> <code>trace</code> <code>untrace</code> <code>inspect</code> <code>dribble</code> <code>ed</code> <code>sleep</code> <code>get-internal-real-time</code> <code>get-internal-run-time</code> <code>get-universal-time</code> <code>decode-universal-time</code> <code>encode-universal-time</code> <code>get-decoded-time</code> <code>internal-time-units-per-second</code> <code>*features*</code> <code>lisp-implementation-type</code> <code>lisp-implementation-version</code> <code>machine-type</code> <code>machine-version</code> <code>machine-instance</code> <code>software-type</code> <code>software-version</code> <code>short-site-name</code> <code>long-site-name</code></p>
-    <p class="aside"><code>(lisp-implementation-type)</code> is <code>"ClaraOS"</code>, and <code>(lisp-implementation-version)</code> is the version of the kernel. The system is also the software, so <code>(software-type)</code> and <code>(software-version)</code> give the same answers. <code>(machine-type)</code> is <code>"ARM64"</code> or <code>"X86-64"</code>, the name of the machine in <code>*features*</code>. Nobody told the system the processor, the computer or its place. Thus <code>machine-version</code>, <code>machine-instance</code>, <code>short-site-name</code> and <code>long-site-name</code> return <code>NIL</code>.</p>
+    <p class="aside"><code>(lisp-implementation-type)</code> is <code>"ClaraOS"</code>, and <code>(lisp-implementation-version)</code> is the version of the kernel. The system is also the software, so <code>(software-type)</code> and <code>(software-version)</code> give the same answers. <code>(machine-type)</code> is <code>"ARM64"</code> or <code>"X86-64"</code>, the name of the machine in <code>*features*</code>. <code>(machine-version)</code> is the processor, which the system reads from the chip. The system does not know the computer or its place. Thus <code>machine-instance</code>, <code>short-site-name</code> and <code>long-site-name</code> return <code>NIL</code>, until the owner gives them in Settings.</p>
 
     <h3>The package CLARA</h3>
     <p>This package has threads, locks and events, and the image. It has <a href="#work">the available volumes and a file like another</a>, and <a href="#clock">the place of the machine</a> for the time of day. It also has what a writer of a console, a file system or a compiler needs:</p>
@@ -5454,7 +5479,7 @@ error: nothing is mapped at #x0</pre>
       <li>the kind of variable that a name is, <code>:special</code>, <code>:constant</code> or neither.</li>
     </ul>
     <p><code>clara:*module-provider-functions*</code> is the list of functions that <a href="#compiled"><code>require</code></a> asks for a module.</p>
-<p class="names" data-package="CLARA"><code>clara:*module-provider-functions*</code> <code>clara:make-thread</code> <code>clara:current-thread</code> <code>clara:threadp</code> <code>clara:thread-name</code> <code>clara:thread-alive-p</code> <code>clara:all-threads</code> <code>clara:join-thread</code> <code>clara:destroy-thread</code> <code>clara:interrupt-thread</code> <code>clara:thread-yield</code> <code>clara:make-lock</code> <code>clara:acquire-lock</code> <code>clara:release-lock</code> <code>clara:with-lock-held</code> <code>clara:make-event</code> <code>clara:signal-event</code> <code>clara:wait-event</code> <code>clara:save-image</code> <code>clara:volumes</code> <code>clara:copy-file</code> <code>clara:copy-directory</code> <code>clara:keyboard-interrupt</code> <code>clara:make-stream</code> <code>clara:provide-files</code> <code>clara:provide-compiler</code> <code>clara:provide-format</code> <code>clara:provide-pretty-printer</code> <code>clara:provide-loop</code> <code>clara:provide-entropy</code> <code>clara:provide-debugger</code> <code>clara:backtrace</code> <code>clara:read-as-written</code> <code>clara:read-typed</code> <code>clara:with-standard-reader</code> <code>clara:float-to-digits</code> <code>clara:variable-kind</code> <code>clara:*time-zone*</code> <code>clara:name-conflict</code> <code>clara:resolve-conflict</code></p>
+<p class="names" data-package="CLARA"><code>clara:*module-provider-functions*</code> <code>clara:make-thread</code> <code>clara:current-thread</code> <code>clara:threadp</code> <code>clara:thread-name</code> <code>clara:thread-alive-p</code> <code>clara:all-threads</code> <code>clara:join-thread</code> <code>clara:destroy-thread</code> <code>clara:interrupt-thread</code> <code>clara:thread-yield</code> <code>clara:make-lock</code> <code>clara:acquire-lock</code> <code>clara:release-lock</code> <code>clara:with-lock-held</code> <code>clara:make-event</code> <code>clara:signal-event</code> <code>clara:wait-event</code> <code>clara:thread</code> <code>clara:lock</code> <code>clara:event</code> <code>clara:object-at</code> <code>clara:save-image</code> <code>clara:volumes</code> <code>clara:copy-file</code> <code>clara:copy-directory</code> <code>clara:keyboard-interrupt</code> <code>clara:make-stream</code> <code>clara:provide-files</code> <code>clara:provide-compiler</code> <code>clara:provide-format</code> <code>clara:provide-bell</code> <code>clara:provide-pretty-printer</code> <code>clara:provide-loop</code> <code>clara:provide-entropy</code> <code>clara:provide-debugger</code> <code>clara:backtrace</code> <code>clara:read-as-written</code> <code>clara:read-typed</code> <code>clara:with-standard-reader</code> <code>clara:float-to-digits</code> <code>clara:variable-kind</code> <code>clara:*time-zone*</code> <code>clara:name-conflict</code> <code>clara:resolve-conflict</code></p>
     <p class="aside"><code>clara:keyboard-interrupt</code> is the condition of <kbd>Ctrl-C</kbd>.</p>
 
     <h3>The package CLARA.DRAW</h3>
@@ -5464,12 +5489,12 @@ error: nothing is mapped at #x0</pre>
 
     <h3>The package CLARA.TYPE</h3>
     <p><a href="#fonts">Fonts</a> tells the purpose of each of these. The system calls <code>clara.type:start</code> at its start.</p>
-<p class="names" data-package="CLARA.TYPE"><code>clara.type:font</code> <code>clara.type:font-p</code> <code>clara.type:font-name</code> <code>clara.type:font-size</code> <code>clara.type:font-height</code> <code>clara.type:font-ascent</code> <code>clara.type:font-descent</code> <code>clara.type:font-bold-p</code> <code>clara.type:font-italic-p</code> <code>clara.type:font-underline-p</code> <code>clara.type:font-strike-p</code> <code>clara.type:families</code> <code>clara.type:define-family</code> <code>clara.type:forget</code> <code>clara.type:start</code></p>
+<p class="names" data-package="CLARA.TYPE"><code>clara.type:font</code> <code>clara.type:font-p</code> <code>clara.type:font-name</code> <code>clara.type:font-size</code> <code>clara.type:font-height</code> <code>clara.type:font-ascent</code> <code>clara.type:font-descent</code> <code>clara.type:font-bold-p</code> <code>clara.type:font-italic-p</code> <code>clara.type:font-underline-p</code> <code>clara.type:font-strike-p</code> <code>clara.type:one-width-p</code> <code>clara.type:families</code> <code>clara.type:define-family</code> <code>clara.type:forget</code> <code>clara.type:start</code></p>
 
     <h3>The packages CLARA.WINDOWS and CLARA.TERMINAL</h3>
     <p><a href="#windows">Windows</a> tells the purpose of each of these. The system calls <code>clara.windows:resume</code> at its start, for a world that you saved while the window manager ran.</p>
 <p class="names" data-package="CLARA.WINDOWS"><code>clara.windows:start</code> <code>clara.windows:stop</code> <code>clara.windows:running-p</code> <code>clara.windows:resume</code> <code>clara.windows:open-window</code> <code>clara.windows:close-window</code> <code>clara.windows:show</code> <code>clara.windows:window-p</code> <code>clara.windows:window-title</code> <code>clara.windows:window-surface</code> <code>clara.windows:window-position</code> <code>clara.windows:window-size</code> <code>clara.windows:move-window</code> <code>clara.windows:resize-window</code> <code>clara.windows:new-surface</code> <code>clara.windows:minimize-window</code> <code>clara.windows:maximize-window</code> <code>clara.windows:restore-window</code> <code>clara.windows:minimized-windows</code> <code>clara.windows:raise-window</code> <code>clara.windows:rename-window</code> <code>clara.windows:next-event</code> <code>clara.windows:windows</code> <code>clara.windows:focused-window</code> <code>clara.windows:clipboard</code> <code>clara.windows:carry</code> <code>clara.windows:highlight</code> <code>clara.windows:*highlight*</code> <code>clara.windows:*sought*</code> <code>clara.windows:define-application</code> <code>clara.windows:install-application</code> <code>clara.windows:load-application</code> <code>clara.windows:package-application</code> <code>clara.windows:unload-application</code> <code>clara.windows:remove-application</code> <code>clara.windows:applications</code> <code>clara.windows:launch</code> <code>clara.windows:*application-directory*</code> <code>clara.windows:define-command</code> <code>clara.windows:remove-command</code> <code>clara.windows:commands</code> <code>clara.windows:move-up</code> <code>clara.windows:move-down</code> <code>clara.windows:*opens*</code> <code>clara.windows:define-setting</code> <code>clara.windows:remove-setting</code> <code>clara.windows:unfinished</code> <code>clara.windows:*font*</code> <code>clara.windows:*text-font*</code> <code>clara.windows:text-font</code> <code>clara.windows:*clock*</code> <code>clara.windows:day-and-time</code> <code>clara.windows:redraw</code> <code>clara.windows:key-typed</code> <code>clara.windows:pointer-moved</code> <code>clara.windows:wheel-turned</code> <code>clara.windows:*double-click*</code> <code>clara.windows:*categories*</code></p>
-<p class="names" data-package="CLARA.TERMINAL"><code>clara.terminal:open-terminal</code> <code>clara.terminal:terminal-p</code> <code>clara.terminal:terminal-stream</code> <code>clara.terminal:terminal-window</code> <code>clara.terminal:clear</code> <code>clara.terminal:*rows-kept*</code> <code>clara.terminal:history</code> <code>clara.terminal:*lines-kept*</code> <code>clara.terminal:repl</code> <code>clara.terminal:console</code></p>
+<p class="names" data-package="CLARA.TERMINAL"><code>clara.terminal:open-terminal</code> <code>clara.terminal:set-font</code> <code>clara.terminal:with-style</code> <code>clara.terminal:terminal-p</code> <code>clara.terminal:terminal-stream</code> <code>clara.terminal:terminal-window</code> <code>clara.terminal:clear</code> <code>clara.terminal:*rows-kept*</code> <code>clara.terminal:history</code> <code>clara.terminal:*lines-kept*</code> <code>clara.terminal:repl</code> <code>clara.terminal:console</code></p>
 
     <h3>The package CLARA.SYNTAX</h3>
     <p><a href="#parentheses">Parentheses</a> and <a href="#indentation">Indentation and guides</a> tell the purpose of each of these.</p>
@@ -5497,10 +5522,10 @@ error: nothing is mapped at #x0</pre>
     <p>This package makes <a href="#processor">the processor's own instructions</a> from a compiled function. <code>start</code> belongs to the system. At each start, it asks the kernel for the kind of processor. It also asks for the place where the kernel keeps the data that such code reads.</p>
 <p class="names" data-package="CLARA.NATIVE"><code>clara.native:*translate*</code> <code>clara.native:translate</code> <code>clara.native:translate-all</code> <code>clara.native:translated-p</code> <code>clara.native:start</code></p>
 
-    <h3>The packages CLARA.EMMA, CLARA.JAID, CLARA.ARES, CLARA.SETTINGS, CLARA.SARA and CLARA.VIOLET</h3>
-    <p>These are the six <a href="#applications">applications</a> that are files. Each package is there after the first launch of its application, and goes when you unload the application. The first name of each is the function that <code>clara.windows:launch</code> calls.</p>
-<p class="names" data-package="CLARA.EMMA"><code>clara.emma:edit</code></p>
-<p class="names" data-package="CLARA.JAID"><code>clara.jaid:browse</code></p>
+    <h3>The packages CLARA.EMMA, CLARA.JAID, CLARA.ARES, CLARA.SETTINGS, CLARA.SARA, CLARA.VIOLET and CLARA.EMOJI</h3>
+    <p>These are the seven <a href="#applications">applications</a> that are files. Each package is there after the first launch of its application, and goes when you unload the application. The first name of each is the function that <code>clara.windows:launch</code> calls. <code>CLARA.EMOJI</code> exports no name of its own.</p>
+<p class="names" data-package="CLARA.EMMA"><code>clara.emma:edit</code> <code>clara.emma:set-font</code></p>
+<p class="names" data-package="CLARA.JAID"><code>clara.jaid:browse</code> <code>clara.jaid:set-font</code></p>
 <p class="names" data-package="CLARA.ARES"><code>clara.ares:browse</code> <code>clara.ares:*home*</code></p>
 <p class="names" data-package="CLARA.SETTINGS"><code>clara.settings:settings</code></p>
 <p class="names" data-package="CLARA.SARA"><code>clara.sara:sara</code> <code>clara.sara:read-names</code> <code>clara.sara:make-model</code> <code>clara.sara:learn</code> <code>clara.sara:make-up</code></p>
@@ -5508,7 +5533,7 @@ error: nothing is mapped at #x0</pre>
 
     <h3>The package CLARA.PARKER</h3>
     <p><a href="#parker">Packages</a> tells the purpose of each of these. <code>clara.parker:parker</code> is the function of the application, which <code>clara.windows:launch</code> calls.</p>
-<p class="names" data-package="CLARA.PARKER"><code>clara.parker:available</code> <code>clara.parker:install</code> <code>clara.parker:installed</code> <code>clara.parker:update</code> <code>clara.parker:uninstall</code> <code>clara.parker:load-installed</code> <code>clara.parker:*sources*</code> <code>clara.parker:parker</code></p>
+<p class="names" data-package="CLARA.PARKER"><code>clara.parker:available</code> <code>clara.parker:install</code> <code>clara.parker:installed</code> <code>clara.parker:update</code> <code>clara.parker:uninstall</code> <code>clara.parker:load-installed</code> <code>clara.parker:*sources*</code> <code>clara.parker:parker</code> <code>clara.parker:set-font</code></p>
 
     <h3>The package CLARA.SOUND</h3>
     <p><a href="#sound">Sound</a> tells the purpose of each of these. The system calls <code>clara.sound:start</code> at its start.</p>
@@ -5524,13 +5549,14 @@ error: nothing is mapped at #x0</pre>
 <p class="names" data-package="CLARA.UHCI"><code>clara.uhci:open-controller</code> <code>clara.uhci:ports</code> <code>clara.uhci:frame</code> <code>clara.uhci:port-look</code> <code>clara.uhci:port-reset</code> <code>clara.uhci:port-off</code> <code>clara.uhci:open-pipe</code> <code>clara.uhci:close-pipe</code> <code>clara.uhci:submit</code> <code>clara.uhci:outcome</code> <code>clara.uhci:cancel</code> <code>clara.uhci:reset-toggle</code> <code>clara.uhci:port-back</code> <code>clara.uhci:shared-port</code></p>
 <p class="names" data-package="CLARA.HDA"><code>clara.hda:hda-p</code> <code>clara.hda:open-card</code> <code>clara.hda:card-rate</code> <code>clara.hda:card-event</code> <code>clara.hda:run</code> <code>clara.hda:halt</code> <code>clara.hda:advance</code> <code>clara.hda:under-way</code> <code>clara.hda:next-period</code> <code>clara.hda:hand-over</code></p>
 <p class="names" data-package="CLARA.VIRTIO"><code>clara.virtio:device-type</code> <code>clara.virtio:open-device</code> <code>clara.virtio:start-device</code> <code>clara.virtio:device-p</code> <code>clara.virtio:device-pci</code> <code>clara.virtio:device-event</code> <code>clara.virtio:device-features</code> <code>clara.virtio:register-8</code> <code>clara.virtio:register-16</code> <code>clara.virtio:register-32</code> <code>clara.virtio:open-queue</code> <code>clara.virtio:queue-p</code> <code>clara.virtio:queue-size</code> <code>clara.virtio:queue-add</code> <code>clara.virtio:queue-notify</code> <code>clara.virtio:queue-take</code></p>
-<p class="names" data-package="CLARA.INPUT"><code>clara.input:start</code> <code>clara.input:devices</code> <code>clara.input:pointer</code> <code>clara.input:pointer-changed</code> <code>clara.input:set-pointer-limits</code> <code>clara.input:key-character</code> <code>clara.input:send-keys-to</code> <code>clara.input:send-pointer-to</code> <code>clara.input:send-wheel-to</code> <code>clara.input:*repeat-delay*</code> <code>clara.input:*repeat-interval*</code> <code>clara.input:+up+</code> <code>clara.input:+down+</code> <code>clara.input:+left+</code> <code>clara.input:+right+</code> <code>clara.input:+home+</code> <code>clara.input:+end+</code> <code>clara.input:+page-up+</code> <code>clara.input:+page-down+</code> <code>clara.input:+insert+</code> <code>clara.input:+f1+</code> <code>clara.input:+alt+</code> <code>clara.input:+control+</code> <code>clara.input:plain-arrow</code></p>
+<p class="names" data-package="CLARA.INPUT"><code>clara.input:start</code> <code>clara.input:devices</code> <code>clara.input:pointer</code> <code>clara.input:pointer-changed</code> <code>clara.input:set-pointer-limits</code> <code>clara.input:key-character</code> <code>clara.input:send-keys-to</code> <code>clara.input:send-pointer-to</code> <code>clara.input:send-wheel-to</code> <code>clara.input:*repeat-delay*</code> <code>clara.input:*repeat-interval*</code> <code>clara.input:+up+</code> <code>clara.input:+down+</code> <code>clara.input:+left+</code> <code>clara.input:+right+</code> <code>clara.input:+home+</code> <code>clara.input:+end+</code> <code>clara.input:+page-up+</code> <code>clara.input:+page-down+</code> <code>clara.input:+insert+</code> <code>clara.input:+f1+</code> <code>clara.input:+alt+</code> <code>clara.input:+control+</code> <code>clara.input:+shift+</code> <code>clara.input:plain-arrow</code></p>
 <p class="names" data-package="CLARA.DISK"><code>clara.disk:start</code> <code>clara.disk:disks</code> <code>clara.disk:disk-p</code> <code>clara.disk:disk-name</code> <code>clara.disk:disk-sectors</code> <code>clara.disk:disk-read-only</code> <code>clara.disk:read-sectors</code> <code>clara.disk:write-sectors</code> <code>clara.disk:flush</code> <code>clara.disk:*patience*</code> <code>clara.disk:*arrival*</code> <code>clara.disk:*departure*</code></p>
 <p class="names" data-package="CLARA.FAT"><code>clara.fat:start</code> <code>clara.fat:volumes</code> <code>clara.fat:*volume*</code> <code>clara.fat:*image-volume*</code> <code>clara.fat:volume-p</code> <code>clara.fat:volume-disk</code> <code>clara.fat:volume-kind</code> <code>clara.fat:volume-first</code> <code>clara.fat:entries</code> <code>clara.fat:entry-p</code> <code>clara.fat:entry-name</code> <code>clara.fat:entry-short</code> <code>clara.fat:entry-directory-p</code> <code>clara.fat:entry-size</code> <code>clara.fat:names</code> <code>clara.fat:file-text</code> <code>clara.fat:read-file</code> <code>clara.fat:write-file</code> <code>clara.fat:remove-file</code> <code>clara.fat:copy-file</code> <code>clara.fat:move-file</code> <code>clara.fat:make-directory</code> <code>clara.fat:remove-directory</code> <code>clara.fat:free-bytes</code> <code>clara.fat:write-date</code></p>
 <p class="names" data-package="CLARA.NET"><code>clara.net:start</code> <code>clara.net:up</code> <code>clara.net:address</code> <code>clara.net:addresses</code> <code>clara.net:station</code> <code>clara.net:resolve</code> <code>clara.net:ping</code> <code>clara.net:fetch</code> <code>clara.net:fetch-text</code> <code>clara.net:connect</code> <code>clara.net:with-connection</code> <code>clara.net:serve</code> <code>clara.net:stop-serving</code> <code>clara.net:serving</code> <code>clara.net:*patience*</code> <code>clara.net:*again*</code> <code>clara.net:*name-server*</code> <code>clara.net:*name-port*</code> <code>clara.net:*ipv6*</code> <code>clara.net:*secure*</code> <code>clara.net:*latin-1*</code> <code>clara.net:*secret*</code></p>
 <p class="names" data-package="CLARA.RANDOM"><code>clara.random:start</code> <code>clara.random:bytes</code> <code>clara.random:below</code> <code>clara.random:*patience*</code></p>
 <p class="names" data-package="CLARA.TLS"><code>clara.tls:start</code> <code>clara.tls:trust</code> <code>clara.tls:roots</code></p>
-<p class="names" data-package="CLARA.LISTENER"><code>clara.listener:run</code> <code>clara.listener:answer</code> <code>clara.listener:read-and-answer</code> <code>clara.listener:answer-lines</code> <code>clara.listener:*record*</code> <code>clara.listener:*begun*</code> <code>clara.listener:*ended*</code> <code>clara.listener:*debugger*</code> <code>clara.listener:debugger</code></p>
+<p class="names" data-package="CLARA.REPL"><code>clara.repl:run</code> <code>clara.repl:answer</code> <code>clara.repl:read-and-answer</code> <code>clara.repl:answer-lines</code> <code>clara.repl:*record*</code> <code>clara.repl:*begun*</code> <code>clara.repl:*ended*</code> <code>clara.repl:*debugger*</code> <code>clara.repl:debugger</code></p>
+    <p>This package was <code>CLARA.LISTENER</code> before. That name still works as a nickname, so a file of yours that names <code>clara.listener:*record*</code> reads all the same.</p>
 
     <h3>The package CLARA.UNSAFE</h3>
     <p>This package is for drivers. You can write with <code>setf</code> what you can read with one of the first seven names.</p>

@@ -39,7 +39,7 @@
 ;;;; without it. The work is therefore kept as text as well, which every
 ;;;; system reads, in a directory that is the user's and that no upgrade
 ;;;; writes to, /home: a file init.lisp, which is the user's to write, and
-;;;; a file defined.lisp, which the listeners write, each form that defines
+;;;; a file defined.lisp, which the REPLs write, each form that defines
 ;;;; something as it was typed, in the place of an earlier one of the same
 ;;;; name, and a file settings.lisp, which the system writes whole, a form
 ;;;; for each setting that is not as the system came and one for the order
@@ -83,7 +83,7 @@
 (defvar *watcher* nil)      ; the thread that looks at the power button
 (defvar *state* nil)        ; what the kernel knows of this start: CLARA.UNSAFE:START-STATE
 (defvar *boot-volume* nil)  ; the volume that the machine was started from, or NIL when no disk has it
-(defvar *home-lock* (clara:make-lock "home")) ; one listener at a time writes down what was defined
+(defvar *home-lock* (clara:make-lock "home")) ; one REPL at a time writes down what was defined
 (defvar *patience* 60000)   ; how many milliseconds the user's text may take to load into a new world
 (defvar *nothing* (list 'nothing)) ; what READ-FROM-STRING gives when no form is left
 (defvar *report* nil)       ; what was said of how this world was made, and of what came into it since: lines, the newest first
@@ -432,7 +432,7 @@
 ;;; no system writes there but for the one file that is spoken of here, and
 ;;; an upgrade leaves it alone. Two files in it are what a world is made of
 ;;; beside the system's own: init.lisp, which the user writes, and
-;;; defined.lisp, which is written here, by RECORD, which the listeners
+;;; defined.lisp, which is written here, by RECORD, which the REPLs
 ;;; call with every form that was typed and went well.
 ;;;
 ;;; defined.lisp is a file of Lisp like any other: forms, and between them
@@ -895,7 +895,7 @@
         (when (equal old (known "defined.lisp"))
           (know "defined.lisp" new))))))
 
-;; From a listener: a form was typed and went well. One that defines
+;; From a REPL: a form was typed and went well. One that defines
 ;; something is written down, on the volume that the machine was started
 ;; from, and one that takes such a thing back takes it out of what was
 ;; written down; one at a time. That it could not be done is said, and is
@@ -1276,7 +1276,7 @@
 
 ;; The directory that is the user's, made when it is not there, and what a
 ;; world that was made from the files gets of it: init.lisp, and then what
-;; the listeners wrote down.
+;; the REPLs wrote down.
 (defun make-home ()
   (ignore-errors
     (on-volume (*boot-volume*)
@@ -2204,7 +2204,7 @@
   (setq *watcher* (clara::%own-thread #'watch-button :name "power button"))
   nil)
 
-(setq clara.listener:*record* #'record)
+(setq clara.repl:*record* #'record)
 (setq clara.windows::*keeper* #'keep-settings)
 
 ;;; The lines of Settings
@@ -2409,6 +2409,48 @@
           (t (clara.net::parse-address (funcall (find-symbol "TYPED-ADDRESS" "CLARA.ARES") text))
              text))))
 
+;; The colour that highlighted text stands on, as the Settings line shows it
+;; and reads it: three numbers from 0 to 255, red green and blue (issue #160).
+(defun colour-words (colour)
+  (if (and (consp colour) (= 3 (length colour)) (every #'integerp colour))
+      (format nil "~D ~D ~D" (first colour) (second colour) (third colour))
+      (value-words colour)))
+
+(defun colour-from (text)
+  (let ((text (trimmed text)) (numbers nil) (start 0))
+    (loop
+      (let* ((space (position #\Space text :start start))
+             (part (trimmed (subseq text start (or space (length text))))))
+        (when (plusp (length part))
+          (setq numbers (cons part numbers)))
+        (if space (setq start (1+ space)) (return))))
+    (setq numbers (nreverse numbers))
+    (unless (= 3 (length numbers))
+      (error "a colour is three numbers from 0 to 255, red green and blue, and ~A is not" text))
+    (mapcar (lambda (part)
+              (multiple-value-bind (number end) (parse-integer part :junk-allowed t)
+                (unless (and number (= end (length part)) (<= 0 number 255))
+                  (error "~A is no number from 0 to 255" part))
+                number))
+            numbers)))
+
+;; Three of the seven functions that tell a program where it runs read
+;; these variables of CLARA: MACHINE-INSTANCE the machine's name, and the
+;; two site names where it stands (issue #617). The substrate reads them
+;; (kernel/lisp/builtin.c), so they live in CLARA, which it reaches; the
+;; machine knows none of them, so the owner types them into Settings, which
+;; keeps them on the disk, and until then each is NIL, which the standard
+;; lets it be.
+(defvar clara::*machine-instance* nil) ; the machine's own name, as the owner gives it
+(defvar clara::*short-site-name* nil)  ; where the machine stands, in a word or two
+(defvar clara::*long-site-name* nil)   ; where it stands, at more length
+
+;; A line of a text whose value is the text itself: any words name a site
+;; or a machine, and nothing is NIL (issue #617).
+(defun site-from (text)
+  (let ((text (trimmed text)))
+    (if (plusp (length text)) text)))
+
 (clara.windows:define-setting "Time zone" "System" 'clara:*time-zone*
   :choices *zones* :says #'zone-words :note "where the machine is, for the clock")
 ;; Nothing is heard when it changes: a machine of the tests is to stay silent (Julio's issue #219).
@@ -2490,6 +2532,18 @@
 ;; Ares is an application, and its package is there once its file is loaded: Enter on the line loads it.
 (clara.windows:define-setting "Page that it opens" "Ares" "clara.ares:*home*" :application "Ares" :default nil
   :read #'page-from :says (text-words "its own page") :note "where a window of Ares opens")
+;; The colour that highlighted text stands on (issue #160). A world keeps it
+;; (it is in CLARA.SYSTEM:*SETTINGS* already), and Enter edits it as a text.
+(clara.windows:define-setting "Colour" "Highlight" 'clara.windows:*highlight*
+  :read #'colour-from :says #'colour-words :text #'colour-words
+  :note "the colour that highlighted text stands on")
+
+;; The Emoji application, which shows the pictures in a grid and copies the
+;; one that is picked (Julio's issue #251). It is a file on the volume, as
+;; Emma and the others that lisp/terminal.lisp installs are; this one is
+;; installed here, after that file has run, so it comes in the list after
+;; Console and before Parker.
+(clara.windows:install-application "Emoji" "emoji.lisp")
 
 (clara.windows:define-command "Restart" (lambda () (asked :again)))
 (clara.windows:define-command "Shut Down" (lambda () (asked :off)))

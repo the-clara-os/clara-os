@@ -42,6 +42,9 @@ section "Applications" of `DESIGN.md` has the decisions.
 - **Exports and tests work as for other files.** The exports of the package go into a list of the manual.
   lisp/host/tests.lisp loads the file itself, next to the others. That is why an application has a function
   there without the launcher.
+- **An application whose package exports nothing needs no names list in the manual.** `make site`'s
+  `check_names` compares only exported names. CLARA.EMOJI exports nothing, so site/manual.html needs no
+  `<p class="names" data-package="CLARA.EMOJI">`.
 - **`unload-application` removes only the new packages.** It stops the threads and deletes the packages
   that are new after the load. A file that puts its definitions in another package leaves them behind.
 - **Launch another application by name, never by symbol.** Use `(clara.windows:launch "Emma" name)` and hold
@@ -53,6 +56,15 @@ section "Applications" of `DESIGN.md` has the decisions.
   - In the manual: its six lists of applications and the listing of the system files. Also the sentences
     that count the applications, a section of its own and the names of its package.
   - README.md, which lists the applications in a table.
+- **A new application installs in lisp/system.lisp, not lisp/terminal.lisp.** terminal.lisp installs the
+  six that came before. The system loads system.lisp after terminal.lisp and before parker.lisp, so an
+  install there puts the application after Console and before Parker in the launcher list. The Makefile
+  copies `lisp/*.lisp` onto the boot volume by a wildcard, so a new application file needs no Makefile
+  change.
+- **A new application moves every launcher-list fixture at once.** The list is in five host-test fixtures,
+  the manual's byte-checked session blocks and the directory listing, and tools/session.txt, resumed.txt,
+  network.txt and upgrade.txt. Each must show the new name in boot order, after Console and before Parker.
+  This also holds for the lists that already carry a later app, Sun, Hello or Greeting, after Parker.
 
 ## Names of applications
 

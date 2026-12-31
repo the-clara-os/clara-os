@@ -18,6 +18,42 @@
 (C T T)
 > (progn (setf (symbol-function 'svref) *svref*) (let ((before *asked*)) (list (first-of (vector 'e)) (= *asked* before))))
 (E T)
+> (list (lambda (x) x) (lambda (x) x))
+(#<FUNCTION (LAMBDA (X)) {...}> #<FUNCTION (LAMBDA (X)) {...}>)
+> (list (clara:make-lock) (clara:make-lock "mutex") (clara:make-event) (clara:make-event "gate"))
+(#<LOCK {...}> #<LOCK "mutex"> #<EVENT {...}> #<EVENT "gate">)
+> (list (clara:make-thread (lambda () nil)) (clara:make-thread (lambda () nil) :name "worker"))
+(#<THREAD {...}> #<THREAD "worker">)
+> (defmethod demo-area ((shape integer)) shape)
+#<STANDARD-METHOD DEMO-AREA (INTEGER) {...}>
+> (list #'car #'cons)
+(#<FUNCTION CAR> #<FUNCTION CONS>)
+> (defstruct demo-typed (n 0 :type fixnum) (s "x" :type string) any)
+DEMO-TYPED
+> (handler-case (make-demo-typed :n "seven") (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+("seven" FIXNUM)
+> (let ((d (make-demo-typed))) (handler-case (setf (demo-typed-n d) 'x) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))))
+(X FIXNUM)
+> (let ((d (make-demo-typed :n 7 :s "ok"))) (list (demo-typed-n d) (demo-typed-s d) (setf (demo-typed-any d) 'whatever)))
+(7 "ok" WHATEVER)
+> (make-demo-typed :n 3 :s "fine")
+#S(DEMO-TYPED :N 3 :S "fine" :ANY NIL)
+> (defstruct (boa-aux (:constructor make-boa-aux (&aux a b))) a (b 0 :type integer))
+BOA-AUX
+> (let ((s (make-boa-aux))) (list (boa-aux-b s) (setf (boa-aux-a s) 'p) (setf (boa-aux-b s) 10) (handler-case (setf (boa-aux-b s) 'x) (type-error () 'rejected)) (list (boa-aux-a s) (boa-aux-b s))))
+(NIL P 10 REJECTED (P 10))
+> (let ((c (cons 'a 'b)) (s "hi") (v (vector 1 2 3)))
+    (list (eq (clara:object-at (cl::%address c)) c)
+          (eq (clara:object-at (cl::%address s)) s)
+          (eq (clara:object-at (cl::%address v)) v)
+          (eq (clara:object-at (cl::%address 'car)) 'car)))
+(T T T T)
+> (handler-case (clara:object-at (1+ (cl::%address (cons 1 2)))) (error () :no-object))
+:NO-OBJECT
+> (handler-case (clara:object-at 5) (error () :no-object))
+:NO-OBJECT
+> (handler-case (clara:object-at -1) (type-error () :bad-type))
+:BAD-TYPE
 > (list (stringp (clara.sound:card)) (clara.sound:tone 'a4 200 :pan 100) (clara.sound:wait) (clara.sound:play-file "/ding.wav") (clara.sound:wait))
 (T T T T T)
 ^H 200 ms, 88 turns, 0 left, 8192 right
@@ -104,7 +140,7 @@ error: CAR wants a list, and #<FUNCTION DRAIN> is not one
          (list (charge 5) (charge *tank*)))
 (5 (LITRES 5))
 > (list (defmethod charge ((s string)) 0) (handler-case (charge "full") (error (c) (princ-to-string c))))
-(#<STANDARD-METHOD CHARGE (STRING)> "CHARGE has the method #<STANDARD-METHOD CHARGE (STRING)>, with nothing before its parameters: it can be + or :AROUND")
+(#<STANDARD-METHOD CHARGE (STRING) {...}> "CHARGE has the method #<STANDARD-METHOD CHARGE (STRING) {...}>, with nothing before its parameters: it can be + or :AROUND")
 > (list (defgeneric charge (thing)) (charge "full") (handler-case (charge 5) (error () 'no-method)))
 (#<STANDARD-GENERIC-FUNCTION CHARGE (2)> 0 NO-METHOD)
 > (destructuring-bind (first second &rest others) (list 1 2 3 4 5 6) (list first second others))
@@ -193,7 +229,7 @@ error: the thread #<THREAD "spinner"> was stopped
 (NIL T T)
 > (list (clara:current-thread) (- (length (clara:all-threads)) *threads*)
         (clara.windows:running-p) (mapcar #'clara.windows:window-title (clara.windows:windows)) (where))
-(#<THREAD "listener"> 2 T ("REPL") (40 64))
+(#<THREAD "REPL"> 3 T ("REPL") (40 64))
 > (progn (setq clara.windows:*clock* (lambda (time) (if (integerp time) "another clock" "no time"))) ; the second is
     (list (clara:thread-name clara.windows::*timekeeper*)               ; the clock's: it asks whatever clock there is,
           (until (equal clara.windows::*time* "another clock"))))       ; a time, within the second
@@ -232,10 +268,10 @@ T
 (#P"/clara/clara.image" NIL NIL)
 > (with-open-file (in "/clara/a file with a long name.text") (list (read-line in) (read-line in)))
 ("line 0 of 300" "line 1 of 300")
-> (list (load "/clara/kept.lisp") (load "/clara/listener.lisp"))
+> (list (load "/clara/kept.lisp") (load "/clara/repl.lisp"))
 (T T)
 > (list (clara.windows:applications) (find-package "CLARA.EMMA") (package-name (find-package "CLARA.JAID")) (hi))
-(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Parker") NIL "CLARA.JAID" THERE)
+(("REPL" "Emma" "Jaid" "Ares" "Settings" "Sara" "Violet" "Console" "Emoji" "Parker") NIL "CLARA.JAID" THERE)
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
 (KEYBOARDS AND POINTERS 3)
 > (clara.terminal:history)
@@ -263,7 +299,7 @@ T
 ^M sendkey shift-0
 ^M sendkey ret
 (T OK OK)
-> (defun calm () (let ((clara.listener:*debugger* nil)) (busy)))       ; the window's debugger off, which Ctrl-C stops in
+> (defun calm () (let ((clara.repl:*debugger* nil)) (busy)))       ; the window's debugger off, which Ctrl-C stops in
 CALM
 > (list 'running (clara:wait-event *seen* 60000))                       ; what never ends says in the window that it runs,
 ^T (calm)
@@ -288,11 +324,11 @@ And here? (y or n) n
 > (loop)
 ^C
 error: interrupted from the keyboard
-> (setq clara.listener:*debugger* t)                                     ; the debugger of the first boot, again
+> (setq clara.repl:*debugger* t)                                     ; the debugger of the first boot, again
 T
 > (trip "north" 30 12)                                                   ; RETURN leaves the call that is looked at with the
 
-debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "REPL">:
  division by zero
 
 Type HELP for debugger help.
@@ -310,7 +346,7 @@ STAGE
 DEPART
 > (list (depart 7) *print-base* (get 'stage :cleaned))                   ; from there, with what the calls inside it bound and
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CAR wants a list, and 7 is not one
 
 Type HELP for debugger help.
@@ -330,7 +366,7 @@ SLOW-STAGE
 T
 > (list (clara.native:translated-p 'slow-stage) (slow-stage 7) (slow-stage 8))
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CAR wants a list, and 7 is not one
 
 Type HELP for debugger help.
@@ -342,7 +378,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A return (values 5 6)
 0] return (values 5 6)
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CAR wants a list, and 8 is not one
 
 Type HELP for debugger help.
@@ -359,7 +395,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 (NIL (5 6) :SLOW)
 > (mapcar (lambda (x) (/ 10 x)) '(1 0 5))
 
-debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "REPL">:
  division by zero
 
 Type HELP for debugger help.
@@ -375,7 +411,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 PACE-OF
 > (list (pace-of 30) (pace-of 6))                                        ; with the definition that the name has now
 
-debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "listener">:
+debugger invoked on a DIVISION-BY-ZERO in thread #<THREAD "REPL">:
  division by zero
 
 Type HELP for debugger help.
@@ -390,9 +426,9 @@ PACE-OF
 ^A restart-frame
 0] restart-frame
 (10 2)
-> (car 7)                                                                ; the calls of the listener itself it does not leave
+> (car 7)                                                                ; the calls of the REPL itself it does not leave
 
-debugger invoked on a TYPE-ERROR in thread #<THREAD "listener">:
+debugger invoked on a TYPE-ERROR in thread #<THREAD "REPL">:
  CAR wants a list, and 7 is not one
 
 Type HELP for debugger help.
@@ -403,29 +439,29 @@ restarts (invokable by number or by possibly-abbreviated name):
 ((LAMBDA NIL))
 ^A b
 0] b
-(CLARA.LISTENER:RUN)
+(CLARA.REPL:RUN)
 ^A return 1
 5] return 1
-The call is the listener's own, and the debugger cannot leave it.
+The call is the REPL's own, and the debugger cannot leave it.
 ^A restart-frame
 5] restart-frame
-The call is the listener's own, and the debugger cannot leave it.
+The call is the REPL's own, and the debugger cannot leave it.
 ^A f 0
 5] f 0
 ((LAMBDA NIL))
 ^A return 1
 0] return 1
 1
-> (setq clara.listener:*debugger* nil)
+> (setq clara.repl:*debugger* nil)
 NIL
 > (defun spin-sum () (write-line "summing now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (+ s i) i (+ i 1)))))
 SPIN-SUM
-> (let ((clara.listener:*debugger* t)) (spin-sum))                       ; CONTINUE goes on from where Ctrl-C
+> (let ((clara.repl:*debugger* t)) (spin-sum))                       ; CONTINUE goes on from where Ctrl-C
 summing now
 ^W ^summing now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -450,12 +486,12 @@ NIL
 SLOW-SPIN-SUM
 > (setq clara.native:*translate* t)
 T
-> (let ((clara.listener:*debugger* t)) (slow-spin-sum))                  ; exact: in code for the processor, in
+> (let ((clara.repl:*debugger* t)) (slow-spin-sum))                  ; exact: in code for the processor, in
 summing slowly
 ^W ^summing slowly
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -478,12 +514,12 @@ NIL
 SUM-PART
 > (defun call-sum () (write-line "calling now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (+ s (sum-part i) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0) (sum-part 0)) i (+ i 1)))))
 CALL-SUM
-> (let ((clara.listener:*debugger* t)) (call-sum))
+> (let ((clara.repl:*debugger* t)) (call-sum))
 calling now
 ^W ^calling now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -501,12 +537,12 @@ NIL
 (T T)
 > (defun apply-sum () (write-line "applying now") (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 1000)))) (setq s (apply #'+ s i nil) i (+ i 1)))))
 APPLY-SUM
-> (let ((clara.listener:*debugger* t)) (apply-sum))                      ; function in C calls one, and where
+> (let ((clara.repl:*debugger* t)) (apply-sum))                      ; function in C calls one, and where
 applying now
 ^W ^applying now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -524,12 +560,12 @@ NIL
 (T T)
 > (defun nap-sum () (write-line "sleeping now") (list (sleep 2) :slept))
 NAP-SUM
-> (let ((clara.listener:*debugger* t)) (nap-sum))                        ; a function in C waits.
+> (let ((clara.repl:*debugger* t)) (nap-sum))                        ; a function in C waits.
 sleeping now
 ^W ^sleeping now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -544,12 +580,12 @@ restarts (invokable by number or by possibly-abbreviated name):
 (NIL :SLEPT)
 > (defun long-product () (let ((x (1- (ash 1 2800000)))) (write-line "multiplying now") (integer-length (* x x))))
 LONG-PRODUCT
-> (let ((clara.listener:*debugger* t)) (long-product))                   ; A long product now offers CONTINUE too (#742).
+> (let ((clara.repl:*debugger* t)) (long-product))                   ; A long product now offers CONTINUE too (#742).
 multiplying now
 ^W ^multiplying now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.
@@ -561,6 +597,44 @@ restarts (invokable by number or by possibly-abbreviated name):
 (LONG-PRODUCT)
 ^A top
 0] top
+> (defun long-print () (let ((x (1- (ash 1 2800000)))) (write-line "printing now") (plusp (length (princ-to-string x)))))
+LONG-PRINT
+> (let ((clara.repl:*debugger* t)) (long-print))                     ; printing a long integer offers CONTINUE now (#753)
+printing now
+^W ^printing now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(LONG-PRINT)
+^A top
+0] top
+> (defun long-read () (let ((s (make-string 2000000 :initial-element #\9))) (write-line "reading now") (integerp (read-from-string s))))
+LONG-READ
+> (let ((clara.repl:*debugger* t)) (long-read))                      ; reading one offers CONTINUE too (#753)
+reading now
+^W ^reading now
+^C
+
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
+ interrupted from the keyboard
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where Ctrl-C stopped the computation.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(COMMON-LISP::%READ-STRING "999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999...
+^A top
+0] top
 > (defun st-sum (n) (break "summing") (let ((s 0)) (dotimes (i n s) (setq s (+ s i)))))  ; step, next and out (issue #740)
 ST-SUM
 > (defun st-plus (x) (+ x 100))
@@ -569,9 +643,9 @@ ST-PLUS
 ST-RUN
 > (list (clara.native:translate 'st-sum) (clara.native:translate 'st-plus) (clara.native:translate 'st-run))
 (ST-SUM ST-PLUS ST-RUN)
-> (let ((clara.listener:*debugger* t)) (st-run 4))                       ; next walks the frame, out leaves it
+> (let ((clara.repl:*debugger* t)) (st-run 4))                       ; next walks the frame, out leaves it
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  summing
 
 Type HELP for debugger help.
@@ -584,7 +658,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A next
 0] next
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -602,7 +676,7 @@ I = 1
 ^A next
 0] next
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -620,7 +694,7 @@ I = 2
 ^A out
 0] out
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the call returned, and the step stopped in the caller
 
 Type HELP for debugger help.
@@ -647,9 +721,9 @@ PDEEP
 PSHALLOW
 > (list (clara.native:translated-p 'mshallow) (clara.native:translated-p 'pshallow))
 (NIL T)
-> (let ((clara.listener:*debugger* t)) (mshallow))
+> (let ((clara.repl:*debugger* t)) (mshallow))
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  in the machine
 
 Type HELP for debugger help.
@@ -662,7 +736,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A step
 0] step
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -675,7 +749,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A step
 0] step
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -687,9 +761,9 @@ restarts (invokable by number or by possibly-abbreviated name):
 (MDEEP 10)
 ^A top
 0] top
-> (let ((clara.listener:*debugger* t)) (pshallow))
+> (let ((clara.repl:*debugger* t)) (pshallow))
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  in the processor
 
 Type HELP for debugger help.
@@ -702,7 +776,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A step
 0] step
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -715,7 +789,7 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A step
 0] step
 
-debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "listener">:
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
  the step stopped at the next safe point
 
 Type HELP for debugger help.
@@ -727,6 +801,44 @@ restarts (invokable by number or by possibly-abbreviated name):
 (PDEEP 20)
 ^A top
 0] top
+> (setq clara.native:*translate* nil)                                    ; out shows the values a machine frame returned (issue #755)
+NIL
+> (defun vout-inner (y) (break "inner") (values (+ y 7) (* y 2)))
+VOUT-INNER
+> (defun vout-outer () (list :outer (multiple-value-list (vout-inner 10))))
+VOUT-OUTER
+> (setq clara.native:*translate* t)
+T
+> (list (clara.native:translated-p 'vout-inner) (clara.native:translated-p 'vout-outer))
+(NIL NIL)
+> (let ((clara.repl:*debugger* t)) (vout-outer))
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ inner
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(VOUT-INNER 10)
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ the call returned 17 20, and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(VOUT-OUTER)
+^A continue
+0] continue
+(:OUTER (17 20))
 > (mapcar #'clara.native:translate '(slow-stage slow-spin-sum))          ; code for the processor again, as the resumed world expects
 (SLOW-STAGE SLOW-SPIN-SUM)
 > (list (symbolp (gensym)) (string-upcase "it is all here"))
@@ -797,6 +909,34 @@ error: this surface is of a machine that was switched off: a world is saved with
 (T T)
 > (list (mapcar #'clara.windows:window-title (clara.windows:windows)) (package-name (find-package "CLARA.EMMA")))
 (("Emma - /clara/hello.lisp" "Jaid - /clara/" "A picture" "REPL") "CLARA.EMMA")
+> (let* ((editor (clara.emma::open-editor nil :columns 10 :rows 3 :font (clara.type:font "Mono" 15 :bold t))) ; an editor's
+         (window (clara.emma::editor-window editor))                                   ; letters step with Ctrl and +, and a
+         (wide (clara.draw:surface-width (clara.windows:window-surface window))))       ; program sets its font (issue #176)
+    (clara.emma::key editor (+ clara.input:+control+ 43))
+    (prog1 (list (clara.type:font-size (clara.emma::editor-font editor))                ; 16 after the step, the window wider,
+                 (> (clara.draw:surface-width (clara.windows:window-surface window)) wide) ; and 15 again once SET-FONT is told
+                 (clara.type:font-size (clara.emma:set-font editor (clara.type:font "Mono" 15 :bold t))))
+      (clara.windows:close-window window)))
+(16 T 15)
+> (let* ((editor (clara.emma::open-editor nil :columns 20 :rows 3 :font (clara.type:font "Mono" 15))) ; Emma makes its rows
+         (line (coerce (list #\a (code-char 128512) #\b) 'string))                     ; with the emoji in cells, so one is a
+         (wide (clara.emma::editor-wide editor)))                                       ; picture across two cells, not a box;
+    (map nil (lambda (c) (clara.emma::key editor (char-code c))) line)                 ; a place steps to its cell by the width
+    (clara.emma::render editor)                                                         ; of the characters before it (#249):
+    (prog1 (list (clara.emma::place-to-cell line 0 3)                                   ; the cursor is four cells along,
+                 (char= (char (car (svref (clara.emma::editor-shown editor) 0)) 2) clara.draw:+taken+) ; the emoji's second
+                 (progn (clara.emma::point editor (+ wide 1) 2 1) (clara.emma::editor-column editor))   ; cell is its +TAKEN+,
+                 (progn (clara.emma::point editor (+ (* 3 wide) 1) 2 1) (clara.emma::editor-column editor))) ; a click lands on
+      (clara.windows:close-window (clara.emma::editor-window editor))))                 ; the emoji (1) or past it (2)
+(4 T 1 2)
+> (let* ((sans (clara.type:font "Sans" 13))                                             ; Jaid, Parker and Settings write a
+         (browser (clara.jaid::open-browser "/clara/" :columns 30 :rows 6 :font sans))) ; row as a line of text, not a grid of
+    (clara.jaid::render browser)                                                        ; cells, for a font whose letters
+    (prog1 (list (clara.type:one-width-p sans)                                          ; differ in width (issue #179): Sans is
+                 (clara.type:one-width-p (clara.type:font "Mono" 13))                   ; not of one width, Mono and the
+                 (clara.type:one-width-p nil))                                          ; console's letters are
+      (clara.windows:close-window (clara.jaid::browser-window browser))))
+(NIL T T)
 > (list (cursor-at 0 0)
         (until (= (clara.draw:pixel (clara.windows:window-surface (cadr (clara.windows:windows))) 0 0)
                   (clara.draw:color 232 227 244))))

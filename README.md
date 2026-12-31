@@ -112,6 +112,7 @@ at any size, with color emoji. These applications come with it:
 | Violet | An IRC client. It connects to a server with TLS and shows the channels and the private conversations in one window. |
 | Sara | A tiny language model. It's a GPT with 4,192 parameters that learns names one character at a time and makes up new ones while you watch: Andrej Karpathy's microGPT, rewritten for ClaraOS from the Common Lisp version in Mark Watson's *Loving Common Lisp*. |
 | Console | What the serial console says, in a window. |
+| Emoji | A grid of the pictures. Arrows move, Enter or a click copies the one you pick, and Ctrl-V types it in any window. |
 | Parker | The package manager. |
 
 **A network stack.** ClaraOS speaks ARP, IPv4, UDP, DHCP, DNS, TCP, HTTP and

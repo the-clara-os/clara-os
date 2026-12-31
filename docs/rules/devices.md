@@ -77,6 +77,11 @@ section "Devices" of `DESIGN.md` has the decisions.
   a moment that no session knows. Also wait before the session ends, or the machine is gone before the last
   period. Do not stop a sound that plays, because its length would then be that of the moment.
 - **The manual types its sound examples too.** Only their answers are checked.
+- **A self-test that exercises a hook makes no sound once a boot hands the hook a real driver.** The
+  embedded self-tests run twice: at boot, before `lisp/sound.lisp` hands over `%bell`, and again from the
+  prompt through `(cl::%self-test)`, which tools/resumed.txt does on a resumed image where `%bell` is
+  already the real beep. A self-test that calls `yes-or-no-p` must bind the hook off
+  (`(let ((cl::%bell nil)) ...)`), or the resumed boot's sound test hears an extra tone (issue #392).
 
 ## Nobody hears the tests
 
@@ -241,6 +246,10 @@ section "Devices" of `DESIGN.md` has the decisions.
 - **A keyboard hands on the code of a character.** A key that types no character gets a code from
   `char-code-limit` on (`clara.input:+up+` and its like, `+f1+` and the eleven after it). With Alt held, add
   `clara.input:+alt+`.
+- **A key that types no character carries `+shift+` while Shift is held (issue #157).** `+shift+` is
+  `#x800000`, above `+alt+` and `+control+`. A window that treats a movement key as itself takes the
+  Shift off with `logandc2`, as it does for Ctrl on an arrow with `plain-arrow`. A key that types a
+  character does not carry it. Shift there gives the upper character instead.
 - **Pass over unknown codes, and look before `code-char`.** A taker of codes passes over the ones it does
   not know. It never gives one to `code-char` without a look. `clara.console:read-edited-line` does that for
   each prompt.
@@ -248,6 +257,13 @@ section "Devices" of `DESIGN.md` has the decisions.
   that types no character is that key. A window that gives Ctrl with an arrow no meaning of its own calls
   `clara.input:plain-arrow` on the code of a key event. A new reader of the arrows says what it does with the
   Ctrl codes (issue #705).
+- **Ctrl with the "-" or "=" key is that key's code with `+control+` added (issue #176, the window font
+  keys).** `key-character` treats keys 12 and 13 as it treats an arrow with Ctrl. Ctrl-- is 45 with
+  `+control+`, and Ctrl-+ (Ctrl with Shift and the "=" key) is 43 with it.
 - **The window manager keeps Alt and Tab for itself, in `key-typed`.**
+- **One telling is one row or one line (issue #161).** While a window's button is held and the pointer
+  lies outside it, a window-manager thread tells the window again, with no bigger step. The terminal's
+  `dragged` and Emma's `drag` each move one row or one line per telling. A shorter sleep makes the follow
+  faster the further out, not a longer step.
 - **A session sends such keys through the QEMU monitor.** Examples: `^M sendkey up`, `^M sendkey alt-tab`,
   `^M sendkey ctrl-s`.

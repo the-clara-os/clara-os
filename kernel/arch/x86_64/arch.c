@@ -4,6 +4,44 @@ const char *const arch_name = "x86_64";
 const char *const arch_kernel = "BOOTX64.EFI";
 const char *const arch_feature = "X86-64";
 
+/* The processor's name for MACHINE-VERSION (builtin.c, issue #617), as
+ * CPUID spells it in the brand string of its extended leaves 80000002h to
+ * 80000004h: 48 bytes, often with spaces in front, which this leaves out.
+ * 0 when the processor has no such leaves, and MACHINE-VERSION is NIL. */
+size_t arch_processor(char *buffer, size_t size)
+{
+    uint32_t a, b, c, d;
+    char brand[48];
+    size_t at = 0, start, end, length;
+
+    if (!size)
+        return 0;
+    cpuid(0x80000000, &a, &b, &c, &d);
+    if (a < 0x80000004)
+        return 0;
+    for (uint32_t leaf = 0x80000002; leaf <= 0x80000004; leaf++) {
+        uint32_t words[4];
+
+        cpuid(leaf, &words[0], &words[1], &words[2], &words[3]);
+        for (int w = 0; w < 4; w++)
+            for (int byte = 0; byte < 4; byte++)
+                brand[at++] = (char)(words[w] >> (byte * 8));
+    }
+    for (end = 0; end < sizeof brand && brand[end]; end++) /* the string ends at the first NUL */
+        ;
+    for (start = 0; start < end && brand[start] == ' '; start++) /* Intel pads the front with spaces */
+        ;
+    length = end - start;
+    while (length && brand[start + length - 1] == ' ')
+        length--;
+    if (length > size - 1)
+        length = size - 1;
+    for (size_t i = 0; i < length; i++)
+        buffer[i] = brand[start + i];
+    buffer[length] = '\0';
+    return length;
+}
+
 #define COM1 0x3f8
 
 void arch_early_init(void)

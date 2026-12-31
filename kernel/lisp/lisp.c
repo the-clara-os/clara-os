@@ -2,7 +2,7 @@
  * of the Lisp world does. The world is an image, when the boot volume had
  * one that this kernel can take (image.c); and otherwise it is made here,
  * out of the files of lisp/, with the runtime tested on the way. Then the
- * console, the drivers and the listener are started, which reads forms,
+ * console, the drivers and the REPL are started, which reads forms,
  * evaluates them and prints what they give. */
 #include "lisp.h"
 
@@ -1452,6 +1452,37 @@ void lisp_selftest(void)
  * is the function that evaluates a form by compiling it
  * (CLARA.COMPILER:EVALUATE, lisp/compiler.lisp), each form goes to that:
  * what is written down is then what compiled code makes of the text. */
+/* The address between braces that a nameless function, lock, event, thread
+ * or method is written with (issue #260) is another at every boot, so the
+ * self-test cannot hold a text against it. As tools/boottest.sh and the
+ * host tests do, {HEX}> becomes {...}> here, before what a text gave is
+ * held against what it has to be: a missing or a spare address is still
+ * caught, only the digits are let go. */
+static void strip_identity(struct text *printed)
+{
+    size_t read = 0, write = 0;
+
+    while (printed->chars[read]) {
+        if (printed->chars[read] == '{') {
+            size_t end = read + 1;
+            while ((printed->chars[end] >= '0' && printed->chars[end] <= '9') ||
+                   (printed->chars[end] >= 'A' && printed->chars[end] <= 'F'))
+                end++;
+            if (end >= read + 4 && printed->chars[end] == '}' && printed->chars[end + 1] == '>') {
+                printed->chars[write++] = '{';
+                printed->chars[write++] = '.';
+                printed->chars[write++] = '.';
+                printed->chars[write++] = '.';
+                read = end; /* the } and the > are copied next */
+                continue;
+            }
+        }
+        printed->chars[write++] = printed->chars[read++];
+    }
+    printed->chars[write] = 0;
+    printed->length = write;
+}
+
 static void evaluate_text(const char *source, struct text *printed, lisp compiler)
 {
     struct lisp_reader r;
@@ -1470,6 +1501,7 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
             for (const char *s = "error: "; *s; s++)
                 text_put(printed, *s);
             lisp_princ(lisp_values.value[0], text_put, printed);
+            strip_identity(printed);
             return;
         }
         for (unsigned i = 0; i < lisp_values.count; i++) {
@@ -1480,6 +1512,7 @@ static void evaluate_text(const char *source, struct text *printed, lisp compile
     }
     if (status != LISP_READ_END)
         panic("lisp self-test: %s was not read", source);
+    strip_identity(printed);
 }
 
 #define STACK_FULL "error: the stack is full: the forms are nested too deep, or a function calls itself without end"
@@ -1953,17 +1986,17 @@ static const struct {
     { "(add 1)", "error: #<FUNCTION ADD> got too few arguments" },
     { "(add 1 2 3)", "error: #<FUNCTION ADD> got too many arguments" },
     { "((lambda (x) (* x x)) 7)", "49" },
-    { "(lambda (x) x)", "#<FUNCTION (LAMBDA (X))>" },
+    { "(lambda (x) x)", "#<FUNCTION (LAMBDA (X)) {...}>" },
     { "(funcall (lambda (&optional (a 1) (b (+ a 1) b-p)) (list a b b-p)))", "(1 2 NIL)" },
     { "(funcall (lambda (&optional (a 1) (b (+ a 1) b-p)) (list a b b-p)) 5 6)", "(5 6 T)" },
     { "(funcall (lambda (a &rest more) (list a more)) 1 2 3)", "(1 (2 3))" },
     { "(funcall (lambda (&key a (b 2) ((:see c) 3 c-p)) (list a b c c-p)) :b 5 :see 6)", "(NIL 5 6 T)" },
     { "(funcall (lambda (&key a) a) :b 1)",
-      "error: #<FUNCTION (LAMBDA (&KEY A))> does not take the keyword argument :B" },
+      "error: #<FUNCTION (LAMBDA (&KEY A)) {...}> does not take the keyword argument :B" },
     { "(funcall (lambda (&key a) a) :b 1 :allow-other-keys t)", "NIL" },
     { "(funcall (lambda (&key a &allow-other-keys) a) :b 1 :a 2 :a 3)", "2" },
     { "(funcall (lambda (&key a) a) :a)",
-      "error: #<FUNCTION (LAMBDA (&KEY A))> got an odd number of keyword arguments" },
+      "error: #<FUNCTION (LAMBDA (&KEY A)) {...}> got an odd number of keyword arguments" },
     { "(funcall (lambda (&rest all &key a) (list a all)) :a 1)", "(1 (:A 1))" },
     { "(funcall (lambda (a &aux (b (* a 2))) (list a b)) 4)", "(4 8)" },
     { "(defun make-counter () (let ((n 0)) (lambda () (setq n (+ n 1)))))", "MAKE-COUNTER" },
@@ -2341,7 +2374,7 @@ static const struct {
       "((A LIST) -1 B)" },
     { "(handler-case (union '(1) '(1) :test #'eql :test-not #'eql) (error (c) (princ-to-string c)))",
       "\"UNION takes :TEST or :TEST-NOT, and not both\"" },
-    /* the ten variables of a prompt (issue #326) are special variables. A listener sets them, and here nothing does,
+    /* the ten variables of a prompt (issue #326) are special variables. A REPL sets them, and here nothing does,
        so the text binds the four that are also functions and asks whether the other six are there */
     { "(let ((* 2) (+ 3) (- 4) (/ '(8 2))) (list (* * 3) (symbol-value '*) (+ + 1) (- -) (apply #'/ /) (boundp"
       " '***) (boundp '///) (boundp '+++)))",
@@ -2500,7 +2533,7 @@ static const struct {
     /* what an object is, as the name of a class (lisp/clos.lisp) */
     { "(mapcar #'cl::%type-of (list 1 #\\a nil 'a '(1) \"s\" (vector) #'car (find-package \"KEYWORD\")"
       " (clara:current-thread)))",
-      "(INTEGER CHARACTER NULL SYMBOL CONS STRING VECTOR FUNCTION PACKAGE T)" },
+      "(INTEGER CHARACTER NULL SYMBOL CONS STRING VECTOR FUNCTION PACKAGE CLARA:THREAD)" },
     { "(mapcar #'cl::%type-of (list 1 (ash 1 62) (- (ash 1 62)) (- -1 (ash 1 62))))", "(INTEGER BIGNUM INTEGER BIGNUM)" },
     { "(progn (defstruct ty a) (list (cl::%type-of (make-ty)) (get 'ty 'cl::%structure)"
       " (cl::%type-of (make-condition 'simple-error :format-control \"x\"))))",
@@ -2542,7 +2575,7 @@ static const struct {
       " (eq (cl::%function-structure f) s) (cl::%type-of f) (cl::%type-of g) (cl::%function-structure g)"
       " (funcall f 10) (functionp f) (cl::%function-structure #'car) (cl::%function-structure 5)"
       " (cl::%function-structure s) (prin1-to-string f))))",
-      "(NIL T T CARRIED FUNCTION NIL 11 T NIL NIL NIL \"#<FUNCTION (LAMBDA (X))>\")" },
+      "(NIL T T CARRIED FUNCTION NIL 11 T NIL NIL NIL \"#<FUNCTION (LAMBDA (X)) {...}>\")" },
     { "(cl::%set-function-structure #'car (make-carried))",
       "error: %SET-FUNCTION-STRUCTURE wants a function that is written in Lisp, and #<FUNCTION CAR> is not one" },
     { "(cl::%set-function-structure (lambda () 1) 5)",
@@ -2928,7 +2961,8 @@ static const struct {
     { "(error 'low-fuel :left 3)", "error: #<LOW-FUEL :LEFT 3 :UNIT LITRES>" },
     { "(error 'low-fuel :right 3)",
       "error: a condition of the type LOW-FUEL has no slot that :RIGHT is the argument for" },
-    { "(fuel-left (make-condition 'low-fuel))", "error: the slot LEFT of #<LOW-FUEL :UNIT LITRES> has no value" },
+    { "(handler-case (fuel-left (make-condition 'low-fuel)) (error (c) (princ-to-string c)))",
+      "\"the slot LEFT of #<LOW-FUEL :UNIT LITRES> has no value\"" },
     { "(handler-case (error (make-condition 'low-fuel :left 2)) (t (c) (fuel-left c)))", "2" },
     { "(handler-case (signal 'low-fuel :left 1) (condition (c) (fuel-left c)))", "1" },
     { "(signal 'low-fuel :left 1)", "NIL" },
@@ -2957,23 +2991,27 @@ static const struct {
     { "(mapcar (lambda (form) (handler-case (eval form) (type-error (c) (list (type-error-datum c)"
       " (type-error-expected-type c))))) '((car 5) (char \"abc\" 3) (length '(1 2 . 3)) (cl::%join '(\"a\" 5))))",
       "((5 LIST) (3 (INTEGER 0 (3))) (3 LIST) ((\"a\" 5) NIL))" },
-    /* and the words of a type that are no names of COMMON-LISP's: a symbol of CLARA, keywords, and a number below
-       zero. The types are held against a list, since SATISFIES is written with its package until clos.lisp
-       exports it */
+    /* and the words of a type that are no names of COMMON-LISP's: a class of CLARA (issue #489), keywords, and a
+       number below zero */
     { "(equal (mapcar (lambda (form) (handler-case (eval form) (type-error (c) (type-error-expected-type c))))"
       " '((clara:thread-name 5) (clara.unsafe:interrupt-event 5) (clara:float-to-digits 1.5 500)))"
-      " '((cl::satisfies clara:threadp) (member :timer :serial) (integer -400 400)))",
+      " '(clara:thread (member :timer :serial) (integer -400 400)))",
       "T" },
     { "(ignore-errors (values 1 2))", "1 2" },
-    /* what a type of condition says for itself (:REPORT): a function of the condition and a stream, by itself or
-       by its name, or a string; of the type and of the types below it, until one says something else or the
-       type is defined again without it; and it comes before the control string of a type below SIMPLE-CONDITION
-       when it is the nearer. (The texts define as little as shows it: a text costs by what it compiles.) */
-    { "(progn (define-condition spilt (error) () (:report (lambda (c s) (write-string \"spilt\""
-      " s)))) (define-condition spilt-milk (spilt) ()) (define-condition said-so (spilt) () (:report"
-      " \"said\")) (list (princ-to-string (make-condition 'spilt)) (prin1-to-string (make-condition"
-      " 'spilt-milk)) (handler-case (error 'said-so) (error (c) (princ-to-string c)))))",
-      "(\"spilt\" \"#<SPILT-MILK \\\"spilt\\\">\" \"said\")" },
+    /* what a type of condition says for itself (:REPORT) is written when the condition is written for a person
+       (issue #302); written to be read again (escaped) it shows its type, as a restart does, not the text of a
+       report that has nowhere to run to. The kernel printer alone shows that pair, so the smallest text holds it.
+       The report by a name or a string, down a line of types, and when a program's PRINT-OBJECT hands on, SBCL
+       shows the same way, so those live in tools/language.txt and lisp/host/tests.lisp, out of the GC stress boot
+       (a text costs by what it compiles, issue #420). */
+    { "(progn (define-condition spilt (error) () (:report (lambda (c s) (write-string \"spilt\" s))))"
+      " (list (princ-to-string (make-condition 'spilt)) (prin1-to-string (make-condition 'spilt))))",
+      "(\"spilt\" \"#<SPILT>\")" },
+    /* A report function runs when the condition is written, not when it is made (issue #302): one that is
+       handled and never written does not run, and MAKE-CONDITION of a type whose report signals makes the
+       condition all the same. SBCL shows the same, so the test is in tools/language.txt, out of the GC
+       stress boot (issue #420/#302, the texts' cost). The lines here hold the report mechanism and the
+       escaped form, which a kernel alone can show. */
     { "(progn (defun say-so (c s) (write-string \"by a name\" s)) (define-condition named-so"
       " (error) () (:report say-so)) (define-condition no-words (simple-error) ()) (define-condition"
       " own-words (simple-error) () (:report \"its own\")) (define-condition spilt () ()) (list"
@@ -3031,7 +3069,7 @@ static const struct {
       " (assert (> n 3)) n)))",
       "(NIL NIL 7 NIL 4)" },
     /* an error that nothing handles goes to the function in *DEBUGGER-HOOK*, with the function itself for its
-       second argument and the variable NIL meanwhile; and BREAK, with no debugger to stop in (the listener's is
+       second argument and the variable NIL meanwhile; and BREAK, with no debugger to stop in (the REPL's is
        not loaded here), says so on the terminal and takes the restart ABORT, whose function may take the CONTINUE
        that BREAK offers */
     { "(progn (defun hooked (c hook) (throw 'out (list (princ-to-string c) *debugger-hook* (eq hook #'hooked))))"
@@ -3179,11 +3217,11 @@ static const struct {
     { "(let ((before (nth-value 2 (cl::%room)))) (handler-case (make-array 4000000000) (storage-condition () nil))"
       " (< before (nth-value 2 (cl::%room))))",
       "T" },
-    /* the same when the condition comes out at the top level in C, which no listener is in front of here */
+    /* the same when the condition comes out at the top level in C, which no REPL is in front of here */
     { "(setq *level* (nth-value 2 (cl::%room))) (make-array 4000000000)",
       "error: the heap is full: there is no room for an object that large" },
     { "(prog1 (< *level* (nth-value 2 (cl::%room))) (setq *level* 6))", "T" },
-    /* between two forms a listener collects when the forms made much, and not twice for the same (issue #538) */
+    /* between two forms a REPL collects when the forms made much, and not twice for the same (issue #538) */
     { "(progn (cl::%collect-between) (cl::%collect-between))", "NIL" },
     /* streams: the printer makes a string, and a stream is where it goes */
     { "(with-output-to-string (s) (write-string \"a\" s) (prin1 \"b\" s) (princ \"c\" s) (write-char #\\d s) (terpri s)"
@@ -3219,8 +3257,12 @@ static const struct {
     { "(let ((s (make-string-input-stream (format nil \"one~%two~%~%four\"))))"
       " (list (read-line s) (read-line s) (read-line s) (read-line s) (read-line s nil 'end)))",
       "(\"one\" \"two\" \"\" \"four\" END)" },
-    { "(read-line (make-string-input-stream \"\"))",
-      "error: nothing is left to read from the stream" },
+    /* reading a line past the end of a string stream signals END-OF-FILE (issue #393); the kernel printer's
+       report that names the stream is held by the #505 stream text below, and that the report runs the same way
+       SBCL does and for every function that reaches the end is in tools/language.txt, out of the GC stress boot,
+       so the text here holds only the smallest kernel-alone fact, in the smallest form (a text costs by what it
+       compiles, issue #420). */
+    { "(handler-case (read-line (make-string-input-stream \"\")) (end-of-file () t))", "T" },
     /* T for a stream is *TERMINAL-IO*, which *QUERY-IO* stands for, and NIL is *STANDARD-OUTPUT*, as the T of FORMAT is */
     { "(with-output-to-string (o) (let ((*terminal-io* o) (*standard-output* (make-broadcast-stream)))"
       " (write-string \"t\" t) (write-string \"q\" *query-io*) (write-string \"lost\" nil) (format t \"lost too\")))",
@@ -3241,8 +3283,9 @@ static const struct {
       "ASKING" },
     { "(asking '(\"maybe\" \"Yes\") #'y-or-n-p \"Keep ~A?\" 'it)",
       "(T \"Keep IT? (y or n) \nPlease type \\\"y\\\" for yes or \\\"n\\\" for no.\nKeep IT? (y or n) \")" },
-    /* YES-OR-NO-P wants the word, with spaces around it or without, and there need be no question */
-    { "(asking '(\" NO \") #'yes-or-no-p)", "(NIL \"(yes or no) \")" },
+    /* YES-OR-NO-P wants the word, with spaces around it or without, and there need be no question. %BELL
+     * is bound off so the self-test makes no sound when %SELF-TEST runs it with a bell handed over (issue #392) */
+    { "(let ((cl::%bell nil)) (asking '(\" NO \") #'yes-or-no-p))", "(NIL \"(yes or no) \")" },
     /* ASSERT with places: once CONTINUE has been chosen, each of them is asked about, and the test is made again */
     { "(asking '(\"y\" \"(+ 3 4)\") (lambda () (let ((x 1))"
       " (handler-bind ((error (lambda (c) (continue c)))) (assert (> x 5) (x) \"~A is too small\" x)) x)))",
@@ -3266,7 +3309,7 @@ static const struct {
       "error: %READ-FROM-STRING wants a place in the string to stop reading at, not before its start, or NIL, and 1 is not"
       " one" },
     { "(read-from-string \" ; nothing\" nil 'none)", "NONE 10" },
-    { "(read-from-string \"\")", "error: #<END-OF-FILE>" },
+    { "(handler-case (read-from-string \"\") (end-of-file () t))", "T" },
     { "(handler-case (read-from-string \"(a b\") (end-of-file (c) (format nil \"~A\" c)))",
       "\"the text ends inside a list\"" },
     { "(handler-case (read-from-string \"caf\xc3\xa9 (a . )\" t nil :start 4) (reader-error (c) (format nil \"~A\" c)))",
@@ -3298,7 +3341,7 @@ static const struct {
     { "(handler-case (error 'clara:keyboard-interrupt) (error () 'an-error) (clara:keyboard-interrupt () 'a-break))",
       "A-BREAK" },
     /* threads: each has stacks of its own, and its own bindings of the special variables */
-    { "(defvar *threads* (length (clara:all-threads))) (clara:thread-name (clara:current-thread))", "\"listener\"" },
+    { "(defvar *threads* (length (clara:all-threads))) (clara:thread-name (clara:current-thread))", "\"REPL\"" },
     { "(clara:join-thread (clara:make-thread (lambda () (+ 1 2))))", "3" },
     { "(multiple-value-list (clara:join-thread (clara:make-thread (lambda () (values 1 2)))))", "(1 2)" },
     { "(defun five () 5) (clara:join-thread (clara:make-thread 'five))", "5" },
@@ -3335,9 +3378,9 @@ static const struct {
       "(300 #<LOCK \"total\">)" },
     { "(let ((lock (clara:make-lock))) (clara:acquire-lock lock)"
       " (handler-case (clara:acquire-lock lock) (error (c) (format nil \"~A\" c))))",
-      "\"the thread #<THREAD \\\"listener\\\"> holds the lock #<LOCK> already\"" },
+      "\"the thread #<THREAD \\\"REPL\\\"> holds the lock #<LOCK {...}> already\"" },
     { "(clara:release-lock (clara:make-lock \"spare\"))",
-      "error: the thread #<THREAD \"listener\"> does not hold the lock #<LOCK \"spare\">" },
+      "error: the thread #<THREAD \"REPL\"> does not hold the lock #<LOCK \"spare\">" },
     /* events */
     { "(let ((e (clara:make-event \"e\"))) (clara:signal-event e 2)"
       " (list (clara:wait-event e) (clara:wait-event e) (clara:wait-event e 0) e))",
@@ -3374,9 +3417,9 @@ static const struct {
       " (handler-case (clara:join-thread thread) (error () 'stopped)))",
       "STOPPED" },
     { "(clara:destroy-thread (clara:current-thread))",
-      "error: the thread #<THREAD \"listener\"> reads from the console, and cannot be stopped" },
+      "error: the thread #<THREAD \"REPL\"> reads from the console, and cannot be stopped" },
     { "(clara:join-thread (clara:current-thread))",
-      "error: the thread #<THREAD \"listener\"> cannot wait for itself to finish" },
+      "error: the thread #<THREAD \"REPL\"> cannot wait for itself to finish" },
     { "(clara:join-thread 5)", "error: CLARA:JOIN-THREAD wants a thread, and 5 is not one" },
     /* values that leave a loop, through its TAGBODY, are all still there */
     { "(list (multiple-value-list (dolist (x '(1 2)) (return (values x 'two))))"
@@ -4338,7 +4381,7 @@ static const struct {
     { "(funcall (compile nil '(lambda (a &optional (b 2) &key (c (+ a b))) (list a b c))) 1)",
       "(1 2 3)" },
     { "(compile nil (compile nil '(lambda () 1)))",
-      "#<FUNCTION (LAMBDA NIL)> NIL NIL" },
+      "#<FUNCTION (LAMBDA NIL) {...}> NIL NIL" },
     /* the second names of eight special forms mean the same to the compiler (MACRO-FUNCTION, lisp/boot.lisp) */
     { "(funcall (compile nil (list 'lambda '(n) (macroexpand-1 '(multiple-value-bind (q r) (floor n 2) (handler-case"
       " (error \"x\") (error () (list q r))))))) 7)",
@@ -4361,7 +4404,7 @@ static const struct {
     { "(compile 'when)",
       "error: COMPILE takes a function or a LAMBDA form, and #<MACRO WHEN> is neither" },
     { "(let ((n 1)) (compile nil (lambda () n)))",
-      "error: #<FUNCTION (LAMBDA NIL)> was made where variables or local functions were in sight, and holds on to them: the compiler takes a function that stands by itself" },
+      "error: #<FUNCTION (LAMBDA NIL) {...}> was made where variables or local functions were in sight, and holds on to them: the compiler takes a function that stands by itself" },
     { "(compile 'named '(lambda (n) (if (< n 0) (return-from named 'negative)) n)) (list (named 1) (named -1) #'named)",
       "(1 NEGATIVE #<FUNCTION NAMED>)" },
     /* an exit, a condition and a binding pass through functions of both kinds */
@@ -4675,7 +4718,7 @@ static const struct {
       " (handler-case (read-char in) (stream-error (c) (list (eq (stream-error-stream c) in) (princ-to-string c))))"
       " (synonym-stream-symbol *query-io*)"
       " (handler-case (synonym-stream-symbol in) (type-error (c) (type-error-expected-type c)))))",
-      "((\"#<STRING-STREAM {\" \"#<SYNONYM-STREAM *TERMINAL-IO* {\" \"#<STREAM {\" \"#<BROADCAST-STREAM {\") (T \"nothing is left to read from the stream\") *TERMINAL-IO* SYNONYM-STREAM)" },
+      "((\"#<STRING-STREAM {\" \"#<SYNONYM-STREAM *TERMINAL-IO* {\" \"#<STREAM {\" \"#<BROADCAST-STREAM {\") (T \"#<STRING-STREAM {...}> has nothing more to read\") *TERMINAL-IO* SYNONYM-STREAM)" },
     /* a condition of the reader keeps its stream: the one that READ had the text from, or a stream that reads the rest of the string that was read by itself, the same one each time it is asked for */
     { "(list (with-input-from-string (s \") x\") (handler-case (read s) (reader-error (c) (list (eq (stream-error-stream c) s) (read s)))))"
       " (with-input-from-string (s \"(a\") (handler-case (read s) (end-of-file (c) (eq (stream-error-stream c) s))))"
@@ -5202,9 +5245,10 @@ static const struct {
       " \"2:/a/b.c\" (#P\"/a/b.c\" 8)) (T NIL T NIL T NIL T NIL T #P\"/a/b.c\" #P\"/home/\") (3 3 (:FILE-ERROR"
       " \"/../\") \"h\" (:FILE-ERROR #P\"/a/*.c\") (:FILE-ERROR #P\"nothing.lisp\")))" },
     /* where a stream is (issue #505): FILE-POSITION counts the characters of a string stream from where it began and
-       moves it, a broadcast stream with no streams is at 0, FILE-STRING-LENGTH counts the bytes of a text as UTF-8,
-       a stream that OPEN did not make has no FILE-LENGTH and no bytes to read or write, and an integer of a file
-       takes one, two, four or eight bytes, or as many as it needs */
+       moves it, a string stream that is written to moves too and writes on from there (issue #546), a broadcast
+       stream with no streams is at 0, FILE-STRING-LENGTH counts the bytes of a text as UTF-8, a stream that OPEN did
+       not make has no FILE-LENGTH and no bytes to read or write, and an integer of a file takes one, two, four or
+       eight bytes, or as many as it needs */
     { "(funcall (compile nil '(lambda () (list (with-input-from-string (s \"abcdef\" :start 2) (list"
       " (file-position s) (read-char s) (file-position s) (file-position s 3) (read-char s) (file-position s"
       " :start) (read-char s) (file-position s :end) (read-char s nil :end) (handler-case (file-position s 5)"
@@ -5226,9 +5270,17 @@ static const struct {
       " (multiple-value-list (cl::%element-width type))) '(cl::character :default (cl::unsigned-byte 8)"
       " (cl::signed-byte 8) cl::unsigned-byte cl::bit (cl::unsigned-byte 12) (cl::signed-byte 33) (cl::mod 300)"
       " (cl::mod 256) (cl::integer -1 1000) (cl::unsigned-byte 100)))))))",
-      "((0 #\\c 1 T #\\f T #\\c T :END :PAST-THE-END) (3 T NIL) (0 T 0 1 NIL) (10 1 :DEFAULT NIL 5 2 NIL 4 NIL)"
+      "((0 #\\c 1 T #\\f T #\\c T :END :PAST-THE-END) (3 T T) (0 T 0 1 NIL) (10 1 :DEFAULT NIL 5 2 NIL 4 NIL)"
       " (FILE-STREAM -1 3 :NO-BYTES :NO-BYTES 3 4) ((NIL) (NIL) (1 NIL) (1 T) (1 NIL) (1 NIL) (2 NIL) (8 T) (2"
       " NIL) (1 NIL) (2 T) (13 NIL)))" },
+    /* FILE-POSITION moves a string stream that is written to as well (issue #546): writing after the move puts the
+       characters at the new place and keeps what is further on, and past the old end it reaches that far;
+       GET-OUTPUT-STREAM-STRING gives what is there, as far as the writing ever came. */
+    { "(list (let ((s (make-string-output-stream))) (write-string \"abcdef\" s) (list (file-position s 2)"
+      " (progn (write-string \"XY\" s) (file-position s)) (get-output-stream-string s)))"
+      " (let ((s (make-string-output-stream))) (write-string \"abc\" s) (file-position s 0) (write-string \"xyz!\" s)"
+      " (list (file-position s) (get-output-stream-string s))))",
+      "((T 4 \"abXYef\") (4 \"xyz!\"))" },
     /* DEFSTRUCT with a :TYPE (issue #421): the structure is a plain list or vector, :NAMED puts its name in front of
        its slots, :INITIAL-OFFSET leaves elements free, an included structure comes first, and only a named one has a
        predicate; the constructor with keywords binds no slot's name, so a slot can be named by a keyword or NIL */
@@ -5899,12 +5951,12 @@ static const struct {
       "\"this machine has no I/O ports\"" },
     /* which of the two this is, for #+ and #- */
     { "*features*", "(:CLARA :X86-64)", "(:CLARA :ARM64)" },
-    /* and for a program that asks where it runs: the machine by that name, the software this system, and NIL for
-       what nobody told it */
-    { "(list (machine-type) (machine-version) (machine-instance) (software-type) (software-version)"
+    /* and for a program that asks where it runs: the machine by that name, its processor a text that it reads from
+       the chip (issue #617), the software this system, and NIL for the name and the place that nobody told it */
+    { "(list (machine-type) (stringp (machine-version)) (machine-instance) (software-type) (software-version)"
       " (short-site-name) (long-site-name))",
-      "(\"X86-64\" NIL NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)",
-      "(\"ARM64\" NIL NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)" },
+      "(\"X86-64\" T NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)",
+      "(\"ARM64\" T NIL \"ClaraOS\" \"" CLARA_VERSION "\" NIL NIL)" },
     /* the time of day, where the firmware has a clock: later than the beginning of 2026, and not going backwards */
     { "(handler-case (let ((now (get-universal-time))) (list (> now 3976214400) (<= now (get-universal-time))))"
       " (error (c) (format nil \"~A\" c)))",
@@ -6468,7 +6520,7 @@ static void new_world(void)
                                          "draw.lisp",     "pci.lisp",      "virtio.lisp",  "uhci.lisp",     "ehci.lisp",
                                          "usb.lisp",      "input.lisp",
                                          "disk.lisp",     "fat.lisp",      "type.lisp",     "random.lisp",   "net.lisp",
-                                         "hda.lisp",      "sound.lisp",    "syntax.lisp",   "listener.lisp",
+                                         "hda.lisp",      "sound.lisp",    "syntax.lisp",   "repl.lisp",
                                          "windows.lisp",  "terminal.lisp", "system.lisp",   "tls.lisp",
                                          "parker.lisp" };
     uint64_t before[LISP_TYPES], after[LISP_TYPES], ticks, collections;
@@ -6594,10 +6646,10 @@ static void new_world(void)
  * thread for each keyboard and mouse, and open the disks; the file system,
  * which finds the volumes on them; what draws, which finds the screen; the
  * window manager, when the world was saved with it running; and the
- * listener, which reads what is typed on the serial port, and on the
+ * REPL, which reads what is typed on the serial port, and on the
  * keyboard unless the window manager has that, evaluates it and prints
  * what it gives, until the input ends.
- * Should a condition come all the way out of the listener, it is started
+ * Should a condition come all the way out of the REPL, it is started
  * again and told so. */
 static void lisp_main(void)
 {
@@ -6645,9 +6697,9 @@ static void lisp_main(void)
                                 "  (if type (funcall (intern \"START\" type))))")))
         panic("lisp: the fonts did not start");
     /* The window manager, in a world that was saved while it ran: it takes
-     * the screen, the keyboard and the pointer again, and opens a listener
+     * the screen, the keyboard and the pointer again, and opens a REPL
      * in a window. That is the world's to say and not the substrate's, so
-     * all that is here is the question. The listener below goes on all the
+     * all that is here is the question. The REPL below goes on all the
      * same, with the serial port. */
     if (!lisp_evaluate(own_form("(let ((windows (find-package \"CLARA.WINDOWS\")))"
                                 "  (if windows (funcall (intern \"RESUME\" windows))))")))
@@ -6664,7 +6716,7 @@ static void lisp_main(void)
     if (!lisp_evaluate(own_form("(let ((tls (find-package \"CLARA.TLS\")))"
                                 "  (if tls (funcall (intern \"START\" tls))))")))
         panic("lisp: what keeps a connection closed did not start");
-    listen = own_form("clara.listener:run");
+    listen = own_form("clara.repl:run");
     while (!lisp_call(listen, told, &condition)) {
         condition = lisp_values.value[0];
         told = 1;

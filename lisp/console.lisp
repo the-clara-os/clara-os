@@ -518,7 +518,7 @@
 ;; A line that goes on inside a form begins where the convention has it, as
 ;; a line does in a REPL window (issue #531). The indentation goes by what
 ;; the form is, which lisp/syntax.lisp works out, and the form so far is the
-;; listener's (CLARA.LISTENER:*BEGUN*). Both load after this file, so
+;; REPL's (CLARA.REPL:*BEGUN*). Both load after this file, so
 ;; lisp/terminal.lisp hands the console two functions: one says whether a
 ;; form is open that the line goes on inside, and one says how far in the
 ;; line begins, in columns of its text, or NIL. The console gives those
@@ -772,7 +772,7 @@
 ;; and a look through the line at every key made that boot take twice as
 ;; long.
 (defun read-edited-line (next stream &optional echo recall begin (echo-every t))
-  (let ((line "") (point 0))
+  (let ((line "") (point 0) (told nil))
     ;; The line is OTHER from now on, with AT of its characters before the
     ;; cursor. SAME of its first characters are the ones that the line began
     ;; with, which is what a stream needs to be told and no more.
@@ -839,6 +839,10 @@
         (let ((code (funcall next)))
           (cond ((or (= code 13) (= code 10))
                  (write-string (string #\Newline) stream)
+                 ;; A line that was too long said nothing while it filled, so as
+                 ;; not to break what is drawn: it says so now, once (issue #164).
+                 (when told
+                   (format stream "the line holds ~D characters at most, and dropped the rest~%" +line-limit+))
                  (return line))
                 ((= code 4)
                  (when (or (zerop (length line)) (and echo (stringp begin) (string= line begin)))
@@ -871,11 +875,13 @@
                  (let ((character (cond ((= code 9) #\Space)
                                         ((>= code 32) (code-char code)))))
                    (if character
-                       (when (< (length line) +line-limit+)
-                         (becomes (if (= point (length line))
-                                      (concatenate 'string line (string character))
-                                      (put-in line point character))
-                                  (1+ point) point))
+                       (if (< (length line) +line-limit+)
+                           (becomes (if (= point (length line))
+                                        (concatenate 'string line (string character))
+                                        (put-in line point character))
+                                    (1+ point) point)
+                           ;; The line is full: what more is typed is dropped, and said once (above).
+                           (setq told t))
                        ;; A control character is a key of a window's, which echoes for itself.
                        (when echo
                          (asks code)))))))))))
@@ -936,7 +942,7 @@
 ;; before the cursor. The arrows left and right, Home and End, Ctrl-A and
 ;; Ctrl-E move it. Ctrl or Alt with an arrow to the side moves it a word
 ;; (issues #318, #705). Ctrl-K cuts the rest of the line and Ctrl-W the word
-;; before the cursor (issue #320). The arrows up and down, a listener's
+;; before the cursor (issue #320). The arrows up and down, a REPL's
 ;; history, are not here yet (issue #167).
 (defun line-recall (code line point)
   (cond ((eql code *key-left*)

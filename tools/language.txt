@@ -520,6 +520,20 @@ error: (A B C D) has no part from -1 to 4
 > (list (signal "nobody listens") (catch 'heard (handler-bind ((condition (lambda (c) (throw 'heard
   (princ-to-string c))))) (signal "somebody ~A" 'listens))))
 (NIL "somebody LISTENS")
+> (progn (define-condition cross-report (error) () (:report (lambda (c s) (error "broke")))) (list
+  (handler-case (progn (make-condition 'cross-report) 'made-ok) (error () 'make-broke)) (handler-case
+  (error 'cross-report) (cross-report () 'handled)) (handler-case (princ-to-string (make-condition
+  'cross-report)) (error () :write-broke))))
+(MADE-OK HANDLED :WRITE-BROKE)
+> (progn (define-condition spilt-line (error) ((of :initarg :of :reader spilt-line-of)) (:report (lambda (c
+  s) (format s "spilt ~A" (spilt-line-of c))))) (let ((c (make-condition 'spilt-line :of 'milk))) (list
+  (format nil "~A" c) (write-to-string c :escape nil) (princ-to-string (list c)))))
+("spilt MILK" "spilt MILK" "(spilt MILK)")
+> (progn (define-condition spilt-top (error) () (:report (lambda (c s) (write-string "spilt" s))))
+  (define-condition spilt-sub (spilt-top) ()) (define-condition spilt-said (spilt-top) () (:report "said"))
+  (list (princ-to-string (make-condition 'spilt-top)) (princ-to-string (make-condition 'spilt-sub))
+  (handler-case (error 'spilt-said) (error (c) (princ-to-string c)))))
+("spilt" "spilt" "said")
 > (list (restart-case (invoke-restart 'mine 1 2) (mine (a b) (list a b))) (restart-case (+ 1 2) (mine () 9))
   (restart-case 1 (mine () 2)) (find-restart 'mine))
 ((1 2) 3 1 NIL)
@@ -3634,6 +3648,21 @@ PP-LINES
 ("(one a 2.5" " KEY)")
 > (pp-lines (write-to-string '(1 2 . 3) :pretty t))
 ("(1 2 . 3)")
+> (defstruct pp-box a b c)
+PP-BOX
+> (pp-lines (write-to-string (make-pp-box :a '(1 2 3) :b "text" :c 'sym) :pretty t :right-margin 16))
+("#S(PP-BOX" "   :A (1 2 3)" "   :B \"text\"" "   :C SYM)")
+> (pp-lines (write-to-string (make-pp-box :a '(1 2 3) :b "text" :c 'sym) :pretty t :right-margin 40))
+("#S(PP-BOX :A (1 2 3) :B \"text\" :C SYM)")
+> (pp-lines (write-to-string (make-array '(2 3) :initial-contents '((1 2 3) (4 5 6))) :pretty t :right-margin
+  10))
+("#2A((1 2" "     3)" "    (4 5" "     6))")
+> (pp-lines (write-to-string (make-array '(2 3) :initial-contents '((1 2 3) (4 5 6))) :pretty t :right-margin
+  20))
+("#2A((1 2 3) (4 5 6))")
+> (pp-lines (write-to-string (make-array '(2 2 2) :initial-contents '(((1 2) (3 4)) ((5 6) (7 8)))) :pretty t
+  :right-margin 8))
+("#3A(((1" "      2)" "     (3" "      4))" "    ((5" "      6)" "     (7" "      8)))")
 > (pp-lines (with-output-to-string (s) (let ((*print-pretty* t) (*print-right-margin* 12)) (pprint-fill s
   '(alpha beta gamma delta epsilon)))))
 ("(ALPHA BETA" " GAMMA" " DELTA" " EPSILON)")
@@ -6991,6 +7020,9 @@ abcdefghij (1 2 3 4
    y" "     x" "abcdefghij (1 2 3 4
             5 6 7 8
             9)")
+> (progn (write-string "abc") (format t "~10Tx~%"))
+abc       x
+NIL
 > (list 'e# '1#2 '.+sa2 '+.af5s '+.aa (intern "E#") (length (prin1-to-string (intern (string (code-char
   133))))) (length (prin1-to-string (intern (string (code-char 178))))) (let ((*print-base* 16))
   (prin1-to-string '|+E_+|)) (let ((*print-base* 2)) (prin1-to-string '|1#|)) (mapcar (lambda (code) (length

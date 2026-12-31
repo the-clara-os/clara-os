@@ -523,6 +523,7 @@ struct lisp_heap {
 void     lisp_heap_init(void);
 void    *lisp_alloc(enum lisp_type type, uint64_t length); /* a new object, all zeroes after its header */
 uint64_t lisp_object_words(lisp header);                   /* how long the object under that header is */
+lisp     lisp_object_at(uint64_t address);                 /* the object that begins at that address, or 0 (CLARA:OBJECT-AT) */
 int      lisp_heap_room(uint64_t words);                   /* can an object that long be made, and memory be left over? */
 uint64_t lisp_heap_census(uint64_t count[LISP_TYPES]);     /* walk the heap, count by type; bytes in use */
 void     lisp_heap_functions(struct lisp_functions *count); /* how many functions of each kind are in the heap */
@@ -1225,5 +1226,5 @@ extern const unsigned lisp_primitive_count;
 void lisp_init(struct boot_info *bi); /* the world: an image of it, if the boot volume had one, and otherwise empty */
 void lisp_selftest(void);
 void lisp_run(void); /* unless the world is an image's, load boot.lisp, check the evaluator, and load the console, the
-                        drivers and the listener; then start them, and listen until the input ends */
+                        drivers and the REPL; then start them, and listen until the input ends */
 unsigned lisp_eval_texts(void); /* the evaluator's part of the self-test, again: how many texts it evaluated */

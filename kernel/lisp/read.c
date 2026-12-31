@@ -1210,7 +1210,7 @@ static lisp made(struct lisp_reader *r, const uint8_t *sharp, lisp *base, lisp v
 
 /* Whoever reads what is being typed, a line at a time, comes back with
  * the text from its beginning when a line was not the end of a form
- * (lisp/listener.lisp). What Lisp ran for in the first read is not to run
+ * (lisp/repl.lisp). What Lisp ran for in the first read is not to run
  * again in the second: a stream would have given the reader each character
  * once. So such a reader brings a cons (r->given), and in its car the read
  * keeps, in their order, what came of more than the text: what a form

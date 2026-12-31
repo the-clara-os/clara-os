@@ -15,7 +15,7 @@
 ;;;; for each device waits for its interrupt and takes them in.
 ;;;;
 ;;;; What is typed on a keyboard goes to the console as characters, which
-;;;; is where the listener reads its lines (lisp/console.lisp). Where the
+;;;; is where the REPL reads its lines (lisp/console.lisp). Where the
 ;;;; pointer is and which of its buttons are down is kept here for whoever
 ;;;; asks, POINTER, with an event for whoever waits for it to change,
 ;;;; POINTER-CHANGED. Both can be sent somewhere else, to a function that
@@ -34,7 +34,7 @@
   (:export "START" "DEVICES" "POINTER" "POINTER-CHANGED" "SET-POINTER-LIMITS" "KEY-CHARACTER"
            "SEND-KEYS-TO" "SEND-POINTER-TO" "SEND-WHEEL-TO" "*REPEAT-DELAY*" "*REPEAT-INTERVAL*"
            "+UP+" "+DOWN+" "+LEFT+" "+RIGHT+" "+HOME+" "+END+" "+PAGE-UP+" "+PAGE-DOWN+" "+INSERT+" "+F1+" "+ALT+"
-           "+CONTROL+" "PLAIN-ARROW"))
+           "+CONTROL+" "+SHIFT+" "PLAIN-ARROW"))
 (in-package "CLARA.INPUT")
 
 ;;; Keys
@@ -50,6 +50,11 @@
 ;;; An arrow that is typed while Ctrl is held has +CONTROL+ added to its
 ;;; code (issue #705), and each window decides what that means: a window
 ;;; that gives it no meaning of its own takes it as the arrow (PLAIN-ARROW).
+;;; A key that types no character carries +SHIFT+ while Shift is held, so a
+;;; window can tell Shift with an arrow from the arrow alone and highlight
+;;; from the cursor (issue #157); a window that gives it no meaning takes
+;;; the Shift off with LOGANDC2. A letter with Ctrl carries +SHIFT+ too,
+;;; so Shift with Ctrl-C copies while Ctrl-C alone still stops (issue #159).
 
 (defconstant +up+ (+ char-code-limit 1))
 (defconstant +down+ (+ char-code-limit 2))
@@ -63,6 +68,7 @@
 (defconstant +f1+ (+ char-code-limit 32)) ; and the eleven function keys after it follow, F12 being 11 more
 (defconstant +alt+ #x200000)
 (defconstant +control+ #x400000)
+(defconstant +shift+ #x800000)
 
 (defvar *plain*   "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./ *  ")
 (defvar *shifted* "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>? *  ")
@@ -74,9 +80,16 @@
 ;; Escape and Delete are the characters that ASCII has for them; Caps Lock
 ;; turns the letters round and nothing else, and Ctrl with a letter is the
 ;; control character of that letter, so that Ctrl-C is 3 here as it is
-;; there. Ctrl with an arrow is the arrow's code with +CONTROL+ added.
+;; there. Ctrl with a letter and Shift says Shift first, with +SHIFT+ added
+;; to the control character (issue #159). Ctrl with an arrow is the arrow's
+;; code with +CONTROL+ added. Ctrl with the "-", "=" or "+" key (the window
+;; font keys of issue #176) is that character's code with +CONTROL+ added,
+;; so Ctrl-- is 45 with +CONTROL+ and Ctrl-+ (which is Ctrl with Shift and
+;; "=") is 43 with it.
 (defun key-character (key shift control caps)
   (cond ((and control (member key '(103 108 105 106)))
+         (+ +control+ (key-character key shift nil caps)))
+        ((and control (member key '(12 13)))               ; the "-" and "=" keys: #176 wants Ctrl on them
          (+ +control+ (key-character key shift nil caps)))
         ((= key 28) 10)
         ((= key 96) 10)
@@ -102,7 +115,7 @@
          (let* ((plain (char-code (char *plain* key)))
                 (letter (<= 97 plain 122)))
            (cond ((= plain 32) nil)
-                 ((and control letter) (- plain 96))
+                 ((and control letter) (if shift (+ +shift+ (- plain 96)) (- plain 96)))
                  ((if letter (not (eq shift caps)) shift) (char-code (char *shifted* key)))
                  (t plain))))))
 
@@ -324,6 +337,11 @@
 (defun type-key (input key)
   (let ((code (key-character key (/= 0 (input-shift input)) (/= 0 (input-control input)) (input-caps input))))
     (when code
+      ;; A key that types no character carries +SHIFT+ while Shift is held, so a
+      ;; window can tell Shift with an arrow from the arrow alone (issue #157).
+      (when (and (/= 0 (input-shift input))
+                 (>= (logandc2 code (logior +control+ +shift+)) char-code-limit))
+        (setq code (+ code +shift+)))
       (when (/= 0 (input-alt input))
         (setq code (+ code +alt+)))
       (if *keys-to*

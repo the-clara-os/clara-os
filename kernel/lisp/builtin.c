@@ -4923,6 +4923,16 @@ PRIMITIVE(p_type_of)
         return lisp_as_cons(lisp_as_structure(x)->type)->car;
     if (lisp_is(x, LISP_CONDITION))
         return lisp_as_condition(x)->type;
+    /* A thread, a lock and an event each have a class of their own in CLARA
+     * (lisp/clos.lisp, issue #489), where before the three were a T. */
+    if (lisp_is(x, LISP_THREAD) || lisp_is(x, LISP_LOCK) || lisp_is(x, LISP_EVENT)) {
+        static lisp tle[3];
+        unsigned k = lisp_is(x, LISP_THREAD) ? 0 : lisp_is(x, LISP_LOCK) ? 1 : 2;
+
+        if (!tle[k])
+            tle[k] = lisp_symbol_in(lisp_roots.clara, k == 0 ? "THREAD" : k == 1 ? "LOCK" : "EVENT", 1);
+        return tle[k];
+    }
     i = lisp_is_fixnum(x)             ? 0
         : lisp_is_character(x)        ? 1
         : x == NIL                    ? 2
@@ -4960,6 +4970,26 @@ PRIMITIVE(p_address)
     if (lisp_is_fixnum(x) || (x & LISP_TAG_MASK) == LISP_TAG_IMMEDIATE)
         return NIL;
     return lisp_fixnum((int64_t)(x & ~LISP_TAG_MASK));
+}
+
+/* (clara:object-at address): the object that lies at that address, the way
+ * back from the number that %ADDRESS gives (issue #261). It walks the heap
+ * from the first object, so it follows no number on trust: a number that
+ * names no object, because it lies inside one, in free memory or outside
+ * the heap, is refused in words. The address keeps nothing alive: an object
+ * that only an error's text named is gone at the next collection, and its
+ * memory another object's, so a number that worked once can name nothing,
+ * or something else, later. */
+PRIMITIVE(p_object_at)
+{
+    lisp x = argv[0], found;
+
+    if (!lisp_is_fixnum(x) || lisp_fixnum_value(x) < 0)
+        return lisp_wants("an address, an integer that is not negative", "(INTEGER 0)", x);
+    found = lisp_object_at((uint64_t)lisp_fixnum_value(x));
+    if (!found)
+        return lisp_fail("no object of the heap begins at ~A", x);
+    return found;
 }
 
 /* (%function-structure object): the structure that a function carries, or
@@ -5293,6 +5323,7 @@ static int ask_for_texts(lisp *base, const struct lisp_print_how *how)
 {
     lisp object = lisp_symbol_in(lisp_roots.common_lisp, "%OBJECT-TEXT", 0);
     lisp restart = lisp_symbol_in(lisp_roots.common_lisp, "%RESTART-TEXT", 0);
+    lisp report = lisp_symbol_in(lisp_roots.common_lisp, "%CONDITION-TEXT", 0);
 
     base[0] = turned(base[0]); /* each object, and behind it the number that the printer noted with it */
     while (base[0] != NIL) {
@@ -5301,9 +5332,9 @@ static int ask_for_texts(lisp *base, const struct lisp_print_how *how)
         struct lisp_print_how there = *how;
         unsigned bound = lisp_bound();
 
-        if (lisp_is_cons(item)) { /* a restart, to say for itself what it does (print.c) */
+        if (lisp_is_cons(item)) { /* a restart, or a condition that runs its report (print.c), wrapped in a cons */
             item = lisp_as_cons(item)->car;
-            symbol = restart;
+            symbol = lisp_is(item, LISP_CONDITION) ? report : restart;
         }
         if (!lisp_push(item))
             return 0;
@@ -6112,13 +6143,25 @@ PRIMITIVE(p_room)
     return lisp_values.value[0];
 }
 
+/* (%heap-room): T while the heap has room to spare, NIL once it runs short.
+ * A terminal that keeps all its rows (CLARA.TERMINAL:*ROWS-KEPT* NIL) asks
+ * this, so that a program that writes without end does not fill the heap:
+ * the oldest rows go once it says NIL (issue #144). The margin is room for a
+ * one-mebibyte object, which lisp_heap_room keeps g_low/2 beyond, so a form
+ * and CLEAR still have the heap they need. */
+PRIMITIVE(p_heap_room)
+{
+    (void)argv;
+    return boolean(lisp_heap_room(131072));
+}
+
 PRIMITIVE(p_collect)
 {
     (void)argv;
     return lisp_fixnum((int64_t)lisp_collect());
 }
 
-/* (%collect-between): for a listener, between two forms that were typed.
+/* (%collect-between): for a REPL, between two forms that were typed.
  * T when it collected (lisp_collect_between, heap.c). */
 PRIMITIVE(p_collect_between)
 {
@@ -6205,10 +6248,47 @@ PRIMITIVE(p_machine_type)
     return lisp_string_from_utf8(arch_feature, strlen(arch_feature));
 }
 
-PRIMITIVE(p_not_told)
+/* (machine-version): the processor's name, which the architecture reads
+ * from the processor itself (kernel/arch/, issue #617). NIL when it has no
+ * way to say, which the standard lets it. */
+PRIMITIVE(p_machine_version)
+{
+    char name[64];
+    size_t length = arch_processor(name, sizeof name);
+
+    (void)argv;
+    return length ? lisp_string_from_utf8(name, length) : NIL;
+}
+
+/* (machine-instance), (short-site-name) and (long-site-name): what the
+ * owner has typed into Settings for the machine's name and where it stands
+ * (lisp/system.lisp, issue #617), which are variables of CLARA that the
+ * disk keeps. NIL when the owner has set none, as the standard lets each
+ * answer. */
+static lisp site_variable(const char *name)
+{
+    lisp symbol = lisp_symbol_in(lisp_roots.clara, name, 0);
+    lisp value = lisp_as_symbol(symbol)->value;
+
+    return value == LISP_UNBOUND ? NIL : value;
+}
+
+PRIMITIVE(p_machine_instance)
 {
     (void)argv;
-    return NIL;
+    return site_variable("*MACHINE-INSTANCE*");
+}
+
+PRIMITIVE(p_short_site_name)
+{
+    (void)argv;
+    return site_variable("*SHORT-SITE-NAME*");
+}
+
+PRIMITIVE(p_long_site_name)
+{
+    (void)argv;
+    return site_variable("*LONG-SITE-NAME*");
 }
 
 const struct lisp_primitive lisp_primitives[] = {
@@ -6439,6 +6519,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%TYPE-OF", p_type_of, 1, 1 },
     { "CLARA:FLOAT-TO-DIGITS", p_float_to_digits, 1, 3 },
     { "%ADDRESS", p_address, 1, 1 },
+    { "CLARA:OBJECT-AT", p_object_at, 1, 1 },
     { "%FUNCTION-STRUCTURE", p_function_structure, 1, 1 },
     { "%SET-FUNCTION-STRUCTURE", p_set_function_structure, 2, 2 },
     { "FUNCALL", p_funcall, 1, LISP_MANY },
@@ -6481,6 +6562,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%CONDITION-SLOTS", p_condition_slots, 1, 1 },
     { "%SET-CONDITION-SLOTS", p_set_condition_slots, 2, 2 },
     { "%ROOM", p_room, 0, 0 },
+    { "%HEAP-ROOM", p_heap_room, 0, 0 },
     { "%COLLECT", p_collect, 0, 0 },
     { "%COLLECT-BETWEEN", p_collect_between, 0, 0 },
     { "%COLLECT-EVERY", p_collect_every, 1, 1 },
@@ -6521,12 +6603,12 @@ const struct lisp_primitive lisp_primitives[] = {
     { "LISP-IMPLEMENTATION-TYPE", p_lisp_implementation_type, 0, 0 },
     { "LISP-IMPLEMENTATION-VERSION", p_lisp_implementation_version, 0, 0 },
     { "MACHINE-TYPE", p_machine_type, 0, 0 },
-    { "MACHINE-VERSION", p_not_told, 0, 0 },
-    { "MACHINE-INSTANCE", p_not_told, 0, 0 },
+    { "MACHINE-VERSION", p_machine_version, 0, 0 },
+    { "MACHINE-INSTANCE", p_machine_instance, 0, 0 },
     { "SOFTWARE-TYPE", p_lisp_implementation_type, 0, 0 },
     { "SOFTWARE-VERSION", p_lisp_implementation_version, 0, 0 },
-    { "SHORT-SITE-NAME", p_not_told, 0, 0 },
-    { "LONG-SITE-NAME", p_not_told, 0, 0 },
+    { "SHORT-SITE-NAME", p_short_site_name, 0, 0 },
+    { "LONG-SITE-NAME", p_long_site_name, 0, 0 },
     /* what only a driver should touch (unsafe.c) */
     { "CLARA.UNSAFE:MEMORY-8", lisp_p_memory_8, 1, 1 },
     { "CLARA.UNSAFE:MEMORY-16", lisp_p_memory_16, 1, 1 },
