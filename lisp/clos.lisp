@@ -235,8 +235,17 @@
   ;; structure around it is.
   (defun plain-text (object)
     (let* ((kind (kind-of object)) (slots (structure-slots kind)))
-      (cond ((or (functionp object) (listp (condition-parents kind)))
-             (cl::%plain object))
+      (cond ((functionp object) (cl::%plain object))
+            ;; A condition written for a person is what its report says, run
+            ;; now (issue #302), which %CONDITION-TEXT gives: this method is
+            ;; where a direct (PRINT-OBJECT condition stream) reaches the
+            ;; report (the ANSI suite's CONDITION-17/18-REPORT), and where a
+            ;; program's method hands on to it with CALL-NEXT-METHOD. Written
+            ;; to be read again (escaped), or with no report, it is its type
+            ;; and its slots, as %PLAIN writes it with nobody to ask.
+            ((listp (condition-parents kind))
+             (let ((text (unless *print-escape* (cl::%condition-text object))))
+               (if text text (cl::%plain object))))
             ((null slots)
              (write-to-string object))
             (t
@@ -714,6 +723,8 @@
                (character t) (symbol t)
                (sequence t) (list sequence) (cons list) (null symbol list)
                (array t) (vector array sequence) (string vector) (bit-vector vector)
+               ;; a thread, a lock and an event are objects of the substrate, each a class of its own (issue #489)
+               (clara:thread t) (clara:lock t) (clara:event t)
                (function t) (package t) (stream t) (pathname t) (logical-pathname pathname)
                (string-stream stream) (file-stream stream) (synonym-stream stream) (two-way-stream stream)
                (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
@@ -4934,8 +4945,10 @@
               (length (standard-generic-function-methods kept)))))
   generic)
 
+;; A method has no name that tells it from the other methods of its
+;; generic function: its address does (issue #260), as :IDENTITY writes it.
 (defmethod print-object ((method standard-method) stream)
-  (print-unreadable-object (method stream)
+  (print-unreadable-object (method stream :identity t)
     (format stream "~A ~S" 'standard-method
             (standard-generic-function-name (standard-method-generic-function method)))
     (dolist (qualifier (standard-method-qualifiers method))
@@ -5416,6 +5429,19 @@
            (dotimes (index (length object) (reverse parts))
              (let ((index index))
                (setq parts (cons (list nil (aref object index) (lambda (value) (setf (aref object index) value)))
+                                 parts))))))
+        ((arrayp object)
+         ;; An array of several dimensions: its elements in row-major
+         ;; order, each named by its subscripts (issue #619).
+         (let ((parts nil) (dimensions (array-dimensions object)))
+           (dotimes (index (array-total-size object) (reverse parts))
+             (let ((index index))
+               (setq parts (cons (list (let ((subscripts nil) (rest index))
+                                         (dolist (dimension (reverse dimensions) (prin1-to-string subscripts))
+                                           (multiple-value-bind (quotient remainder) (floor rest dimension)
+                                             (setq subscripts (cons remainder subscripts) rest quotient))))
+                                       (row-major-aref object index)
+                                       (lambda (value) (setf (row-major-aref object index) value)))
                                  parts))))))
         ((hash-table-p object)
          (let ((parts nil))

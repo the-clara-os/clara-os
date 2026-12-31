@@ -164,8 +164,8 @@ of any length".
   share across the turn. `lisp_break_point` does this for `g_division`.
 - **A thread waits for the sum only after it made two times the bytes for a collection.** See
   `lisp_heap_safe_point`. A function that asks for a collection during the sum gets it after the sum, and
-  continues. Examples are `(cl::%collect)`, the listener before a prompt, and the exit of a STORAGE-CONDITION.
-- **Do not stop each thread after a collection request.** The serial listener asks before each prompt. Then
+  continues. Examples are `(cl::%collect)`, the REPL before a prompt, and the exit of a STORAGE-CONDITION.
+- **Do not stop each thread after a collection request.** The serial REPL asks before each prompt. Then
   the window thread waits, and Ctrl-C in a window does not stop a sum.
 - **To test threads during a sum, type the sum in a window.** The threads of a real machine are there. The
   thread tests of the session did not find this stop. The entry that types `(sum)` in a window did.
@@ -175,11 +175,10 @@ of any length".
 - **A long loop of integer.c asks `given_up(ask)` once a row.** These loops go through one integer for each
   piece of another: `lisp_integer_multiply`, `divide_sizes`, `lisp_integer_read` and `digits_of`. A new loop
   of that kind asks too.
-- **ASK 1 only where the loop put its objects on the value stack (issue #742).** The long product and the
-  long division push their two integers and their result or scratch, so Ctrl-C there calls Lisp and the
-  debugger offers CONTINUE. No object moves, so the pieces stay put across a collection. The reader
-  (`lisp_integer_read`) and the printer (`digits_of`) hold their objects in C only, so they pass ASK 0 and
-  offer ABORT only. A loop that roots its objects must guard the push: before the value stack is set up,
+- **The reader and the printer now offer CONTINUE on Ctrl-C too (issues #742, #753).** `lisp_integer_read`
+  and `digits_of` root their pieces on the value stack and pass `given_up` ASK 1, as the long product and
+  division did in #742. No object moves, so the pieces stay put across a collection, and the debugger
+  offers CONTINUE. A loop that roots its objects must guard the push: before the value stack is set up,
   early in the start, `lisp_stack()` is NULL and there is nothing to root.
 - **When `given_up()` says yes, return as after a failure.** A stop, or Ctrl-C where ASK is 0, sends the
   thread on its way out (`lisp_break_point` in eval.c). Ctrl-C where ASK is 1 may instead go on (CONTINUE),

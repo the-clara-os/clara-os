@@ -289,6 +289,31 @@ error: /box is a directory, and cannot be copied into itself or into a directory
         (delete-file "/full/in/large.bin") (delete-file "/full/in/b.txt") (delete-file "/full/a.txt")
         (clara.fat:remove-directory "/full/in") (clara.fat:remove-directory "/full"))
 (T T "2:/before" T T T "/full/in" "/full")
+> (progn (clara.fat:make-directory "/src") (clara.fat:make-directory "/src/sub") ; copy-directory routes its make and
+         (let ((first t))                                                ; its remove through two variables of CLARA
+           (list (and (search "A part of the copy stays"                 ; (issue #738): a cleanup whose remove fails
+                              (let ((clara::*need-directory*              ; says a part of the copy stays, at a kernel
+                                      (lambda (name)
+                                        (if first
+                                            (progn (setq first nil) (funcall (nth 9 cl::%files) name))
+                                            (error "cannot make ~A" name))))
+                                    (clara::*remove-directory* (lambda (name) (declare (ignore name)) (error "the disk is gone"))))
+                                (handler-case (clara:copy-directory "/src" "/dst") (error (c) (princ-to-string c)))))
+                      t)
+                 (and (probe-file "/dst/") t))))
+(T T)
+> (let ((clara::*need-directory*                                         ; a directory another thread made, which the
+          (lambda (name)                                                 ; call says it did not make, is not this copy's
+            (cond ((string= name "/dst2/") (funcall (nth 9 cl::%files) name) nil) ; and stays when the copy stops
+                  (t (error "cannot make ~A" name))))))
+    (list (and (search "cannot make /dst2/sub/"
+                       (handler-case (clara:copy-directory "/src" "/dst2") (error (c) (princ-to-string c))))
+               t)
+          (and (probe-file "/dst2/") t)))
+(T T)
+> (list (clara.fat:remove-directory "/dst") (clara.fat:remove-directory "/dst2") ; and the directories go again
+        (clara.fat:remove-directory "/src/sub") (clara.fat:remove-directory "/src"))
+("/dst" "/dst2" "/src/sub" "/src")
 > (with-open-file (out "2:/tab.lisp" :direction :output)                 ; in Emma, Tab lays out the line that the cursor
     (format out "(defun f (a)~%(list a))~%"))                            ; is in (issue #530)
 NIL

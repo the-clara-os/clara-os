@@ -939,3 +939,7 @@
   (when (null *card*)
     (format t "sound: no sound card that has a driver here: nothing is played~%"))
   *card*)
+
+;; YES-OR-NO-P asks for attention with a beep (issue #392). BEEP is a no-op
+;; on a machine with no sound card, so one without stays silent.
+(clara:provide-bell #'beep)

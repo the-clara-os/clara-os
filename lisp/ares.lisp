@@ -2640,6 +2640,9 @@ pictures, runs no scripts, and reads nothing of what a page says about its looks
 ;; The character with this code was typed in the window, or the key with it.
 (defun key (view code)
   (setf (view-message view) nil)
+  ;; Ares gives Shift no meaning: a key that scrolls works whether Shift is held
+  ;; or not (issue #157).
+  (setq code (logandc2 code clara.input:+shift+))
   ;; Ctrl-Left goes back, as Alt-Left does. Ctrl with another arrow is the arrow.
   (unless (= code (+ clara.input:+control+ clara.input:+left+))
     (setq code (clara.input:plain-arrow code)))

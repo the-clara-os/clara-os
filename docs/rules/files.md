@@ -78,10 +78,10 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 
 ## Work kept as text: `record`, `load-home`, `/home/defined.lisp`
 
-- **A listener calls `clara.listener:*record*` with each typed form that went well.** It passes the text
+- **A REPL calls `clara.repl:*record*` with each typed form that went well.** It passes the text
   and the name of the package that it was read in. `clara.system::record` writes the forms that define
   something (`defining-p`) into `/home/defined.lisp`. That file is on the volume that the machine started
-  from. The files are `lisp/system.lisp` and `lisp/listener.lisp`.
+  from. The files are `lisp/system.lisp` and `lisp/repl.lisp`.
 - **A world that this start made from the files loads `/home/init.lisp`, then that file, then
   `/home/settings.lisp`.** The list is `*home-files*`. It loads them a form at a time (`load-home`, from
   `settle`), each file in a thread that gets `*patience*`. So what a session defines at the top of a line
@@ -137,10 +137,10 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 - **Look at a text of `/home` with CLARA:READ-AS-WRITTEN, which evaluates nothing.** `records`, `note` and
   `load-forms` do. A form after `#.` in a definition runs when the definition is evaluated (`as-read`).
   Each other reader that looks at a text of `/home` reads it so.
-- **A listener reads with CLARA:READ-TYPED and keeps the reader's cons beside the text still to read.**
+- **A REPL reads with CLARA:READ-TYPED and keeps the reader's cons beside the text still to read.**
   This is `given` in `answer-lines` and in `debugger`. Whatever drops that text drops the cons with it.
 - **`answer-lines` handles a SERIOUS-CONDITION around a full turn, with the read of the line (0.0.244).** A
-  Ctrl-C that comes while the listener reads does not leave the listener.
+  Ctrl-C that comes while the REPL reads does not leave the REPL.
 - **READ-FROM-STRING says that it stopped behind the blank after a form.** So a piece that is cut out there
   has the blank (`form-end`, `trimmed`). `%READ-FROM-STRING` takes two arguments from a world that an older
   kernel saved, and answers those as it did.
@@ -181,7 +181,7 @@ section "Streams and files" of `DESIGN.md` has the decisions.
   its answer read. Julio's issues #222, #233 and #234, and `DESIGN.md` has what was decided.
 - **Bind `*TERMINAL-IO*` wherever you bind `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`.** `lisp/console.lisp`
   puts its stream into `*TERMINAL-IO*` in `start`, beside those two. The REPL of `lisp/terminal.lisp` binds
-  it to its window's stream. Each new place that runs a listener does the same, or what a form asks there
+  it to its window's stream. Each new place that runs a REPL does the same, or what a form asks there
   is asked on the console. Under SBCL, a file of the world that reads from it reads SBCL's own terminal
   unless it is bound. So a test binds `*TERMINAL-IO*` wherever it binds the other two.
 - **Keep the definitions of `%ask` and of PARSE-INTEGER together, in their order.** Y-OR-N-P and
@@ -227,7 +227,7 @@ section "Streams and files" of `DESIGN.md` has the decisions.
   stream, which the reader's condition keeps (STREAM-ERROR-STREAM).
 - **READ's part end is `%text-part-end`, not `%part-end`.** `%part-end` is PARSE-INTEGER's, and the host
   tests read it.
-- **Call CLEAR-INPUT before you read a line at a terminal.** The listener, the debugger and `%ask` do. Each
+- **Call CLEAR-INPUT before you read a line at a terminal.** The REPL, the debugger and `%ask` do. Each
   other reader of a line at a terminal does the same, or it takes what a form left unread.
 - **The host tests run under `sbcl --script`.** There
   `*DEBUG-IO*` is a two-way stream of SBCL's standard input and standard error. `*ERROR-OUTPUT*` is
@@ -256,7 +256,7 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 - **The kernel loads them in the order of `world` in `lisp.c`.** First come the compiler, native, and the
   file of the machine's own processor. That file is arm64.lisp or x86-64.lisp, whose name is the machine's
   in `*features*`. Then come clos, format, console, draw, pci, virtio, usb, input and disk. Then
-  come fat, type, random, net, hda, sound, syntax and listener. Last come windows, terminal, system, tls and
+  come fat, type, random, net, hda, sound, syntax and repl. Last come windows, terminal, system, tls and
   parker. clos is the exception to the load under SBCL (see "The file lisp/clos.lisp under SBCL" in
   `objects.md`).
 - **Put a new file into `world` and into `lisp/host/tests.lisp`, which loads the same files.** Put what its
@@ -337,6 +337,11 @@ section "Streams and files" of `DESIGN.md` has the decisions.
 - **`clara:copy-directory` notes a directory only when the call that made it says so.** That call is
   `need-directory` of lisp/fat.lisp, through `(nth 9 cl::%files)`. Do not put a look before the call in its
   place, because a directory that another thread made meanwhile would then go.
+- **An internal CLARA variable that `lisp/host/clara.lisp` shares needs a named exception in the
+  consistency check, not a %-rename.** `lisp/host/tests.lisp` fails a non-% name in CLARA that is not
+  external there. `*NEED-DIRECTORY*` and `*REMOVE-DIRECTORY*` keep the names the issue gives them, through
+  a two-name whitelist in the check. That lets `clara:copy-directory` of the kernel share the two variables
+  with the host copy (issue #738).
 - **A file system that gives `clara:provide-files` no `:remove` cannot clean up a directory copy.** The
   caller then gets `... A part of the copy stays in ...`.
 - **The boots try `clara:volumes` and `clara:copy-file`, because SBCL never loads `lisp/boot.lisp`.** The
@@ -528,7 +533,7 @@ files that grow ...".
   the cursor (`*begun*`, `lisp/console.lisp`). It drops an escape sequence of the serial port. The clock
   says when a sequence is over (`byte-soon`). One wait for the event of the port does not, because a byte
   that came before can set that event. A session types such bytes before the windows start.
-- **A window sets `clara.listener:*ended*` when it takes the Enter of a line.** After that, the listener
+- **A window sets `clara.repl:*ended*` when it takes the Enter of a line.** After that, the REPL
   says `error: interrupted from the keyboard` for a Ctrl-C.
 - **Put a request to the sound card in the cleanup of an UNWIND-PROTECT, as a request to a disk is.** Do the
   same for each new device that answers one request at a time.

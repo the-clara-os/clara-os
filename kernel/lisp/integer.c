@@ -39,10 +39,11 @@
  * tick has gone by and one of them waits (issue #533); no collection runs
  * in them while a sum is away (lisp_heap_hold, heap.c), and whichever of
  * them has made so much that a collection cannot wait waits until the sum
- * has the runtime back, so a Ctrl-C there offers ABORT only. So nothing
- * that a sum reads may be something that another thread can change: an
- * integer never changes, and what the sum makes for itself nobody else has
- * seen.
+ * has the runtime back. It waits at a safe point and holds everything on
+ * the value stack, so a Ctrl-C there offers CONTINUE too (issue #753). So
+ * nothing that a sum reads may be something that another thread can change:
+ * an integer never changes, and what the sum makes for itself nobody else
+ * has seen.
  *
  * The digits of an integer look up before they make room as well. The
  * printer comes to every integer of a list, and to each of them twice,
@@ -57,8 +58,11 @@
 /* Between two rows of a long sum: 1 when the sum is not to go on. The look
  * is at one word for as long as nothing waits to be looked at. ASK 1 where
  * the caller put its objects on the value stack, so Ctrl-C may call Lisp
- * and the debugger offers CONTINUE (lisp_break_point, eval.c; issue
- * #742); 0 where it holds them in C only, and Ctrl-C offers ABORT only. */
+ * and the debugger offers CONTINUE (lisp_break_point, eval.c; issues #742
+ * and #753); 0 where it holds them in C only, and Ctrl-C offers ABORT only.
+ * The long product, the long division, the reader (lisp_integer_read) and
+ * the printer (digits_of) all put their pieces on the value stack, so each
+ * one passes 1. A row before the pieces are rooted passes 0. */
 static int given_up(int ask)
 {
     return lisp_attention && !lisp_break_point(ask);
@@ -744,14 +748,27 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
 {
     struct lisp_bignum *r = room_for(length / 5 + 2); /* a digit is less than six bits and a half */
     uint64_t used = 0, i = 0;
+    lisp *root, result;
 
     if (!r)
         return NIL;
+    /* The integer that is read goes where the collector finds it, on the value stack, so that Ctrl-C at a
+     * row can call Lisp and a collection is safe (issue #753). No object moves, so the digits that the read
+     * reads stay put: the caller holds them, in the string that READ-FROM-STRING was given (r->source, on
+     * the value stack) or in the text that a form is read from, which is no heap object. Before the value
+     * stack is set up (lisp_stack is NULL), there is no keyboard and nothing to root. */
+    root = lisp_stack();
+    if (root && !lisp_push((lisp)(uintptr_t)r | LISP_TAG_OBJECT)) {
+        lisp_stack_drop(root);
+        return NIL;
+    }
     while (i < length) {
         uint64_t scale = 1, carry = 0;
 
-        if (given_up(0))
+        if (given_up(root != NULL)) {
+            lisp_stack_drop(root);
             return NIL;
+        }
         for (; i < length && scale * base <= 0xffffffffULL; i++) {
             carry = carry * base + (digits[i] <= '9' ? digits[i] - '0' : (digits[i] | 0x20u) - 'a' + 10u);
             scale *= base;
@@ -764,7 +781,9 @@ lisp lisp_integer_read(const uint8_t *digits, uint64_t length, unsigned base, in
         if (carry)
             r->piece[used++] = (uint32_t)carry;
     }
-    return made(r, used, negative);
+    result = made(r, used, negative);
+    lisp_stack_drop(root);
+    return result;
 }
 
 /* The digits of an integer's size in a base from 2 to 36, the highest
@@ -791,7 +810,7 @@ static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bign
     uint64_t used, count = 0, room;
     uint32_t power = base, left;
     unsigned digits = 1, bits = 0;
-    lisp string;
+    lisp string, *root;
 
     whole_of(a, &w);
     while ((uint64_t)power * base <= 0xffffffffULL) {
@@ -814,8 +833,20 @@ static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bign
     text = lisp_as_string(string);
     memcpy(rest->piece, w.piece, w.used * sizeof w.piece[0]);
     used = w.used;
+    /* The copy and the text go where the collector finds them, on the value stack, so that Ctrl-C at a row
+     * can call Lisp and a collection is safe (issue #753). The integer itself (a) is read only above, into
+     * the copy, and the caller holds it; past here the loop divides the copy in place. Before the value
+     * stack is set up (lisp_stack is NULL), there is nothing to root. */
+    root = lisp_stack();
+    if (root && (!lisp_push((lisp)(uintptr_t)rest | LISP_TAG_OBJECT) || !lisp_push(string))) {
+        lisp_stack_drop(root);
+        lisp_give_back(text);
+        lisp_give_back(rest);
+        return NIL;
+    }
     while (used) {
-        if (given_up(0)) {
+        if (given_up(root != NULL)) {
+            lisp_stack_drop(root);
             lisp_give_back(text);
             lisp_give_back(rest);
             return NIL;
@@ -838,6 +869,7 @@ static lisp digits_of(lisp a, unsigned base, uint64_t *counted, struct lisp_bign
     }
     for (uint64_t i = count; i < room; i++)
         text->chars[i] = 0;
+    lisp_stack_drop(root); /* the caller takes the string and gives the copy back, with no collection between */
     *counted = count;
     *copy = rest;
     return string;

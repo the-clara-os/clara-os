@@ -22,9 +22,9 @@
   (:export "FLOAT-TO-DIGITS" "MAKE-THREAD" "CURRENT-THREAD" "THREADP" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS"
            "JOIN-THREAD" "DESTROY-THREAD" "INTERRUPT-THREAD" "THREAD-YIELD"
            "MAKE-LOCK" "ACQUIRE-LOCK" "RELEASE-LOCK" "WITH-LOCK-HELD"
-           "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT"
+           "MAKE-EVENT" "SIGNAL-EVENT" "WAIT-EVENT" "THREAD" "LOCK" "EVENT" "OBJECT-AT"
            "MAKE-STREAM" "KEYBOARD-INTERRUPT" "PROVIDE-FILES" "SAVE-IMAGE" "VOLUMES" "COPY-FILE" "COPY-DIRECTORY"
-           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
+           "VARIABLE-KIND" "PROVIDE-COMPILER" "PROVIDE-FORMAT" "PROVIDE-BELL" "PROVIDE-LOOP" "PROVIDE-ENTROPY" "PROVIDE-DEBUGGER"
            "BACKTRACE" "*TIME-ZONE*" "READ-AS-WRITTEN" "READ-TYPED" "PROVIDE-PRETTY-PRINTER" "WITH-STANDARD-READER"
            "*MODULE-PROVIDER-FUNCTIONS*" "NAME-CONFLICT" "RESOLVE-CONFLICT"))
 
@@ -75,7 +75,7 @@
 (defvar *threads-lock* (sb-thread:make-mutex :name "threads"))
 (defvar *threads* nil)                  ; the ones that have not finished
 (defvar *this-thread*                   ; bound in every thread that MAKE-THREAD made
-  (%make-thread :name "listener" :native sb-thread:*current-thread*))
+  (%make-thread :name "REPL" :native sb-thread:*current-thread*))
 
 (defun current-thread ()
   *this-thread*)
@@ -204,6 +204,13 @@
              ((zerop milliseconds) (sb-thread:try-semaphore event))
              (t (sb-thread:wait-on-semaphore event :timeout (/ milliseconds 1000))))
        t))
+
+;; OBJECT-AT walks the substrate heap by an address (kernel/lisp/heap.c,
+;; issue #261). SBCL has no such heap, so the host can only refuse: the
+;; tests that use it run on the substrate (tools/resumed.txt), not here.
+(defun object-at (address)
+  (declare (ignore address))
+  (error "CLARA:OBJECT-AT walks the substrate heap and has no meaning under SBCL"))
 
 ;;; CLARA: a stream made of two functions
 ;;;
@@ -455,6 +462,14 @@
   (setq *format* function)
   nil)
 
+;; The sound driver hands over the beep for attention the same way
+;; (lisp/sound.lisp, PROVIDE-BELL, issue #392). Nothing here calls it.
+(defvar *bell* nil)
+
+(defun provide-bell (&optional function)
+  (setq *bell* function)
+  nil)
+
 ;; LOOP with its keywords is handed over the same way (lisp/loop.lisp,
 ;; PROVIDE-LOOP). LOOP is SBCL's own here, which is what the tests hold
 ;; that file against, so the function is kept for them to call.
@@ -474,7 +489,7 @@
   (setq *pretty-printer* (if write (list write column table)))
   nil)
 
-;; The debugger says that it is there the same way (lisp/listener.lisp,
+;; The debugger says that it is there the same way (lisp/repl.lisp,
 ;; PROVIDE-DEBUGGER). INVOKE-DEBUGGER and BREAK are SBCL's own here, and
 ;; ask a function of SBCL's before anything else, so that one does what
 ;; lisp/boot.lisp does there: the function in *DEBUGGER-HOOK* is asked
@@ -536,12 +551,12 @@
 ;; The exit that leaves a call (cl::%leave-call on a kernel, issue #458).
 ;; Here no call is made up that could be left: what the debugger asked for
 ;; is kept for a test to look at, and the form is given up, back to the
-;; listener's prompt.
+;; REPL's prompt.
 (defvar *left* nil)
 
 (defun host-leave-call (place values again)
   (setq *left* (list place values again))
-  (invoke-restart (symbol-value (find-symbol "*TOP*" "CLARA.LISTENER"))))
+  (invoke-restart (symbol-value (find-symbol "*TOP*" "CLARA.REPL"))))
 
 ;; The step (cl::%step on a kernel, issue #740). Here no safe points of a
 ;; running computation come, so what the debugger asked for is kept for a
@@ -623,7 +638,7 @@
 ;; read before and stopped short, and those are not evaluated again. It
 ;; is empty again unless the text stops short. The kernel keeps there
 ;; what a #S made as well, and what became of a #+ or a #-: here it is
-;; what the tests of the listener ask for.
+;; what the tests of the REPL ask for.
 (defvar *given* nil)
 (defvar *again* nil)
 

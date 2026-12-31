@@ -67,6 +67,22 @@ section "Drawing and fonts" of `DESIGN.md` has the decisions.
   `clara.unsafe:system-file` gives the place of one.
 - **A new font needs three things.** Put its license beside it, its family in `clara.type::*families*`, and
   its row in `*font-facts*` of lisp/host/tests.lisp. The tests fail when a file of fonts/ has no row.
+- **The host-test cell helpers assume each cell shows only its own glyph, clipped (issue #178, open).**
+  `cell-pixel`, `cells-wrong`, `cell-shows-p`, `wrong-cells` and `editor-wrong` hold this. A letter that
+  leans into the cell beside it (issue #178) needs the host-test helpers rewritten to compose a
+  neighbour's lean. It also needs the six cell-windows, terminal, Emma, Jaid, Parker, Settings and Sara,
+  to draw a row the same way.
+- **`one-width-p` tells whether a font fits a grid of cells.** It asks whether every printable glyph (space
+  to tilde) moves on by the width of a cell, cached per font in `kept-even`. Mono and the console's letters
+  (NIL) are of one width. Sans and Serif are not. Jaid, Parker and Settings ask it. When it says no, they
+  write a row as a line of text instead, with `clara.draw:draw-text` and `from-cells`. So the words are not
+  spaced (issue #179).
+- **A letter that leans out of its cell is still cut at the edge (#178, open).** `draw-cells` clips every
+  glyph to its own cell, so a leaning letter loses its tip. A second try clips a whole row at once and lets
+  the lean through. It fails `make host-test`: 23 of the existing cell checks, because the host cell model
+  reads each cell alone and does not compose a neighbour's lean. The try is reverted. The fix needs one way
+  for all six cell-windows to draw a row: the terminal, Emma, Jaid, Parker, Settings and Sara. It also needs
+  the host model rewritten to compose a neighbour, in one session that owns all six windows.
 
 ## The font tests (lisp/host/tests.lisp, "Fonts of outlines")
 
@@ -123,15 +139,36 @@ Issue #62 is Julio's. `DESIGN.md` has the decisions.
   `cells-pixel`, `glyph-over`).
 - **Plain strings take the old path.** A string with no character from the code 8192 up never comes there
   (`clara.draw::plain-p`). It is drawn the old way. Thus try a change to that way with both kinds of string.
+- **Default_Ignorable is the silent set.** `silent-p` is Unicode's Default_Ignorable_Code_Point set
+  (`*silent*`, 4,174 codes in 17 runs) plus U+20E3. `plain-p` keeps a string with U+00AD or another
+  sub-U+2000 silent character off the fast path, so it shows nothing inside a line too. ASCII never calls
+  `silent-p` from `plain-p` (the gate is `(>= code #x00AD)`), so the GC stress boot is unchanged.
 - **A new or other picture font needs its facts and a HarfBuzz check.** Give it rows in `*font-facts*` and
   `*font-colours*` (`build/fontcheck facts` and `colours`). Hold its sequences against HarfBuzz in two ways.
   First, the sample in the host tests: each line comes from `hb-shape --no-glyph-names --no-positions --no-clusters
   --preserve-default-ignorables -u 1F1FA,1F1F8 <file>`. Second, by hand, each sequence of the Unicode
   emoji-test.txt with `--text-file`. Use a cut copy of the host tests that writes the values of
   `clara.type::joined` and `index` for the same lines. ROADMAP.md, "Emoji", has the results.
+- **A row that joins nothing is tried once more with U+FE0F.** `joined` falls back to `joined-told` when a
+  row joins nothing. `joined-told` spells the row again with a U+FE0F after each text-default emoji, up to
+  `+joined+` (16) characters. It runs the ligature lookup, and maps the count back by leaving out the
+  inserted selectors. Of Unicode 17's 5,225 sequences, 1,272 are such short spellings. HarfBuzz leaves them
+  separate. ClaraOS joins them (#257).
+- **A text-default emoji takes one cell in cells.** In `in-cells`, an emoji that is Emoji and not
+  Emoji_Presentation takes one cell. It takes two only when U+FE0F follows it, or a `+taken+` already
+  does, for idempotence. `clara.draw::*text-default*` holds those runs, made by `tools/emoji.py --text
+  emoji-data.txt`: 205 codes, 114 runs, from U+2000 on. Reason: Mono has letters for them (#254).
 - **Cells: `clara.draw:+taken+` follows each emoji.** `clara.draw:draw-cells` draws a picture only for an
   emoji that has one. A window of cells takes part when it makes its rows with `clara.draw:in-cells` and
   gives text back through `from-cells`. A window that does neither shows a box, as before.
+- **Emma counts an emoji as two cells too, through `clara.draw:in-cells`.** A place in Emma's line and the
+  cell it stands in are joined by the width of the characters before the place: one cell for most, two for
+  an emoji, none for a character that shows nothing. So the cursor counts an emoji as two cells. A click
+  lands on the character a pixel is on. A highlight holds the two cells of an emoji together (issue #249).
+- **`in-cells` is the identity on a plain string, and idempotent on a cell string.** An application can
+  route its rows through `in-cells` with no change to a plain name, and Settings can run `fit` on a row
+  already built of `fit` segments. A cut to a width in cells must not split an emoji: cut where the next
+  cell is not `+taken+`.
 - **The terminal: `put`, `make-room` and `whole`.** Each write of a row goes through `put`, which blanks the
   half of an emoji that is left when you write over the other half. Code that can reach the last cell of a
   row with an emoji asks `make-room` first. Code that takes cells for text asks `whole`, so that you never
@@ -148,3 +185,8 @@ Issue #62 is Julio's. `DESIGN.md` has the decisions.
   there is in the `alt` of site/index.html.
 - **Two names you cannot use.** A function there cannot be called ROOM, which is a Common Lisp name. A
   session cannot call MAP, which the Lisp of the kernel does not have.
+- **A terminal keeps the characters that join a cell, so a copy gives the text as it was written.** A
+  row is a string with one character for each cell. A cell also notes the characters that show nothing of
+  their own and join it: the joiner `U+200D` and the "as a picture" `U+FE0F`. It keeps them in
+  `notes`/`noted` beside the colour. The display is unchanged: a flag is still two letters. A copy gives
+  back the flag's two letters and a heart's `U+FE0F`.

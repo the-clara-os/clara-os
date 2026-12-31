@@ -54,15 +54,15 @@ error: an instance of BOX is made with keywords and values in turn, and :LABEL h
 > (handler-case (make-instance 'box :lid 1 :allow-other-keys t) (error () 'refused))
 #<BOX {...}>
 > (defmethod slot-unbound (class (b box) name) (list 'empty name))
-#<STANDARD-METHOD SLOT-UNBOUND (T BOX T)>
+#<STANDARD-METHOD SLOT-UNBOUND (T BOX T) {...}>
 > (slot-value *b* 'content)
 (EMPTY CONTENT)
 > (defmethod slot-missing (class (b box) name operation &optional value) (list 'no name operation value))
-#<STANDARD-METHOD SLOT-MISSING (T BOX T T)>
+#<STANDARD-METHOD SLOT-MISSING (T BOX T T) {...}>
 > (list (slot-value *b* 'lid) (setf (slot-value *b* 'lid) 5) (slot-boundp *b* 'lid))
 ((NO LID SLOT-VALUE NIL) 5 T)
 > (defmethod initialize-instance :after ((b box) &key &allow-other-keys) nil)
-#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (BOX)>
+#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (BOX) {...}>
 > (progn (make-instance 'box :anything 1 :at-all 2) 'made)
 MADE
 > (defvar *count* 0)
@@ -150,9 +150,9 @@ NO-ORDER
 > (let ((*print-case* :downcase)) (prin1-to-string #'who))
 "#<standard-generic-function who (2)>"
 > (defmethod who ((thing c)) (cons 'c (call-next-method)))
-#<STANDARD-METHOD WHO (C)>
+#<STANDARD-METHOD WHO (C) {...}>
 > (defmethod who ((thing d)) (cons 'd (call-next-method)))
-#<STANDARD-METHOD WHO (D)>
+#<STANDARD-METHOD WHO (D) {...}>
 > (list (who (make-instance 'd)) (who (make-instance 'c)) (who (make-instance 'b)) (who (make-instance 'a)))
 ((D B C A) (C A) (B A) (A))
 > (defclass f () ())
@@ -162,57 +162,57 @@ NO-ORDER
 > (defclass h (d g) ())
 #<STANDARD-CLASS H>
 > (defmethod who ((thing f)) (cons 'f (call-next-method)))
-#<STANDARD-METHOD WHO (F)>
+#<STANDARD-METHOD WHO (F) {...}>
 > (defmethod who ((thing g)) (cons 'g (call-next-method)))
-#<STANDARD-METHOD WHO (G)>
+#<STANDARD-METHOD WHO (G) {...}>
 > (defmethod who ((thing h)) (cons 'h (call-next-method)))
-#<STANDARD-METHOD WHO (H)>
+#<STANDARD-METHOD WHO (H) {...}>
 > (list (who (make-instance 'h)) (who (make-instance 'g)))
 ((H D B C G F A) (G F A))
 > (defgeneric describe-it (thing))
 #<STANDARD-GENERIC-FUNCTION DESCRIBE-IT (0)>
 > (defmethod describe-it ((thing integer)) (list 'integer thing))
-#<STANDARD-METHOD DESCRIBE-IT (INTEGER)>
+#<STANDARD-METHOD DESCRIBE-IT (INTEGER) {...}>
 > (defmethod describe-it ((thing string)) (list 'string thing))
-#<STANDARD-METHOD DESCRIBE-IT (STRING)>
+#<STANDARD-METHOD DESCRIBE-IT (STRING) {...}>
 > (defmethod describe-it ((thing symbol)) (list 'symbol thing))
-#<STANDARD-METHOD DESCRIBE-IT (SYMBOL)>
+#<STANDARD-METHOD DESCRIBE-IT (SYMBOL) {...}>
 > (defmethod describe-it ((thing null)) (list 'null (call-next-method)))
-#<STANDARD-METHOD DESCRIBE-IT (NULL)>
+#<STANDARD-METHOD DESCRIBE-IT (NULL) {...}>
 > (defmethod describe-it ((thing list)) (list 'list thing))
-#<STANDARD-METHOD DESCRIBE-IT (LIST)>
+#<STANDARD-METHOD DESCRIBE-IT (LIST) {...}>
 > (defmethod describe-it ((thing t)) (list 'something))
-#<STANDARD-METHOD DESCRIBE-IT (T)>
+#<STANDARD-METHOD DESCRIBE-IT (T) {...}>
 > (mapcar #'describe-it (list 1 "two" 'three nil '(4) #\5 (vector 6)))
 ((INTEGER 1) (STRING "two") (SYMBOL THREE) (NULL (SYMBOL NIL)) (LIST (4)) (SOMETHING) (SOMETHING))
 > (defmethod describe-it ((thing sequence)) (list 'sequence (length thing)))
-#<STANDARD-METHOD DESCRIBE-IT (SEQUENCE)>
+#<STANDARD-METHOD DESCRIBE-IT (SEQUENCE) {...}>
 > (defmethod describe-it ((thing character)) (list 'character (call-next-method)))
-#<STANDARD-METHOD DESCRIBE-IT (CHARACTER)>
+#<STANDARD-METHOD DESCRIBE-IT (CHARACTER) {...}>
 > (defmethod describe-it ((thing function)) (list 'function))
-#<STANDARD-METHOD DESCRIBE-IT (FUNCTION)>
+#<STANDARD-METHOD DESCRIBE-IT (FUNCTION) {...}>
 > (defmethod describe-it ((thing number)) (list 'number))
-#<STANDARD-METHOD DESCRIBE-IT (NUMBER)>
+#<STANDARD-METHOD DESCRIBE-IT (NUMBER) {...}>
 > (mapcar #'describe-it (list 1 "two" '(4) #\5 (vector 6 7) #'car))
 ((INTEGER 1) (STRING "two") (LIST (4)) (CHARACTER (SOMETHING)) (SEQUENCE 2) (FUNCTION))
 > (defgeneric meet (one other))
 #<STANDARD-GENERIC-FUNCTION MEET (0)>
 > (defmethod meet ((one integer) (other integer)) 'numbers)
-#<STANDARD-METHOD MEET (INTEGER INTEGER)>
+#<STANDARD-METHOD MEET (INTEGER INTEGER) {...}>
 > (defmethod meet ((one integer) (other t)) 'number-first)
-#<STANDARD-METHOD MEET (INTEGER T)>
+#<STANDARD-METHOD MEET (INTEGER T) {...}>
 > (defmethod meet ((one t) (other integer)) 'number-second)
-#<STANDARD-METHOD MEET (T INTEGER)>
+#<STANDARD-METHOD MEET (T INTEGER) {...}>
 > (defmethod meet (one other) 'strangers)
-#<STANDARD-METHOD MEET (T T)>
+#<STANDARD-METHOD MEET (T T) {...}>
 > (list (meet 1 2) (meet 1 'x) (meet 'x 2) (meet 'x 'y))
 (NUMBERS NUMBER-FIRST NUMBER-SECOND STRANGERS)
 > (defmethod meet ((one a) (other c)) (list 'a-c (call-next-method)))
-#<STANDARD-METHOD MEET (A C)>
+#<STANDARD-METHOD MEET (A C) {...}>
 > (defmethod meet ((one b) (other a)) (list 'b-a (call-next-method)))
-#<STANDARD-METHOD MEET (B A)>
+#<STANDARD-METHOD MEET (B A) {...}>
 > (defmethod meet ((one a) (other a)) (list 'a-a (call-next-method)))
-#<STANDARD-METHOD MEET (A A)>
+#<STANDARD-METHOD MEET (A A) {...}>
 > (meet (make-instance 'd) (make-instance 'd))
 (B-A (A-C (A-A STRANGERS)))
 > (handler-case (meet 1) (error () 'too-few))
@@ -220,23 +220,23 @@ TOO-FEW
 > (defgeneric price (item))
 #<STANDARD-GENERIC-FUNCTION PRICE (0)>
 > (defmethod price ((item symbol)) 10)
-#<STANDARD-METHOD PRICE (SYMBOL)>
+#<STANDARD-METHOD PRICE (SYMBOL) {...}>
 > (defmethod price ((item (eql 'gold))) (* 100 (call-next-method)))
-#<STANDARD-METHOD PRICE ((EQL GOLD))>
+#<STANDARD-METHOD PRICE ((EQL GOLD)) {...}>
 > (list (price 'tin) (price 'gold))
 (10 1000)
 > (defmethod price ((item (eql 'silver))) 50)
-#<STANDARD-METHOD PRICE ((EQL SILVER))>
+#<STANDARD-METHOD PRICE ((EQL SILVER)) {...}>
 > (list (price 'tin) (price 'gold) (price 'silver))
 (10 1000 50)
 > (price 5)
 error: PRICE has no method for the arguments (5)
 > (defmethod price ((item string)) (call-next-method))
-#<STANDARD-METHOD PRICE (STRING)>
+#<STANDARD-METHOD PRICE (STRING) {...}>
 > (price "x")
 error: PRICE has no next method for the arguments ("x")
 > (defmethod price ((item symbol)) 20)
-#<STANDARD-METHOD PRICE (SYMBOL)>
+#<STANDARD-METHOD PRICE (SYMBOL) {...}>
 > (list (price 'tin) (price 'gold))
 (20 2000)
 > (defvar *trace* nil)
@@ -244,21 +244,21 @@ error: PRICE has no next method for the arguments ("x")
 > (defgeneric act (thing))
 #<STANDARD-GENERIC-FUNCTION ACT (0)>
 > (defmethod act ((thing a)) (push 'primary-a *trace*) 'done-a)
-#<STANDARD-METHOD ACT (A)>
+#<STANDARD-METHOD ACT (A) {...}>
 > (defmethod act ((thing b)) (push 'primary-b *trace*) (call-next-method))
-#<STANDARD-METHOD ACT (B)>
+#<STANDARD-METHOD ACT (B) {...}>
 > (defmethod act :before ((thing a)) (push 'before-a *trace*))
-#<STANDARD-METHOD ACT :BEFORE (A)>
+#<STANDARD-METHOD ACT :BEFORE (A) {...}>
 > (defmethod act :before ((thing b)) (push 'before-b *trace*))
-#<STANDARD-METHOD ACT :BEFORE (B)>
+#<STANDARD-METHOD ACT :BEFORE (B) {...}>
 > (defmethod act :after ((thing a)) (push 'after-a *trace*))
-#<STANDARD-METHOD ACT :AFTER (A)>
+#<STANDARD-METHOD ACT :AFTER (A) {...}>
 > (defmethod act :after ((thing b)) (push 'after-b *trace*))
-#<STANDARD-METHOD ACT :AFTER (B)>
+#<STANDARD-METHOD ACT :AFTER (B) {...}>
 > (defmethod act :around ((thing b)) (push 'around-b *trace*) (list 'wrapped (call-next-method)))
-#<STANDARD-METHOD ACT :AROUND (B)>
+#<STANDARD-METHOD ACT :AROUND (B) {...}>
 > (defmethod act :around ((thing a)) (push 'around-a *trace*) (list 'inside (call-next-method)))
-#<STANDARD-METHOD ACT :AROUND (A)>
+#<STANDARD-METHOD ACT :AROUND (A) {...}>
 > (list (act (make-instance 'b)) (reverse *trace*))
 ((WRAPPED (INSIDE DONE-A)) (AROUND-B AROUND-A BEFORE-B BEFORE-A PRIMARY-B PRIMARY-A AFTER-A AFTER-B))
 > (progn (setq *trace* nil) (list (act (make-instance 'a)) (reverse *trace*)))
@@ -266,55 +266,55 @@ error: PRICE has no next method for the arguments ("x")
 > (defgeneric only-before (thing))
 #<STANDARD-GENERIC-FUNCTION ONLY-BEFORE (0)>
 > (defmethod only-before :before ((thing integer)) 'before)
-#<STANDARD-METHOD ONLY-BEFORE :BEFORE (INTEGER)>
+#<STANDARD-METHOD ONLY-BEFORE :BEFORE (INTEGER) {...}>
 > (handler-case (only-before 1) (error () 'nothing-gives-a-value))
 NOTHING-GIVES-A-VALUE
 > (defgeneric deepness (thing))
 #<STANDARD-GENERIC-FUNCTION DEEPNESS (0)>
 > (defmethod deepness ((thing t)) (if (next-method-p) 'more 0))
-#<STANDARD-METHOD DEEPNESS (T)>
+#<STANDARD-METHOD DEEPNESS (T) {...}>
 > (defmethod deepness ((thing a)) (if (next-method-p) (+ 1 (call-next-method)) 'none))
-#<STANDARD-METHOD DEEPNESS (A)>
+#<STANDARD-METHOD DEEPNESS (A) {...}>
 > (defmethod deepness ((thing b)) (+ 1 (call-next-method)))
-#<STANDARD-METHOD DEEPNESS (B)>
+#<STANDARD-METHOD DEEPNESS (B) {...}>
 > (list (deepness 5) (deepness (make-instance 'a)) (deepness (make-instance 'd)))
 (0 1 2)
 > (defgeneric twice (n))
 #<STANDARD-GENERIC-FUNCTION TWICE (0)>
 > (defmethod twice ((n number)) (* 2 n))
-#<STANDARD-METHOD TWICE (NUMBER)>
+#<STANDARD-METHOD TWICE (NUMBER) {...}>
 > (defmethod twice ((n integer)) (call-next-method (+ n 1)))
-#<STANDARD-METHOD TWICE (INTEGER)>
+#<STANDARD-METHOD TWICE (INTEGER) {...}>
 > (twice 5)
 12
 > (defgeneric parts (n) (:method ((n integer)) (floor n 10)))
 #<STANDARD-GENERIC-FUNCTION PARTS (1)>
 > (defmethod parts :around ((n integer)) (call-next-method))
-#<STANDARD-METHOD PARTS :AROUND (INTEGER)>
+#<STANDARD-METHOD PARTS :AROUND (INTEGER) {...}>
 > (multiple-value-list (parts 42))
 (4 2)
 > (defmethod parts :after ((n integer)) (values 'not 'these))
-#<STANDARD-METHOD PARTS :AFTER (INTEGER)>
+#<STANDARD-METHOD PARTS :AFTER (INTEGER) {...}>
 > (multiple-value-list (parts 42))
 (4 2)
 > (defgeneric greet (who &optional how))
 #<STANDARD-GENERIC-FUNCTION GREET (0)>
 > (defmethod greet ((who symbol) &optional (how 'hello)) (list how who))
-#<STANDARD-METHOD GREET (SYMBOL)>
+#<STANDARD-METHOD GREET (SYMBOL) {...}>
 > (list (greet 'world) (greet 'world 'goodbye))
 ((HELLO WORLD) (GOODBYE WORLD))
 > (defgeneric build (kind &key size &allow-other-keys))
 #<STANDARD-GENERIC-FUNCTION BUILD (0)>
 > (defmethod build ((kind symbol) &key (size 1) color) (list kind size color))
-#<STANDARD-METHOD BUILD (SYMBOL)>
+#<STANDARD-METHOD BUILD (SYMBOL) {...}>
 > (defmethod build :around ((kind (eql 'cube)) &key (size 2)) (list 'around size (call-next-method)))
-#<STANDARD-METHOD BUILD :AROUND ((EQL CUBE))>
+#<STANDARD-METHOD BUILD :AROUND ((EQL CUBE)) {...}>
 > (list (build 'ball) (build 'ball :size 3 :color 'red) (build 'cube :color 'blue))
 ((BALL 1 NIL) (BALL 3 RED) (AROUND 2 (CUBE 1 BLUE)))
 > (defgeneric sum-all (first &rest more))
 #<STANDARD-GENERIC-FUNCTION SUM-ALL (0)>
 > (defmethod sum-all ((first integer) &rest more) (apply #'+ first more))
-#<STANDARD-METHOD SUM-ALL (INTEGER)>
+#<STANDARD-METHOD SUM-ALL (INTEGER) {...}>
 > (sum-all 1 2 3)
 6
 > (defclass parcel () ((weight :initform 0 :accessor weight)))
@@ -322,7 +322,7 @@ NOTHING-GIVES-A-VALUE
 > (defclass registered (parcel) ())
 #<STANDARD-CLASS REGISTERED>
 > (defmethod send-off ((parcel parcel) to &key note) (setf (weight parcel) (list to note)))
-#<STANDARD-METHOD SEND-OFF (PARCEL T)>
+#<STANDARD-METHOD SEND-OFF (PARCEL T) {...}>
 > (defvar *parcel* (make-instance 'parcel))
 *PARCEL*
 > (send-off *parcel* 'home :nte "fragile")
@@ -341,23 +341,23 @@ error: SEND-OFF does not take the keyword argument 5 for these arguments
 > (send-off *parcel* 'home :first 1 :note 2 :second 3)
 error: SEND-OFF does not take the keyword argument :FIRST for these arguments
 > (defmethod send-off :before ((parcel registered) to &key receipt) (list to receipt))
-#<STANDARD-METHOD SEND-OFF :BEFORE (REGISTERED T)>
+#<STANDARD-METHOD SEND-OFF :BEFORE (REGISTERED T) {...}>
 > (send-off (make-instance 'registered) 'home :receipt t :note "signed")
 (HOME "signed")
 > (send-off *parcel* 'home :receipt t)
 error: SEND-OFF does not take the keyword argument :RECEIPT for these arguments
 > (defmethod send-off :around ((parcel registered) (to (eql 'nowhere)) &key) (call-next-method parcel to :nte 1))
-#<STANDARD-METHOD SEND-OFF :AROUND (REGISTERED (EQL NOWHERE))>
+#<STANDARD-METHOD SEND-OFF :AROUND (REGISTERED (EQL NOWHERE)) {...}>
 > (send-off (make-instance 'registered) 'nowhere)
 (NOWHERE NIL)
 > (defgeneric wrap-up (thing &key cover))
 #<STANDARD-GENERIC-FUNCTION WRAP-UP (0)>
 > (defmethod wrap-up ((thing integer) &key cover ribbon) (list thing cover ribbon))
-#<STANDARD-METHOD WRAP-UP (INTEGER)>
+#<STANDARD-METHOD WRAP-UP (INTEGER) {...}>
 > (defmethod wrap-up ((thing string) &rest all) all)
-#<STANDARD-METHOD WRAP-UP (STRING)>
+#<STANDARD-METHOD WRAP-UP (STRING) {...}>
 > (defmethod wrap-up ((thing symbol) &key cover &allow-other-keys) (list thing cover))
-#<STANDARD-METHOD WRAP-UP (SYMBOL)>
+#<STANDARD-METHOD WRAP-UP (SYMBOL) {...}>
 > (list (wrap-up 5 :cover 'brown :ribbon 'red) (wrap-up "s" :cover 'brown) (wrap-up 'it :string 1 :cover 'white))
 ((5 BROWN RED) (:COVER BROWN) (IT WHITE))
 > (wrap-up 5 :string 1)
@@ -384,7 +384,7 @@ error: TIE does not take the keyword argument :THRICE for these arguments
 > (list (postage 5 :extra 1) (handler-case (postage 5 :extar 1) (error () 'refused)))
 (6 REFUSED)
 > (defmethod postage + ((thing (eql 0)) &key free) (if free 0 1))
-#<STANDARD-METHOD POSTAGE + ((EQL 0))>
+#<STANDARD-METHOD POSTAGE + ((EQL 0)) {...}>
 > (list (postage 0 :free t :extra 2) (handler-case (postage 1 :free t) (error () 'refused)))
 (2 REFUSED)
 > (list (class-name (class-of (initialize-instance *parcel* :whatever 1)))
@@ -400,14 +400,14 @@ HAS-METHODS
     "A method can be left by the name of its generic function."
     (when (> n 0) (return-from early 'positive))
     'not-positive)
-#<STANDARD-METHOD EARLY (INTEGER)>
+#<STANDARD-METHOD EARLY (INTEGER) {...}>
 > (defmethod early ((n symbol) &aux (name (symbol-name n))) (declare (ignore name)) 'a-symbol)
-#<STANDARD-METHOD EARLY (SYMBOL)>
+#<STANDARD-METHOD EARLY (SYMBOL) {...}>
 > (defmethod early ((n string) &aux (length (length n)))
     "What a method says of itself comes first, and what it declares after that."
     (declare (ignore length))
     'a-string)
-#<STANDARD-METHOD EARLY (STRING)>
+#<STANDARD-METHOD EARLY (STRING) {...}>
 > (list (early 5) (early -5) (early 'five) (early "five"))
 (POSITIVE NOT-POSITIVE A-SYMBOL A-STRING)
 > (defgeneric sideways (n) (:method ((n integer)) 'forwards))
@@ -429,7 +429,7 @@ error: ACREAGE is an ordinary function or a macro: FMAKUNBOUND takes it away fir
 > (list (acreage 3) (fmakunbound 'acreage) (fboundp 'acreage))
 (9 ACREAGE NIL)
 > (defmethod acreage ((side string)) (length side))
-#<STANDARD-METHOD ACREAGE (STRING)>
+#<STANDARD-METHOD ACREAGE (STRING) {...}>
 > (list (acreage "abc") (handler-case (acreage 3) (error () 'no-method)))
 (3 NO-METHOD)
 > (defun acreage (side) (* side side))
@@ -443,7 +443,7 @@ error: (SETF ACREAGE) is an ordinary function or a macro: FMAKUNBOUND takes it a
 > (list (fmakunbound '(setf acreage)) (fboundp '(setf acreage)) (fmakunbound 'never-an-acreage))
 ((SETF ACREAGE) NIL NEVER-AN-ACREAGE)
 > (defmethod (setf acreage) (value (side string)) (list :method value side))
-#<STANDARD-METHOD (SETF ACREAGE) (T STRING)>
+#<STANDARD-METHOD (SETF ACREAGE) (T STRING) {...}>
 > (setf (acreage "s") 1)
 (:METHOD 1 "s")
 > (defclass plot () ((size :accessor acreage)))
@@ -453,25 +453,25 @@ error: ACREAGE is an ordinary function or a macro: FMAKUNBOUND takes it away fir
 > (defgeneric (setf level) (value tank))
 #<STANDARD-GENERIC-FUNCTION (SETF LEVEL) (0)>
 > (defmethod (setf level) (value (tank tank)) (setf (slot-value tank 'level) (max 0 value)))
-#<STANDARD-METHOD (SETF LEVEL) (T TANK)>
+#<STANDARD-METHOD (SETF LEVEL) (T TANK) {...}>
 > (let ((tank (make-instance 'tank))) (list (setf (level tank) -5) (level tank) (setf (level tank) 9) (level tank)))
 (0 0 9 9)
 > (defclass gauge (tank) ((reads :initform 0 :accessor reads) (limit :initform 5 :writer set-limit :reader limit)))
 #<STANDARD-CLASS GAUGE>
 > (defmethod (setf level) :after (value (gauge gauge)) (incf (reads gauge)))
-#<STANDARD-METHOD (SETF LEVEL) :AFTER (T GAUGE)>
+#<STANDARD-METHOD (SETF LEVEL) :AFTER (T GAUGE) {...}>
 > (let ((gauge (make-instance 'gauge))) (setf (level gauge) 3) (set-limit 8 gauge) (list (level gauge) (reads gauge) (limit gauge)))
 (3 1 8)
 > (defclass rect () ((w :initarg :w :accessor w) (h :initarg :h :accessor h) (area :accessor area)))
 #<STANDARD-CLASS RECT>
 > (defmethod initialize-instance :after ((r rect) &key) (setf (area r) (* (w r) (h r))))
-#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (RECT)>
+#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (RECT) {...}>
 > (area (make-instance 'rect :w 3 :h 4))
 12
 > (defclass square (rect) ())
 #<STANDARD-CLASS SQUARE>
 > (defmethod initialize-instance :around ((s square) &key side) (call-next-method s :w side :h side))
-#<STANDARD-METHOD INITIALIZE-INSTANCE :AROUND (SQUARE)>
+#<STANDARD-METHOD INITIALIZE-INSTANCE :AROUND (SQUARE) {...}>
 > (area (make-instance 'square :side 5))
 25
 > (handler-case (make-instance 'rect :w 1 :h 2 :depth 3) (error () 'refused))
@@ -481,7 +481,7 @@ REFUSED
 > (defclass logged () ((seen :initform nil :accessor seen)))
 #<STANDARD-CLASS LOGGED>
 > (defmethod shared-initialize :after ((thing logged) names &key note) (push (list names note) (seen thing)))
-#<STANDARD-METHOD SHARED-INITIALIZE :AFTER (LOGGED T)>
+#<STANDARD-METHOD SHARED-INITIALIZE :AFTER (LOGGED T) {...}>
 > (let ((thing (make-instance 'logged :note 'new))) (reinitialize-instance thing :note 'again) (seen thing))
 ((NIL AGAIN) (T NEW))
 > (let ((r (make-instance 'rect :w 2 :h 3)))
@@ -492,7 +492,7 @@ REFUSED
 > (let ((pair (cons 1 2))) (symbol-macrolet ((head (car pair))) (setq head 10) (let ((head 5)) head) (list head pair)))
 (10 (10 . 2))
 > (defmethod print-object ((r rect) stream) (format stream "#<a rect of ~D by ~D>" (w r) (h r)))
-#<STANDARD-METHOD PRINT-OBJECT (RECT T)>
+#<STANDARD-METHOD PRINT-OBJECT (RECT T) {...}>
 > (make-instance 'rect :w 2 :h 3)
 #<a rect of 2 by 3>
 > (list (make-instance 'rect :w 1 :h 1) 'and (format nil "~A/~S" (make-instance 'square :side 2) 7))
@@ -507,24 +507,24 @@ REFUSED
           (equal (format nil "~A/~S" one other) (format nil "~S/~A" one other))))
 (#<PLAIN {...}> #<PLAIN {...}> T NIL T T)
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream :type t) (princ "thing" stream)))
-#<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (PLAIN T) {...}>
 > (list (make-instance 'plain) (princ-to-string (make-instance 'plain)))
 (#<PLAIN thing> "#<PLAIN thing>")
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream :type t :identity t) (princ "thing" stream)))
-#<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (PLAIN T) {...}>
 > (let ((one (make-instance 'plain)) (other (make-instance 'plain)))
     (list one (equal (prin1-to-string one) (prin1-to-string one)) (equal (prin1-to-string one) (prin1-to-string other))))
 (#<PLAIN thing {...}> T NIL)
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream :identity t) (princ "a thing" stream)))
-#<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (PLAIN T) {...}>
 > (list (make-instance 'plain))
 (#<a thing {...}>)
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream :identity t)))
-#<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (PLAIN T) {...}>
 > (let ((one (make-instance 'plain))) (list one (equal (prin1-to-string one) (prin1-to-string (make-instance 'plain)))))
 (#< {...}> NIL)
 > (defmethod print-object ((p plain) stream) (print-unreadable-object (p stream)))
-#<STANDARD-METHOD PRINT-OBJECT (PLAIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (PLAIN T) {...}>
 > (list (make-instance 'plain) (make-instance 'plain))
 (#<> #<>)
 > (flet ((written (object type identity)
@@ -548,7 +548,7 @@ REFUSED
 TAG
 > (defmethod print-object ((tag tag) stream)
     (print-unreadable-object (tag stream :type t :identity t) (prin1 (tag-name tag) stream)))
-#<STANDARD-METHOD PRINT-OBJECT (TAG T)>
+#<STANDARD-METHOD PRINT-OBJECT (TAG T) {...}>
 > (let ((tag (make-tag :name 'red)))
     (list tag (equal (prin1-to-string tag) (prin1-to-string tag))
           (equal (prin1-to-string tag) (prin1-to-string (copy-tag tag)))))
@@ -562,7 +562,7 @@ TAG
 > (list (rooms *home*) (floors *home*))
 (3 1)
 > (defmethod rooms ((thing t)) 'no-such-reader)
-#<STANDARD-METHOD ROOMS (T)>
+#<STANDARD-METHOD ROOMS (T) {...}>
 > (defclass house () ((floors :initform 2 :accessor floors) (garden :initarg :garden :initform nil)))
 #<STANDARD-CLASS HOUSE>
 > (list (floors *home*) (slot-exists-p *home* 'rooms) (slot-value *home* 'garden) (rooms *home*))
@@ -586,7 +586,7 @@ SILENCE
 > (defclass pet () ((owner :initform 'nobody :accessor owner)))
 #<STANDARD-CLASS PET>
 > (defmethod speak ((animal pet)) (list 'pet (call-next-method)))
-#<STANDARD-METHOD SPEAK (PET)>
+#<STANDARD-METHOD SPEAK (PET) {...}>
 > (list (speak *rex*) (typep *rex* 'pet))
 (SILENCE NIL)
 > (defclass dog (pet animal) ((name :initarg :name :accessor dog-name)))
@@ -598,11 +598,11 @@ COIN
 > (defgeneric worth (thing))
 #<STANDARD-GENERIC-FUNCTION WORTH (0)>
 > (defmethod worth ((thing coin)) (coin-value thing))
-#<STANDARD-METHOD WORTH (COIN)>
+#<STANDARD-METHOD WORTH (COIN) {...}>
 > (defmethod worth ((thing error)) 'nothing)
-#<STANDARD-METHOD WORTH (ERROR)>
+#<STANDARD-METHOD WORTH (ERROR) {...}>
 > (defmethod worth ((thing condition)) 'a-word)
-#<STANDARD-METHOD WORTH (CONDITION)>
+#<STANDARD-METHOD WORTH (CONDITION) {...}>
 > (list (worth (make-coin :value 5)) (worth (make-condition 'simple-error :format-control "x"))
         (worth (make-condition 'warning)))
 (5 NOTHING A-WORD)
@@ -632,7 +632,7 @@ FELL-THROUGH
 > (etypecase 5 (string 'no) ((or integer symbol) 'yes))
 YES
 > (defmethod print-object ((coin coin) stream) (write-string "a coin: " stream) (call-next-method))
-#<STANDARD-METHOD PRINT-OBJECT (COIN T)>
+#<STANDARD-METHOD PRINT-OBJECT (COIN T) {...}>
 > (list (make-coin :value 5) (prin1-to-string (make-coin :value 6)))
 (a coin: #S(COIN :VALUE 5) "a coin: #S(COIN :VALUE 6)")
 > (handler-case (progn (defclass coin () ()) 'defined) (error () 'refused))
@@ -640,7 +640,7 @@ REFUSED
 > (defvar *g* (defgeneric surface (shape)))
 *G*
 > (defmethod surface ((n integer)) (* n n))
-#<STANDARD-METHOD SURFACE (INTEGER)>
+#<STANDARD-METHOD SURFACE (INTEGER) {...}>
 > (list (funcall #'surface 3) (funcall *g* 3) (apply *g* '(4)) (mapcar *g* '(1 2 3)))
 (9 9 16 (1 4 9))
 > (list (functionp *g*) (functionp #'surface) (eq *g* #'surface) (eq *g* (symbol-function 'surface)))
@@ -664,7 +664,7 @@ REFUSED
 > (list (eq *g* (defgeneric surface (shape))) (funcall *g* 5))
 (T 25)
 > (defmethod surface ((s string)) (length s))
-#<STANDARD-METHOD SURFACE (STRING)>
+#<STANDARD-METHOD SURFACE (STRING) {...}>
 > (list (funcall *g* "four") (equal (prin1-to-string *g*) (prin1-to-string #'surface)) (list *g*))
 (4 T (#<STANDARD-GENERIC-FUNCTION SURFACE (2)>))
 > (progn (defmethod no-applicable-method ((g (eql #'surface)) &rest arguments)
@@ -696,7 +696,7 @@ SURFACE
 > (list (class-of 5) (find-class 'fixnum))
 (#<BUILT-IN-CLASS FIXNUM> #<BUILT-IN-CLASS FIXNUM>)
 > (defmethod half ((n fixnum)) (ash n -1))
-#<STANDARD-METHOD HALF (FIXNUM)>
+#<STANDARD-METHOD HALF (FIXNUM) {...}>
 > (list (half 10) (half -9) (handler-case (half "ten") (error () 'no-method)))
 (5 -5 NO-METHOD)
 > (defgeneric climb (n)
@@ -763,9 +763,9 @@ SURFACE
 > (defgeneric dues (thing) (:method-combination +))
 #<STANDARD-GENERIC-FUNCTION DUES (0)>
 > (defmethod dues + ((n integer)) n)
-#<STANDARD-METHOD DUES + (INTEGER)>
+#<STANDARD-METHOD DUES + (INTEGER) {...}>
 > (defmethod dues + ((n number)) 100)
-#<STANDARD-METHOD DUES + (NUMBER)>
+#<STANDARD-METHOD DUES + (NUMBER) {...}>
 > (list (dues 5) (handler-case (dues 'five) (error () 'no-method)))
 (105 NO-METHOD)
 > (dues "five")
@@ -925,7 +925,7 @@ error: CAREFUL calls 2 methods at the most, and 3 fit here
          (heed-more 1))
 (T 1 NO-SECOND NIL 1 3 2)
 > (progn (defmethod heed-more :bad ((a real)) 4) (heed-more 1))
-error: #<STANDARD-METHOD HEED-MORE :BAD (REAL)> is one that CAREFUL will not call
+error: #<STANDARD-METHOD HEED-MORE :BAD (REAL) {...}> is one that CAREFUL will not call
 > (define-method-combination keyed ()
     ((methods *))
     (:arguments &whole all one two &optional (three 'no-three three-p) &key (colour 'none colour-p) &aux (more 'more))
@@ -943,9 +943,9 @@ SHIFTING
 > (define-method-combination shifting :operator list)
 SHIFTING
 > (drift 5)
-error: DRIFT has the method #<STANDARD-METHOD DRIFT (INTEGER)>, with nothing before its parameters: it can be SHIFTING or :AROUND
+error: DRIFT has the method #<STANDARD-METHOD DRIFT (INTEGER) {...}>, with nothing before its parameters: it can be SHIFTING or :AROUND
 > (progn (defmethod drift shifting ((n number)) n) (define-method-combination shifting () ((methods ())) nil) (drift 5))
-error: DRIFT has the method #<STANDARD-METHOD DRIFT SHIFTING (NUMBER)>, with (SHIFTING) before its parameters: the method combination SHIFTING has no group for such a method
+error: DRIFT has the method #<STANDARD-METHOD DRIFT SHIFTING (NUMBER) {...}>, with (SHIFTING) before its parameters: the method combination SHIFTING has no group for such a method
 > (call-method 1)
 error: CALL-METHOD has its meaning in the form that a method combination makes of its methods, and nowhere else
 > (make-method 1)
@@ -1022,23 +1022,23 @@ NIL
     (push (list (class-name (class-of old)) (class-name (class-of new)) (eq old new) (holder old) (slot-exists-p old 'rate)
                 (slot-boundp new 'rate) bonus)
           *changes*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT SAVINGS)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT SAVINGS) {...}>
 > (let ((a (make-instance 'account :owner "Flo"))) (change-class a 'savings :bonus 7) (list (rate a) *changes*))
 (2 ((ACCOUNT SAVINGS NIL "Flo" NIL NIL 7)))
 > (defclass valued () ((value :initform 1 :accessor value-of) (owner :initarg :owner :accessor holder)))
 #<STANDARD-CLASS VALUED>
 > (defmethod update-instance-for-different-class :before ((old account) (new valued) &key)
     (setf (value-of new) (* 100 (balance old))))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT VALUED)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT VALUED) {...}>
 > (defmethod update-instance-for-different-class :after ((old account) (new valued) &key)
     (push (list 'after (value-of new) (balance old)) *changes*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT VALUED)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (ACCOUNT VALUED) {...}>
 > (let ((x (make-instance 'account :owner "Xi" :balance 3)))
     (change-class x 'valued)
     (list (value-of x) (holder x) (slot-exists-p x 'balance) (car *changes*)))
 (300 "Xi" NIL (AFTER 300 3))
 > (defmethod update-instance-for-different-class :around ((old valued) (new account) &key) (call-next-method) 'ignored)
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AROUND (VALUED ACCOUNT)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AROUND (VALUED ACCOUNT) {...}>
 > (let ((x (make-instance 'valued :owner "Yo"))) (list (eq x (change-class x 'account)) (holder x) (balance x)))
 (T "Yo" 0)
 > (change-class (make-instance 'account :owner "Zed") 'savings :bogus 1)
@@ -1058,7 +1058,7 @@ error: an instance of OFFICE is given the class KIOSK with keywords and values i
 > (defmethod update-instance-for-different-class :before ((old account) (new fussy) &key)
     (setf (holder new) "changed")
     (error "no change today"))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT FUSSY)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :BEFORE (ACCOUNT FUSSY) {...}>
 > (let ((a (make-instance 'account :owner "Ann" :balance 5)))
     (list (handler-case (change-class a 'fussy) (error () 'failed))
           (class-name (class-of a)) (holder a) (balance a) (slot-exists-p a 'extra)))
@@ -1091,11 +1091,11 @@ A-STRUCTURE
 (LARGE SMALL)
 > (defmethod change-class :before ((a account) (new standard-class) &rest initargs)
     (push (list 'changing (class-name new) initargs) *changes*))
-#<STANDARD-METHOD CHANGE-CLASS :BEFORE (ACCOUNT STANDARD-CLASS)>
+#<STANDARD-METHOD CHANGE-CLASS :BEFORE (ACCOUNT STANDARD-CLASS) {...}>
 > (progn (change-class (make-instance 'account :owner "Mo") 'savings :rate 9) (cadr *changes*))
 (CHANGING SAVINGS (:RATE 9))
 > (defmethod change-class :after ((a valued) (new standard-class) &key) nil)
-#<STANDARD-METHOD CHANGE-CLASS :AFTER (VALUED STANDARD-CLASS)>
+#<STANDARD-METHOD CHANGE-CLASS :AFTER (VALUED STANDARD-CLASS) {...}>
 > (rate (change-class (make-instance 'valued :owner "Vi") 'savings :rate 4))
 4
 > (defgeneric kind-of-account (a) (:method ((a account)) 'plain) (:method ((a savings)) (list 'savings (call-next-method))))
@@ -1115,7 +1115,7 @@ A-STRUCTURE
 #<STANDARD-CLASS PLAN>
 > (defmethod update-instance-for-redefined-class :before ((p plan) added discarded plist &rest initargs)
     (push (list added discarded plist initargs) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (PLAN T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (PLAN T T T) {...}>
 > (defvar *p* (make-instance 'plan :a 1 :b 2))
 *P*
 > (progn (defclass plan () ((b :initarg :b) (d :initform 'new))) *updates*)
@@ -1130,7 +1130,7 @@ NIL
 (2 NEW (NIL NIL NIL NIL))
 > (defmethod update-instance-for-redefined-class :after ((p plan) added discarded plist &rest initargs)
     (push (list 'after (slot-exists-p p 'b) (mapcar (lambda (name) (slot-value p name)) added)) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (PLAN T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (PLAN T T T) {...}>
 > (progn (defclass plan () ((d :initform 'new) (e :initform 'newer)))
          (slot-value *p* 'd)
          (list (car *updates*) (cadr *updates*)))
@@ -1142,14 +1142,14 @@ NIL
 > (defmethod update-instance-for-redefined-class :after ((s spot) added discarded plist &rest initargs)
     (when (member 'sum added)
       (setf (slot-value s 'sum) (+ (getf plist 'x) (getf plist 'y)))))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (SPOT T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (SPOT T T T) {...}>
 > (progn (defclass spot () ((sum :initform 0))) (slot-value *spot* 'sum))
 7
 > (defclass keeper () ((k :initarg :k) (v :initarg :v) (w :initform 'w0)))
 #<STANDARD-CLASS KEEPER>
 > (defmethod update-instance-for-redefined-class :before ((p keeper) added discarded plist &rest initargs)
     (push (list 'keeper added discarded plist) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (KEEPER T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (KEEPER T T T) {...}>
 > (defvar *k* (make-instance 'keeper :k 1 :v 2))
 *K*
 > (progn (defclass keeper () ((v :initarg :v) (x :initform 'x0)))
@@ -1181,7 +1181,7 @@ error: no b yet
 > (defmethod update-instance-for-redefined-class :before ((l ledger) added discarded plist &rest initargs)
     (setq *tries* (+ *tries* 1))
     (error "the ledger is not brought up: ~S" plist))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (LEDGER T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (LEDGER T T T) {...}>
 > (defclass ledger () ((lines :initform nil)))
 #<STANDARD-CLASS LEDGER>
 > (slot-value *ledger* 'lines)
@@ -1198,7 +1198,7 @@ error: the ledger is not brought up: (ENTRIES (1 2))
 #<STANDARD-CLASS TWIG>
 > (defmethod update-instance-for-redefined-class :before ((tr trunk) added discarded plist &rest initargs)
     (push (list (class-name (class-of tr)) added discarded plist) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (TRUNK T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :BEFORE (TRUNK T T T) {...}>
 > (defvar *trunk* (make-instance 'trunk))
 *TRUNK*
 > (defvar *twig* (make-instance 'twig))
@@ -1252,7 +1252,7 @@ NIL
 #<STANDARD-CLASS SPROUT>
 > (defmethod update-instance-for-different-class :after ((old stump) (new sprout) &key)
     (push (list 'sprouted (slot-value new 'sap) (slot-value old 'moss)) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (STUMP SPROUT)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-DIFFERENT-CLASS :AFTER (STUMP SPROUT) {...}>
 > (progn (defclass trunk () ((rings :initform 1) (sap :initform 'rising)))
          (setq *updates* nil)
          (change-class *trunk* 'sprout)
@@ -1266,7 +1266,7 @@ error: an instance of TWIG is brought up to its class with keywords and values i
 ((TWIG NIL NIL NIL))
 > (defmethod update-instance-for-redefined-class :after ((tw twig) added discarded plist &key extra)
     (push (list 'extra extra) *updates*))
-#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (TWIG T T T)>
+#<STANDARD-METHOD UPDATE-INSTANCE-FOR-REDEFINED-CLASS :AFTER (TWIG T T T) {...}>
 > (progn (update-instance-for-redefined-class *twig* nil nil nil :extra 1) (car *updates*))
 (EXTRA 1)
 > (make-instances-obsolete 'integer)
@@ -1282,9 +1282,9 @@ error: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS has no method for the arguments (1 2)
 > (defclass refit () ((part :initarg :part)))
 #<STANDARD-CLASS REFIT>
 > (defmethod initialize-instance :after ((r refit) &key only-new) only-new)
-#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (REFIT)>
+#<STANDARD-METHOD INITIALIZE-INSTANCE :AFTER (REFIT) {...}>
 > (defmethod reinitialize-instance :after ((r refit) &key only-again) only-again)
-#<STANDARD-METHOD REINITIALIZE-INSTANCE :AFTER (REFIT)>
+#<STANDARD-METHOD REINITIALIZE-INSTANCE :AFTER (REFIT) {...}>
 > (let ((r (make-instance 'refit :only-new 1)))
     (list (handler-case (progn (reinitialize-instance r :only-again 1) 'taken) (error () 'refused))
           (handler-case (progn (reinitialize-instance r :only-new 1) 'taken) (error () 'refused))
@@ -1387,7 +1387,7 @@ LEAK
 > (list (class-name (class-of (make-condition 'leak :drops 1))) (typep (make-condition 'leak :drops 1) 'error))
 (LEAK T)
 > (defmethod print-object ((c leak) stream) (format stream "#<LEAK of ~D>" (drops c)))
-#<STANDARD-METHOD PRINT-OBJECT (LEAK T)>
+#<STANDARD-METHOD PRINT-OBJECT (LEAK T) {...}>
 > (list (prin1-to-string (make-condition 'leak :drops 3)) (princ-to-string (make-condition 'leak :drops 3))
         (format nil "~A and ~S" (make-condition 'leak :drops 4) (list (make-condition 'leak :drops 5))))
 ("#<LEAK of 3>" "#<LEAK of 3>" "#<LEAK of 4> and (#<LEAK of 5>)")
@@ -1426,11 +1426,11 @@ WET
         (princ-to-string (make-condition 'wet :format-control "wet ~D times" :format-arguments '(2))))
 ("soaked through" "wet 2 times")
 > (defmethod print-object ((c puddle) stream) (write-string "#<a puddle>" stream))
-#<STANDARD-METHOD PRINT-OBJECT (PUDDLE T)>
+#<STANDARD-METHOD PRINT-OBJECT (PUDDLE T) {...}>
 > (list (princ-to-string (make-condition 'puddle :depth 1)) (prin1-to-string (make-condition 'puddle :depth 1)))
 ("#<a puddle>" "#<a puddle>")
 > (defmethod print-object ((c flood) stream) (format stream "#<FLOOD ~D>" (flood-depth c)))
-#<STANDARD-METHOD PRINT-OBJECT (FLOOD T)>
+#<STANDARD-METHOD PRINT-OBJECT (FLOOD T) {...}>
 > (mapcar #'princ-to-string
           (list (make-condition 'flood :depth 3) (make-condition 'deluge :depth 9) (make-condition 'puddle :depth 1)))
 ("#<FLOOD 3>" "#<FLOOD 9>" "#<a puddle>")
@@ -1579,7 +1579,7 @@ SUB
 > (defclass satchel () ((strap :initarg :strap :accessor strap)) (:metaclass tallied))
 error: SATCHEL, a class of TALLIED, cannot be defined as a kind of STANDARD-OBJECT, a class of STANDARD-CLASS: a method of CLARA.MOP:VALIDATE-SUPERCLASS for the two says when it can
 > (defmethod clara.mop:validate-superclass ((class tallied) (above standard-class)) t)
-#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS)>
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (TALLIED STANDARD-CLASS) {...}>
 > (defclass satchel () ((strap :initarg :strap :accessor strap)) (:metaclass tallied) (:shelf 3 "left"))
 #<TALLIED SATCHEL>
 > (list (class-name (class-of (find-class 'satchel))) (type-of (find-class 'satchel)) (typep (find-class
@@ -1591,7 +1591,7 @@ error: SATCHEL, a class of TALLIED, cannot be defined as a kind of STANDARD-OBJE
 ((3 "left") 0 0 T NIL)
 > (defmethod make-instance :around ((class tallied) &rest initargs) (declare (ignore initargs)) (incf (made
   class)) (call-next-method))
-#<STANDARD-METHOD MAKE-INSTANCE :AROUND (TALLIED)>
+#<STANDARD-METHOD MAKE-INSTANCE :AROUND (TALLIED) {...}>
 > (list (strap (make-instance 'satchel :strap 'long)) (strap (make-instance (find-class 'satchel) :strap
   'short)) (made (find-class 'satchel)))
 (LONG SHORT 2)
@@ -1637,7 +1637,7 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
   (clara.mop:class-finalized-p (find-class 'hamper))))
 (NIL HAMPER T T)
 > (defmethod allocate-instance :before ((class tallied) &key (spare 10)) (incf (made class) spare))
-#<STANDARD-METHOD ALLOCATE-INSTANCE :BEFORE (TALLIED)>
+#<STANDARD-METHOD ALLOCATE-INSTANCE :BEFORE (TALLIED) {...}>
 > (progn (make-instance 'hamper) (made (find-class 'hamper)))
 12
 > (list (typep #'make-instance 'generic-function) (typep #'allocate-instance 'generic-function) (typep
@@ -1645,7 +1645,7 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
   (make-instance 'satchel)))) (compute-applicable-methods #'strap (list 5)))
 (T T T 1 NIL)
 > (defmethod print-object ((class tallied) stream) (format stream "<a tallied ~A>" (class-name class)))
-#<STANDARD-METHOD PRINT-OBJECT (TALLIED T)>
+#<STANDARD-METHOD PRINT-OBJECT (TALLIED T) {...}>
 > (list (princ-to-string (find-class 'pannier)) (format nil "~S" (list (find-class 'hamper))))
 ("<a tallied PANNIER>" "(<a tallied HAMPER>)")
 > (defvar *log* nil)
@@ -1653,19 +1653,19 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 > (defclass ledgered (standard-class) ())
 #<STANDARD-CLASS LEDGERED>
 > (defmethod clara.mop:validate-superclass ((class ledgered) (above standard-class)) t)
-#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (LEDGERED STANDARD-CLASS)>
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (LEDGERED STANDARD-CLASS) {...}>
 > (defmethod clara.mop:slot-value-using-class :before ((class ledgered) object slot) (push (list :read
   (clara.mop:slot-definition-name slot)) *log*))
-#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS :BEFORE (LEDGERED T T)>
+#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS :BEFORE (LEDGERED T T) {...}>
 > (defmethod (setf clara.mop:slot-value-using-class) :before (value (class ledgered) object slot) (push (list
   :write (clara.mop:slot-definition-name slot) value) *log*))
-#<STANDARD-METHOD (SETF CLARA.MOP:SLOT-VALUE-USING-CLASS) :BEFORE (T LEDGERED T T)>
+#<STANDARD-METHOD (SETF CLARA.MOP:SLOT-VALUE-USING-CLASS) :BEFORE (T LEDGERED T T) {...}>
 > (defmethod clara.mop:slot-boundp-using-class :before ((class ledgered) object slot) (push (list :ask
   (clara.mop:slot-definition-name slot)) *log*))
-#<STANDARD-METHOD CLARA.MOP:SLOT-BOUNDP-USING-CLASS :BEFORE (LEDGERED T T)>
+#<STANDARD-METHOD CLARA.MOP:SLOT-BOUNDP-USING-CLASS :BEFORE (LEDGERED T T) {...}>
 > (defmethod clara.mop:slot-makunbound-using-class :before ((class ledgered) object slot) (push (list :empty
   (clara.mop:slot-definition-name slot)) *log*))
-#<STANDARD-METHOD CLARA.MOP:SLOT-MAKUNBOUND-USING-CLASS :BEFORE (LEDGERED T T)>
+#<STANDARD-METHOD CLARA.MOP:SLOT-MAKUNBOUND-USING-CLASS :BEFORE (LEDGERED T T) {...}>
 > (defclass daybook () ((total :initarg :total :accessor takings) (owner :initform 'nobody)) (:metaclass
   ledgered))
 #<LEDGERED DAYBOOK>
@@ -1675,25 +1675,25 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 (10 11 NOBODY T NIL ((:READ TOTAL) (:WRITE TOTAL 11) (:READ OWNER) (:ASK TOTAL) (:EMPTY OWNER) (:ASK OWNER)))
 > (defmethod clara.mop:slot-value-using-class ((class ledgered) object slot) (if (eq
   (clara.mop:slot-definition-name slot) 'owner) 'the-bank (call-next-method)))
-#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS (LEDGERED T T)>
+#<STANDARD-METHOD CLARA.MOP:SLOT-VALUE-USING-CLASS (LEDGERED T T) {...}>
 > (let ((book (make-instance 'daybook :total 1))) (list (slot-value book 'owner) (takings book) (with-slots (owner
   total) book (list owner total))))
 (THE-BANK 1 (THE-BANK 1))
 > (defclass sparse (standard-class) ())
 #<STANDARD-CLASS SPARSE>
 > (defmethod clara.mop:validate-superclass ((class sparse) (above standard-class)) t)
-#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (SPARSE STANDARD-CLASS)>
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (SPARSE STANDARD-CLASS) {...}>
 > (defvar *put-together* nil)
 *PUT-TOGETHER*
 > (defmethod clara.mop:compute-slots ((class sparse)) (remove 'scratch (call-next-method) :key
   #'clara.mop:slot-definition-name))
-#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS (SPARSE)>
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS (SPARSE) {...}>
 > (defmethod clara.mop:compute-effective-slot-definition :before ((class sparse) name slots) (pushnew (list name
   (length slots)) *put-together* :test #'equal))
-#<STANDARD-METHOD CLARA.MOP:COMPUTE-EFFECTIVE-SLOT-DEFINITION :BEFORE (SPARSE T T)>
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-EFFECTIVE-SLOT-DEFINITION :BEFORE (SPARSE T T) {...}>
 > (defmethod clara.mop:compute-default-initargs ((class sparse)) (append (call-next-method) (list (list :depth
   ''deep (lambda () 'deep)))))
-#<STANDARD-METHOD CLARA.MOP:COMPUTE-DEFAULT-INITARGS (SPARSE)>
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-DEFAULT-INITARGS (SPARSE) {...}>
 > (defclass sieve () ((depth :initarg :depth :reader sieve-depth) (scratch :initform 1)) (:metaclass sparse))
 #<SPARSE SIEVE>
 > (defclass colander (sieve) ((depth :initarg :how-deep) (holes :initform 40 :reader holes)) (:metaclass sparse)
@@ -1710,11 +1710,11 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 > (defclass backwards (standard-class) ())
 #<STANDARD-CLASS BACKWARDS>
 > (defmethod clara.mop:validate-superclass ((class backwards) (above standard-class)) t)
-#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (BACKWARDS STANDARD-CLASS)>
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (BACKWARDS STANDARD-CLASS) {...}>
 > (defmethod clara.mop:compute-class-precedence-list ((class backwards)) (let* ((list (call-next-method)) (own
   (remove-if-not (lambda (one) (member (class-name one) '(wheel axle))) list))) (append (list (car list))
   (reverse own) (remove-if (lambda (one) (member one own)) (cdr list)))))
-#<STANDARD-METHOD CLARA.MOP:COMPUTE-CLASS-PRECEDENCE-LIST (BACKWARDS)>
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-CLASS-PRECEDENCE-LIST (BACKWARDS) {...}>
 > (defclass wheel () ())
 #<STANDARD-CLASS WHEEL>
 > (defclass axle () ())
@@ -1724,9 +1724,9 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 > (defgeneric first-part (thing))
 #<STANDARD-GENERIC-FUNCTION FIRST-PART (0)>
 > (defmethod first-part ((thing wheel)) 'wheel)
-#<STANDARD-METHOD FIRST-PART (WHEEL)>
+#<STANDARD-METHOD FIRST-PART (WHEEL) {...}>
 > (defmethod first-part ((thing axle)) 'axle)
-#<STANDARD-METHOD FIRST-PART (AXLE)>
+#<STANDARD-METHOD FIRST-PART (AXLE) {...}>
 > (list (first-part (make-instance 'cart))
         (subseq (mapcar #'class-name (clara.mop:class-precedence-list (find-class 'cart))) 0 4))
 (AXLE (CART AXLE WHEEL STANDARD-OBJECT))
@@ -1734,7 +1734,7 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 *WORKED-OUT*
 > (defmethod clara.mop:finalize-inheritance :after ((class backwards)) (pushnew (class-name class)
   *worked-out*))
-#<STANDARD-METHOD CLARA.MOP:FINALIZE-INHERITANCE :AFTER (BACKWARDS)>
+#<STANDARD-METHOD CLARA.MOP:FINALIZE-INHERITANCE :AFTER (BACKWARDS) {...}>
 > (defclass barrow (wheel) () (:metaclass backwards))
 #<BACKWARDS BARROW>
 > (progn (make-instance 'barrow) *worked-out*)
@@ -1760,7 +1760,7 @@ error: an instance of WHEEL cannot be made with :SPARE: no slot is filled by it,
 *LOOKED-ABOVE*
 > (defmethod clara.mop:compute-slots :before ((class sparse)) (pushnew (class-name (car
   (clara.mop:class-precedence-list class))) *looked-above*))
-#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS :BEFORE (SPARSE)>
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-SLOTS :BEFORE (SPARSE) {...}>
 > (defclass strainer (sieve) ((mesh :initform 'fine :reader mesh)) (:metaclass sparse))
 #<SPARSE STRAINER>
 > (list (mesh (make-instance 'strainer)) (sieve-depth (make-instance 'strainer))
@@ -1769,7 +1769,7 @@ error: an instance of WHEEL cannot be made with :SPARE: no slot is filled by it,
 > (defgeneric handled (thing))
 #<STANDARD-GENERIC-FUNCTION HANDLED (0)>
 > (defmethod handled ((class tallied)) (class-name class))
-#<STANDARD-METHOD HANDLED (TALLIED)>
+#<STANDARD-METHOD HANDLED (TALLIED) {...}>
 > (defclass tallied (standard-class) ((made :initform 0 :accessor made) (note :initform 'new :reader note)))
 #<STANDARD-CLASS TALLIED>
 > (handled (find-class 'satchel))
@@ -1811,9 +1811,9 @@ FARTHEST
   (find-class 'banner))))
 ("What holds it up." NIL)
 > (defmethod sweep farthest ((thing banner)) "As far as its pole." 3)
-#<STANDARD-METHOD SWEEP FARTHEST (BANNER)>
+#<STANDARD-METHOD SWEEP FARTHEST (BANNER) {...}>
 > (defmethod sweep farthest ((thing integer)) thing)
-#<STANDARD-METHOD SWEEP FARTHEST (INTEGER)>
+#<STANDARD-METHOD SWEEP FARTHEST (INTEGER) {...}>
 > (sort (mapcar (lambda (method) (or (documentation method t) "none")) (clara.mop:generic-function-methods
   #'sweep)) #'string<)
 ("As far as its pole." "none")
@@ -1925,17 +1925,17 @@ error: DOCUMENTATION was called with 1 argument, and takes 2 at the least
 > (defgeneric floorage (shape))
 #<STANDARD-GENERIC-FUNCTION FLOORAGE (0)>
 > (defmethod floorage ((n integer)) (* n n))
-#<STANDARD-METHOD FLOORAGE (INTEGER)>
+#<STANDARD-METHOD FLOORAGE (INTEGER) {...}>
 > (defmethod floorage ((s string)) 'a-mistake)
-#<STANDARD-METHOD FLOORAGE (STRING)>
+#<STANDARD-METHOD FLOORAGE (STRING) {...}>
 > (find-method #'floorage nil (list (find-class 'string)))
-#<STANDARD-METHOD FLOORAGE (STRING)>
+#<STANDARD-METHOD FLOORAGE (STRING) {...}>
 > (find-method #'floorage '() (list (find-class 'symbol)) nil)
 NIL
 > (find-method #'floorage nil (list (find-class 'symbol)))
 error: FLOORAGE has no method with nothing before its parameters for (SYMBOL)
 > (find-method #'floorage nil (list 'string))
-#<STANDARD-METHOD FLOORAGE (STRING)>
+#<STANDARD-METHOD FLOORAGE (STRING) {...}>
 > (find-method #'floorage nil '())
 error: a method of FLOORAGE is for 1 argument, and FIND-METHOD was asked for one for NIL
 > (find-method #'floorage nil (list (find-class 'string) (find-class 't)))
@@ -1943,9 +1943,9 @@ error: a method of FLOORAGE is for 1 argument, and FIND-METHOD was asked for one
 > (find-method #'floorage '(:around) (list (find-class 'string)) nil)
 NIL
 > (defmethod floorage ((n (eql 7))) 'seven)
-#<STANDARD-METHOD FLOORAGE ((EQL 7))>
+#<STANDARD-METHOD FLOORAGE ((EQL 7)) {...}>
 > (find-method #'floorage nil '((eql 7)))
-#<STANDARD-METHOD FLOORAGE ((EQL 7))>
+#<STANDARD-METHOD FLOORAGE ((EQL 7)) {...}>
 > (find-method #'floorage nil (list (list 'eql 8)) nil)
 NIL
 > (defparameter *taken* (find-method #'floorage nil (list (find-class 'string))))
@@ -1969,7 +1969,7 @@ T
 > (defgeneric bulk (shape))
 #<STANDARD-GENERIC-FUNCTION BULK (0)>
 > (add-method #'bulk *taken*)
-error: #<STANDARD-METHOD FLOORAGE (STRING)> is a method of FLOORAGE: REMOVE-METHOD takes it out of there first
+error: #<STANDARD-METHOD FLOORAGE (STRING) {...}> is a method of FLOORAGE: REMOVE-METHOD takes it out of there first
 > (defgeneric twofold (a b))
 #<STANDARD-GENERIC-FUNCTION TWOFOLD (0)>
 > (progn (remove-method #'floorage *taken*) (add-method #'twofold *taken*))
@@ -1989,7 +1989,7 @@ T
 > (ensure-generic-function 'newly)
 #<STANDARD-GENERIC-FUNCTION NEWLY (0)>
 > (defmethod newly ((a integer) b) (list a b))
-#<STANDARD-METHOD NEWLY (INTEGER T)>
+#<STANDARD-METHOD NEWLY (INTEGER T) {...}>
 > (newly 1 2)
 (1 2)
 > (clara.mop:generic-function-lambda-list #'newly)
@@ -2001,7 +2001,7 @@ T
 > (ensure-generic-function 'outline :lambda-list '(x))
 #<STANDARD-GENERIC-FUNCTION OUTLINE (0)>
 > (defmethod outline ((x integer)) x)
-#<STANDARD-METHOD OUTLINE (INTEGER)>
+#<STANDARD-METHOD OUTLINE (INTEGER) {...}>
 > (ensure-generic-function 'outline :lambda-list '(x y))
 error: OUTLINE has methods with the parameters (X), and cannot be given (X Y)
 > (ensure-generic-function 'outline :lambda-list '(z))
@@ -2052,7 +2052,7 @@ error: ENSURE-GENERIC-FUNCTION of SORTED-OUT with the :GENERIC-FUNCTION-CLASS ST
 > (ensure-generic-function 12)
 error: ENSURE-GENERIC-FUNCTION of 12, which cannot be the name of a function
 > (defmethod slack ((a integer)) a)
-#<STANDARD-METHOD SLACK (INTEGER)>
+#<STANDARD-METHOD SLACK (INTEGER) {...}>
 > (remove-method #'slack (find-method #'slack nil (list (find-class 'integer))))
 #<STANDARD-GENERIC-FUNCTION SLACK (0)>
 > (defmethod slack ((a integer) b) (list a b))
@@ -2075,9 +2075,9 @@ NO-METHOD
 > (lid-of (make-instance 'creel))
 2
 > (defmethod floorage :around ((n integer)) (list (call-next-method)))
-#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER)>
+#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER) {...}>
 > (find-method #'floorage '(:around) (list (find-class 'integer)))
-#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER)>
+#<STANDARD-METHOD FLOORAGE :AROUND (INTEGER) {...}>
 > (remove-method #'floorage (find-method #'floorage '(:around) (list (find-class 'integer))))
 #<STANDARD-GENERIC-FUNCTION FLOORAGE (2)>
 > (floorage 3)
@@ -2108,7 +2108,7 @@ error: UNSHAPED-263 has no method for the arguments (1)
 > (defclass tagged-263 () ())
 #<STANDARD-CLASS TAGGED-263>
 > (defmethod print-object ((object tagged-263) stream) (write-string "tagged" stream))
-#<STANDARD-METHOD PRINT-OBJECT (TAGGED-263 T)>
+#<STANDARD-METHOD PRINT-OBJECT (TAGGED-263 T) {...}>
 > (prin1-to-string (make-instance 'tagged-263))
 "tagged"
 > (progn (remove-method #'print-object (find-method #'print-object nil (list (find-class 'tagged-263)
@@ -2212,12 +2212,12 @@ error: the class LATER-600 cannot be used yet: LATEST-600, a class above it, is 
   (clara.mop:generic-function-methods #'sum-601))))
 (6 1 :REFUSED :REFUSED 4)
 > (sum-601 'a)
-error: SUM-601 has the method #<STANDARD-METHOD SUM-601 (SYMBOL)>, with nothing before its parameters: it can be + or :AROUND
+error: SUM-601 has the method #<STANDARD-METHOD SUM-601 (SYMBOL) {...}>, with nothing before its parameters: it can be + or :AROUND
 > (progn (defgeneric plain-601 (x) (:method ((x t)) :plain) (:method nonsense ((x integer)) :nonsense)) (list
   (plain-601 'a) (handler-case (plain-601 5) (error () :refused))))
 (:PLAIN :REFUSED)
 > (plain-601 5)
-error: PLAIN-601 has the method #<STANDARD-METHOD PLAIN-601 NONSENSE (INTEGER)>, with (NONSENSE) before its parameters: it can be :BEFORE, :AFTER or :AROUND
+error: PLAIN-601 has the method #<STANDARD-METHOD PLAIN-601 NONSENSE (INTEGER) {...}>, with (NONSENSE) before its parameters: it can be :BEFORE, :AFTER or :AROUND
 > (progn (remove-method #'plain-601 (find-method #'plain-601 '(nonsense) (list (find-class 'integer))))
   (plain-601 5))
 :PLAIN
@@ -2225,7 +2225,7 @@ error: PLAIN-601 has the method #<STANDARD-METHOD PLAIN-601 NONSENSE (INTEGER)>,
 error: KITE-600 cannot be defined as a kind of FRAME-600: only a class that DEFCLASS defined can have a class below it
 > (progn (defgeneric twice-601 (x)) (defmethod twice-601 ((x integer)) x) (defmethod twice-601 :before :after
   ((x integer)) x) (twice-601 1))
-error: TWICE-601 has the method #<STANDARD-METHOD TWICE-601 :BEFORE :AFTER (INTEGER)>, with (:BEFORE :AFTER) before its parameters: it can be :BEFORE, :AFTER or :AROUND
+error: TWICE-601 has the method #<STANDARD-METHOD TWICE-601 :BEFORE :AFTER (INTEGER) {...}>, with (:BEFORE :AFTER) before its parameters: it can be :BEFORE, :AFTER or :AROUND
 > (progn (defgeneric pair-591 (a b &optional c)) (defmethod pair-591 (a b &optional c) (list a b c)) (list
   (pair-591 1 2) (handler-case (pair-591 1) (program-error () :program-error)) (handler-case (pair-591)
   (program-error () :program-error)) (handler-case (compute-applicable-methods #'pair-591 '(1)) (program-error
@@ -2268,7 +2268,7 @@ error: #S(COIN-592 :VALUE NIL :SIDE NIL) has no slot named EDGE
 > (defclass box-620 () ((in :initarg :in)))
 #<STANDARD-CLASS BOX-620>
 > (defmethod print-object ((b box-620) s) (format s "#<BOX ~S>" (slot-value b 'in)))
-#<STANDARD-METHOD PRINT-OBJECT (BOX-620 T)>
+#<STANDARD-METHOD PRINT-OBJECT (BOX-620 T) {...}>
 > (let ((*print-circle* t) (x (list 1))) (list (prin1-to-string (list x (make-instance 'box-620 :in x)))
   (prin1-to-string (list (make-instance 'box-620 :in x) x)) (let ((b (make-instance 'box-620 :in nil))) (setf
   (slot-value b 'in) (list b)) (prin1-to-string b)) (format nil "~S ~S" x x) (let ((*print-pretty* t))

@@ -1,15 +1,15 @@
-> (setq clara.listener:*record* nil)
+> (setq clara.repl:*record* nil)
 NIL
 > (defun spin-sum () (let ((on (list t)) (s 0) (i 0)) (loop (unless (car on) (return (list (= s (/ (* i (- i 1)) 2)) (> i 10)))) (when (= i 20) (write-line "summing now") (cl::%collect-every 1)) (setq s (+ s i) i (+ i 1)))))
 SPIN-SUM
 > (list (+ 40 2) (cl::%collect-every 0))
 (42 0)
-> (let ((clara.listener:*debugger* t)) (spin-sum)) ; CONTINUE in the debugger, with a collection at each safe point (#741)
+> (let ((clara.repl:*debugger* t)) (spin-sum)) ; CONTINUE in the debugger, with a collection at each safe point (#741)
 summing now
 ^W ^summing now
 ^C
 
-debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "listener">:
+debugger invoked on a CLARA:KEYBOARD-INTERRUPT in thread #<THREAD "REPL">:
  interrupted from the keyboard
 
 Type HELP for debugger help.

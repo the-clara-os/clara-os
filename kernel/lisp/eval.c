@@ -463,8 +463,8 @@ static int offer(lisp condition, int mode)
 /* Would INVOKE-DEBUGGER (lisp/boot.lisp) do anything for a condition but
  * let it go to the top level? It would with a function in *DEBUGGER-HOOK*,
  * and with a restart in force, which is where it looks for an ABORT, and
- * where the debugger stops (lisp/listener.lisp): that one wants the ABORT
- * of a listener around it. */
+ * where the debugger stops (lisp/repl.lisp): that one wants the ABORT
+ * of a REPL around it. */
 static int debugger_wanted(void)
 {
     lisp debugger = lisp_as_symbol(S.invoke_debugger)->function, hook = lisp_as_symbol(S.debugger_hook)->value;
@@ -619,7 +619,7 @@ COLD lisp lisp_handle(void)
  * It is done here and not at the next safe point, because a clause that
  * is a constant comes to none, and neither does compiled code that calls
  * functions in C only: what was made before the collection lay at the very
- * end of the full heap, the values of the form that the listener keeps in
+ * end of the full heap, the values of the form that the REPL keeps in
  * /, and held the heap that long. Whoever calls is where a safe point can
  * be: the condition and all else that it holds is where the collector
  * finds it. The evaluator's HANDLER-CASE, the machine's (vm.c) and the top
@@ -1132,21 +1132,30 @@ static COLD int interrupted(void)
  * call and put back, as for Ctrl-C. 1: the step went on. 0: a restart led
  * to an exit, which is under way. -1: there is no such function, or no room
  * for the call. */
-static COLD int stepped(int out)
+static COLD int stepped(int out, int shown)
 {
-    lisp *base = g_sp, f = lisp_as_symbol(lisp_symbol_in(lisp_roots.clara, "%STEPPED", 0))->function, value;
+    lisp *base = g_sp, f = lisp_as_symbol(lisp_symbol_in(lisp_roots.clara, "%STEPPED", 0))->function, value, values = LISP_NIL;
     const struct lisp_primitive *primitive = g_primitive;
     struct division division = g_division;
     unsigned n = lisp_values.count;
 
-    if (!lisp_is(f, LISP_FUNCTION) || g_sp + n + 3 > g_stack + STACK_SLOTS)
+    if (!lisp_is(f, LISP_FUNCTION) || g_sp + n + 5 > g_stack + STACK_SLOTS)
         return -1;
     memcpy(g_sp, lisp_values.value, n * sizeof(lisp));
     g_sp += n;
+    /* The values that the frame returned, as a list for the debugger to show (issue #755): making it never
+     * collects, and each value is on the value stack already, so none is lost. SHOWN is false where these
+     * are not the frame's values: at the safe point after a frame of processor code returned, where the
+     * machine has no look at the return, the step stops in the caller and shows none (OUT under "Left"). */
+    if (shown)
+        for (unsigned i = n; i-- > 0;)
+            values = lisp_cons(base[i], values);
     *g_sp++ = division.a;
     *g_sp++ = division.b;
     *g_sp++ = out ? lisp_roots.t : LISP_NIL;
-    value = lisp_apply(f, 1, g_sp - 1);
+    *g_sp++ = values;
+    *g_sp++ = shown ? lisp_roots.t : LISP_NIL;
+    value = lisp_apply(f, 3, g_sp - 3);
     g_sp = base;
     g_primitive = primitive;
     g_division = division;
@@ -1155,6 +1164,16 @@ static COLD int stepped(int out)
     if (g_unwind.to)
         return 0;
     return value != LISP_NIL ? 1 : -1;
+}
+
+/* The machine (vm.c) comes here where the frame of a step out returns, with
+ * the values that it returned in lisp_values (issue #755): the debugger has
+ * it again, as it does at the safe point that stops a step, and shows the
+ * values. 1 to go on, 0 when a restart led to an exit, -1 for no room or no
+ * such function. */
+int lisp_step_out(void)
+{
+    return stepped(1, 1);
 }
 
 /* What a thread was told, acted on: 0 when it is on its way out, stopped
@@ -1200,10 +1219,12 @@ COLD int attend(void)
     if (!told(lisp_thread_safe_point(!g_cleaning), 1))
         return 0;
     /* A collection cannot wait any longer, and a thread is away in the middle of a long sum
-     * (lisp_break_point): this one gives its turn up until that thread is back, and makes nothing
-     * meanwhile. */
+     * (lisp_break_point): this one gives its turn up until that thread is back. It is at a safe point and
+     * holds everything on the value stack, where the collector finds it, so a Ctrl-C here may call Lisp and
+     * the debugger offers CONTINUE too (issue #753). On its own it makes nothing while it waits: the sum
+     * holds a collection off (lisp_heap_hold), and the sum thread has its turn as this one gives it up. */
     while ((room = lisp_heap_safe_point()) < 0)
-        if (!told(lisp_thread_pass(!g_cleaning), 0))
+        if (!told(lisp_thread_pass(!g_cleaning), 1))
             return 0;
     if (!room)
         lisp_fail_as("STORAGE-CONDITION", NULL, 0,
@@ -1217,7 +1238,7 @@ COLD int attend(void)
         int out = g_step_mode == 3;
 
         g_step_mode = 0;
-        if (stepped(out) == 0)
+        if (stepped(out, 0) == 0)
             return 0; /* a restart led to an exit, which is under way */
     }
     if (g_step_mode)
@@ -1238,15 +1259,16 @@ int lisp_safe_point(void)
  * thread.c; issue #533). Then the thread is stopped, or interrupted from
  * the keyboard as it is at a safe point, and not in the middle of a
  * cleanup. ASK says whether the keyboard interrupt may call Lisp here, so
- * the debugger offers CONTINUE: the long product and the long division
- * pass 1, because they put their integers and their result on the value
- * stack first, where the collector finds them (lisp_integer_multiply,
- * lisp_integer_divide; issue #742). A collection is then safe: no object
- * moves, so the pieces that the sum reads stay where they are. The reader
- * and the printer hold their objects in C only, so they pass 0 and offer
- * ABORT only. The sum still holds every other thread off a collection
- * while it is away (lisp_heap_hold), so a thread that waits for one in
- * attend offers ABORT only. A thread that is on its way out leaves the
+ * the debugger offers CONTINUE: the long product, the long division, the
+ * reader and the printer pass 1, because they put their integers and their
+ * result on the value stack first, where the collector finds them
+ * (lisp_integer_multiply, lisp_integer_divide, lisp_integer_read,
+ * digits_of; issues #742 and #753). A collection is then safe: no object
+ * moves, so the pieces that the sum reads stay where they are. The sum
+ * still holds every other thread off a collection while it is away
+ * (lisp_heap_hold); a thread that waits for one in attend is at a safe
+ * point and holds everything on the value stack, so it offers CONTINUE too
+ * (issue #753). A thread that is on its way out leaves the
  * word set, and the next long sum on that way gives up at its first row:
  * the printer goes through an object twice, once for the length of the
  * text, and the second time would take as long as the first was going to.
@@ -3208,7 +3230,7 @@ lisp lisp_eval_form(lisp form)
  * a string that the caller holds.
  *
  * With BETWEEN, the collector has its turn after each form, as it has in
- * the listener (lisp_collect_between, heap.c, issue #671): the text is a
+ * the REPL (lisp_collect_between, heap.c, issue #671): the text is a
  * file of a disk. Nothing of the form before is held here, and the reader
  * holds nothing between two forms. The system's own files load without
  * it, so that the making of a world takes the time that it took. */

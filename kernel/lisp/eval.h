@@ -95,6 +95,7 @@ extern lisp g_step_from; /* the frame from which the step was armed: the debugge
                             not fire in. The step fires once that frame is gone, so after the debugger has
                             left by its CONTINUE and the computation goes on. */
 int lisp_step_here(void); /* vm.c: does the current safe point stop the step? */
+int lisp_step_out(void);  /* the frame of a step out returned: the debugger shows its values (issue #755) */
 
 /* Symbols the evaluator knows by sight: all in COMMON-LISP or KEYWORD, so
  * the packages hold them. */

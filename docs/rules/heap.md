@@ -21,6 +21,10 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
   the order of the words of `struct lisp_machine` and what the functions that it names take and give. It
   covers the numbers of `machine.h`. It covers how such code begins and what it keeps in which register
   (`lisp/native.lisp`, `entry.S`).
+- **A package or file rename needs no new `FORMAT` (issue #100).** `lisp_image_load`
+  (`kernel/lisp/image.c`) already refuses an image whose `image->system` differs from `clara_system`, and
+  a rename changes the system's source digits. So an older image is refused by its system name, not by
+  `FORMAT`.
 - **Names of C functions must not change.** An image finds its C functions by their names. So a row can go
   anywhere in `lisp_primitives` and in the table of special forms. When you take a function out,
   older images are refused.
@@ -110,9 +114,14 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
 - **Do not move this collection to "the next safe point".** A clause that is a constant comes to no safe
   point. Compiled code that calls only C functions comes to none. An object that the program makes before
   the collection lies at the end of the full heap.
-- **A top level between two forms calls `(cl::%collect-between)` (issue #538).** The listener and the
-  debugger call it (`lisp/listener.lisp`). It collects when the forms made a quarter of the bytes in use.
+- **A top level between two forms calls `(cl::%collect-between)` (issue #538).** The REPL and the
+  debugger call it (`lisp/repl.lisp`). It collects when the forms made a quarter of the bytes in use.
   LOAD does not call it (#671). A new top level that holds nothing of the form before calls it also.
+- **A start ends with one collection (`lisp_main`, `kernel/lisp/lisp.c`).** Do not remove it. A start
+  drops objects, and the fonts let go of the glyphs that a saved world came with (`clara.type:start`).
+  Without the collection, the first application that loads its file makes its functions at the end of the
+  heap. The heap then stays that long, and the power boot of the kernel that checks itself has no room
+  to save the world.
 - **`lisp_heap_hold` delays the collection.** `lisp_collect` does nothing while a thread is away in a long
   sum. The collection comes at the first safe point after the sum is back. So a function that calls
   `lisp_collect` cannot be sure of the collection.
@@ -124,13 +133,22 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
   long after a full heap, find what holds its last object. Put a line in `sweep` that prints the last
   objects with a mark, and a line in `reach` that prints what reaches them.
   On 2026-12-23 these two lines found three holders:
-  - The list of the values in `/`. The listener made it before the collection.
+  - The list of the values in `/`. The REPL made it before the collection.
   - The variable of a clause in the compiled `answer`. Compiled code keeps a variable until its function
-    returns. `lisp/listener.lisp` sets the variable to NIL.
+    returns. `lisp/repl.lisp` sets the variable to NIL.
   - Short free blocks. The walk of the heap listed them with the highest address first. `free_run` now
     puts each block at the end of its list.
 - **`tools/memory.txt` has the check.** After each full heap, the heap at the next prompt is as short as it
   was.
+- **`*rows-kept*` NIL means the heap is the limit, not an arbitrary number.** A terminal that keeps every
+  row asks `(cl::%heap-room)` once for each 256 rows and caps the kept rows while a megabyte no longer
+  fits, so a loop that prints without end cannot fill the heap. The old default, 100000, was an arbitrary
+  guard (issue #144). `tools/memory.txt` writes 3000 rows and checks that fewer than 1000 stay kept while
+  the heap never fills.
+- **After a fill "until a megabyte no longer fits", make no long object in a session.** The room that
+  stays is from nothing to a megabyte, and the memory of the machine decides it. A string of 100,000
+  characters fitted in the released kernel and not in the kernel that checks itself. An object of 32
+  words or fewer always fits (`lisp_heap_room`).
 
 ## Freed memory that was used
 

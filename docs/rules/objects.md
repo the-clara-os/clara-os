@@ -32,7 +32,7 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   (eval.c). A type is the name of a condition type, T, NIL, or an OR, AND or NOT of those, 16 deep. The
   evaluator and the machine ask `clause_type` where the form begins. lisp/host/vm.lisp has the same question
   (`condition-type-p`). No Lisp runs to find a clause, so a clause can take a full stack or a full heap. A
-  listener's own clause for SERIOUS-CONDITION depends on that. A type that only TYPEP knows stays refused
+  REPL's own clause for SERIOUS-CONDITION depends on that. A type that only TYPEP knows stays refused
   there (#464): HANDLER-BIND takes it, through `%handler` in lisp/boot.lisp.
 - **C reads `%*HANDLERS*`, `%*RESTARTS*` and the structure RESTART.** They are Lisp's (lisp/boot.lisp).
   `offer` in eval.c goes through the clusters of `%*HANDLERS*`. `debugger_wanted` asks whether `%*RESTARTS*`
@@ -40,8 +40,8 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   shape of one, change both sides. `offer` examines the list before it follows it, as it does a form, because
   any code can bind the variable.
 - **INVOKE-DEBUGGER ends in the debugger or in the restart ABORT.** It ends in the debugger where the debugger
-  stops (see "The debugger"). Otherwise it ends in the restart ABORT that a listener offers around each form
-  (lisp/listener.lisp, `answer`). Any other code that evaluates what a person typed offers the same restart.
+  stops (see "The debugger"). Otherwise it ends in the restart ABORT that a REPL offers around each form
+  (lisp/repl.lisp, `answer`). Any other code that evaluates what a person typed offers the same restart.
   If it does not, a BREAK there goes to the top level of its thread.
 
 ## Which transcript gets an entry
@@ -108,14 +108,14 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 
 ## The debugger (Julio's issue #354)
 
-- **Where the debugger is.** It is `debugger` in lisp/listener.lisp. INVOKE-DEBUGGER and BREAK call it through
-  `CLARA:PROVIDE-DEBUGGER` (lisp/boot.lisp, `%give-up`). It stops inside a form of a listener whose
-  `clara.listener:*debugger*` is true: in a REPL window, or at the console after a `setq`. It stops also in
+- **Where the debugger is.** It is `debugger` in lisp/repl.lisp. INVOKE-DEBUGGER and BREAK call it through
+  `CLARA:PROVIDE-DEBUGGER` (lisp/boot.lisp, `%give-up`). It stops inside a form of a REPL whose
+  `clara.repl:*debugger*` is true: in a REPL window, or at the console after a `setq`. It stops also in
   a window `Debugger: ` of a thread that `run-debugged` runs (issue #454).
-- **Ctrl-C stops a form of a listener in the debugger while `*debugger*` is true (`interrupted`, issue
+- **Ctrl-C stops a form of a REPL in the debugger while `*debugger*` is true (`interrupted`, issue
   #453).** The debugger then offers ABORT and no CONTINUE. Thus a Ctrl-C in a REPL window stops in the
   debugger. A test that presses it waits until the form runs, and leaves the debugger with `top`. Else the
-  form binds `clara.listener:*debugger*` to NIL, as `calm` does in tools/resumed.txt.
+  form binds `clara.repl:*debugger*` to NIL, as `calm` does in tools/resumed.txt.
 - **A Ctrl-C at a long product or division offers CONTINUE now (issue #742).** `lisp_integer_multiply` and
   `lisp_integer_divide` put their integers and their result on the value stack and pass ASK 1 to
   `lisp_break_point` (eval.c), so the keyboard interrupt calls Lisp there and a collection is safe: no object
@@ -125,20 +125,20 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   no debugger window to a thread with that mark. Only a program's `clara:make-thread`, `launch` and
   `run-command` make threads without it (issue #454).
 - **A test that makes an application or a command fail while the window manager runs waits in a debugger
-  window.** Set `clara.listener::*window-debugger*` to NIL around it, as the host tests "Nothing", "Broken"
+  window.** Set `clara.repl::*window-debugger*` to NIL around it, as the host tests "Nothing", "Broken"
   and "Missing" do, or end the thread.
 - **No debugger line begins with two spaces.** A session of the test run and a transcript of the manual take
   such a line for a typed line (tools/boottest.sh, site/build.py). So what SBCL's debugger indents by two,
   this one indents by one. That is the condition's text, the restarts, the names that a prefix can mean, and
   the lines of HELP. A new line of the debugger keeps to that. A host test holds the lines of HELP to it.
 - **The console's debugger is off, and stays off.** Each session and each transcript shows an error as "error:
-  " and goes on. A session that turns it on turns it off again and ends at the listener's prompt. At the end
-  of input the debugger gives up the form, and the listener then finds the end. Thus a session that ran off
+  " and goes on. A session that turns it on turns it off again and ends at the REPL's prompt. At the end
+  of input the debugger gives up the form, and the REPL then finds the end. Thus a session that ran off
   its end in the debugger shows an END-OF-FILE that nobody typed.
 - **How a line typed at the debugger prompt is written.** In a session it is `^A text`, before the kernel's
   line `0] text`. In the manual it is `0] <kbd class="answer">text</kbd>`, as an answer to a question is. The
   second line of a form typed there begins with two spaces in both, like any other.
-- **The debugger's lines go into the REPL history.** They are a listener's lines (`*begun*` is bound around
+- **The debugger's lines go into the REPL history.** They are a REPL's lines (`*begun*` is bound around
   each). Thus a REPL window keeps them in its history. These include the lines that the session typed at the
   debugger in the window: the lists of `(clara.terminal:history)` in tools/session.txt and tools/resumed.txt.
   The count in tools/upgrade.txt includes them too.
@@ -151,7 +151,7 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   shows the values. They work at the granularity of the calls that `g_call` has, the compiled ones, as
   `return` and `restart-frame` do.
 - **A step needs the restart CONTINUE to go on (issue #740).** Ctrl-C and BREAK offer one, a plain error does
-  not. `step-on` (lisp/listener.lisp) looks for one and says so when there is none, then calls `cl::%step`
+  not. `step-on` (lisp/repl.lisp) looks for one and says so when there is none, then calls `cl::%step`
   with the mode and the frame and invokes CONTINUE. The substrate brings the thread back at the safe point
   that stops the step, through `CLARA::%STEPPED` (lisp/boot.lisp), as Ctrl-C comes back through
   `CLARA::%INTERRUPTED`.
@@ -202,9 +202,9 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 - **Under SBCL the calls are made up (`led-there`, `calls`).** `clara:backtrace` there gives `clara::*calls*`
   (lisp/host/clara.lisp), which is NIL unless a test binds it. So the other debugger tests show no call line.
   The tests put the debugger's own entry at the front of the list, as a kernel has it (`led-there`). `calls`
-  in lisp/listener.lisp leaves it out, and leaves out `unhandled`, `interrupted`, `thread-failed` and the
+  in lisp/repl.lisp leaves it out, and leaves out `unhandled`, `interrupted`, `thread-failed` and the
   function in `*window-debugger*`. If you add a function between INVOKE-DEBUGGER and the debugger, or
-  between a listener's handler and INVOKE-DEBUGGER, examine `calls`.
+  between a REPL's handler and INVOKE-DEBUGGER, examine `calls`.
 - **`calls` calls `cl::%call-places` itself.** A function between them shifts the places by one call against
   the backtrace (issue #456).
 - **A function with `&optional` or `&key` has one slot more, right after its parameters.** The slot holds
@@ -219,7 +219,7 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   closure (issue #727). A read still works.
 - **The line under the restarts is one more row in a REPL window.** The rows that tools/session.txt reads
   after `(car 7)` count it. That session goes to the outermost call at the console, `7] ` and
-  `(CLARA.LISTENER:RUN)`, and the manual lists all of the calls. A function more between a listener and
+  `(CLARA.REPL:RUN)`, and the manual lists all of the calls. A function more between a REPL and
   the form that it evaluates changes those lines in both.
 - **A function's code is one push longer at its start.** The host test that holds FIB's code to a size has the
   figures (lisp/host/tests.lisp).
@@ -240,8 +240,9 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   `cl::%setf-name`, `cl::%printed`, `cl::%address` and `cl::%plain`. For a structure that is made empty and
   filled: `cl::%make-structure`, `cl::%structure-ref` and `cl::%structure-set`. For ETYPECASE and CTYPECASE,
   since 0.0.218: `cl::%no-clause`, `cl::%no-clause-for` and `cl::%place`. For the PROGRAM-ERROR of an
-  incorrect definition, from 0.0.233: `cl::%make-condition`. Under SBCL lisp/host/objects.lisp defines the
-  seventeen from what SBCL knows.
+  incorrect definition, from 0.0.233: `cl::%make-condition`. For a condition's report, run when `plain-text`
+  writes the condition for a person: `cl::%condition-text` (issue #302). Under SBCL lisp/host/objects.lisp
+  defines the seventeen from what SBCL knows.
 - **A `cl::%` name elsewhere in lisp/clos.lisp stops SBCL's reader.** SBCL may not intern a symbol in
   COMMON-LISP. Only `make host-test` shows it, because no boot reads the file under SBCL. Run `make host-test`
   after each change to lisp/clos.lisp. Run it also after a change to a lisp/boot.lisp function that
@@ -437,6 +438,10 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   object can differ there one time in a long while.
 - **lisp/host/objects.lisp never asks SBCL where an object is.** SBCL moves objects, so `address-of` there gives numbers of its own, which an object keeps.
 - **A self-test text that shows a marked structure cuts the address out of what it compares (kernel/lisp/lisp.c).**
+- **A deferred report that names a stream has a volatile address.** `strip_identity` already drops it, to
+  `{...}`, before a self-test answer is held against what it must be. A self-test text need not cut the
+  address out itself with `subseq`/`position`: it holds the whole printed form with `{...}` instead, which
+  reads better and is the same answer each time (kernel/lisp/lisp.c, issues #393 and #505).
 
 ## The classes of integers and TYPE-OF
 
@@ -634,9 +639,12 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 - **`define-method` sets the mark for a method of PRINT-OBJECT on one of those classes (`asked-for-p`,
   lisp/clos.lisp).** The three names count once the file is loaded (`*loaded*`). The file's own method for
   everything is no reason to ask.
-- **That method never asks the printer for something that the printer would hand back.** `plain-text` makes a
-  structure's text in Lisp. For a condition and a function it uses `cl::%plain` (builtin.c), the printer with
-  nobody to ask.
+- **That method asks a condition for its report, not only the printer for a structure's text.** `plain-text`
+  makes a structure's text in Lisp. For a function it uses `cl::%plain` (builtin.c), the printer with nobody
+  to ask. For a condition written for a person (`*print-escape*` NIL), it runs the condition's report itself
+  (`cl::%condition-text`), so a direct `print-object` call and a program's method that hands on with
+  `call-next-method` reach the report too. Escaped, or with no report, a condition uses `cl::%plain` as well
+  (issue #302).
 - **Under SBCL the bridge covers structure types and condition types only.** lisp/host/objects.lisp bridges
   SBCL's own PRINT-OBJECT to the file's for those. It leaves the three names alone, because a method of SBCL's
   for T would be asked for everything that SBCL itself writes.
@@ -648,6 +656,11 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   for `:report`. The report is `%report` on the name, made into the condition's text by MAKE-CONDITION
   (`%said`). SBCL never loads lisp/boot.lisp, so under SBCL the transcript's `:report` is SBCL's own. The boot
   that types the transcript, and the self-test texts, hold the kernel's report to it.
+- **A report is run by the asking printer, not by the substrate.** `lisp_print`/`lisp_princ` in C do not ask
+  Lisp, so a deferred report shows `#<TYPE :slots>` there: the self-test harness, an uncaught error in the
+  ansi host, a panic. The REPL and the debugger write with the Lisp printer (`format ~A`), which asks, so a
+  person sees the report. A self-test that pins a report's words must catch the condition and read them
+  through `princ-to-string`, not leave the error for the harness to print (issue #302).
 
 ## Types (Julio's issue #74)
 
@@ -695,6 +708,10 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   known here, are asked alone, with SBCL's side beside them.
 - **CHECK-TYPE's error is a SIMPLE-TYPE-ERROR of lisp/boot.lisp.** SBCL has its own, so the words are the same
   under both.
+- **A thread, a lock and an event are built-in classes, not T (issue #489).** `TYPE-OF` and `CLASS-OF` give
+  `CLARA:THREAD`, `CLARA:LOCK` or `CLARA:EVENT`, and a method can specialize on any of the three. The
+  refusals in `kernel/lisp/thread.c` name the class too, in place of `(SATISFIES CLARA:THREADP)` or `NIL`. A
+  method has no name of its own, so it writes with its identity instead (issue #260).
 
 ## Conditions
 

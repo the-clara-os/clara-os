@@ -633,3 +633,41 @@ Infrastructure, done:
 - **The console keeps one copy of the line helpers** (2026-12-28, version 0.0.445).
 - **The console keeps the rows that leave the screen** (2026-12-28, version 0.0.446).
 - **A line that goes on begins where its form has it** (2026-12-28, version 0.0.447).
+- **`~T` counts the column of a line across calls** (2026-12-30, issue #202; the system is as it was).
+- **YES-OR-NO-P rings a bell** (2026-12-30, version 0.0.448).
+- **END-OF-FILE names its stream** (2026-12-30, version 0.0.449).
+- **The report of a condition runs when the condition is written** (2026-12-30, version 0.0.450).
+- **A structure slot holds its type** (2026-12-30, version 0.0.451).
+- **FILE-POSITION moves a string stream that is written to** (2026-12-30, version 0.0.452).
+- **MACHINE-VERSION and the names of the site** (2026-12-30, version 0.0.453).
+- **INSPECT shows arrays, and DRIBBLE records warnings** (2026-12-30, version 0.0.454).
+- **The type names that were there already** (2026-12-30, issue #306; the system is as it was).
+- **A thread, a lock and an event have classes** (2026-12-30, version 0.0.455).
+- **An object with no name shows its address** (2026-12-30, version 0.0.456).
+- **OBJECT-AT finds the object at an address** (2026-12-30, version 0.0.457).
+- **Structures and arrays break over lines** (2026-12-30, version 0.0.458).
+- **The font of the windows of text stays** (2026-12-30, issue #175; the system is as it was).
+- **An open window takes another font** (2026-12-30, version 0.0.459).
+- **Rows as lines of text for fonts of many widths** (2026-12-30, version 0.0.460).
+- **Styles for the text of a terminal** (2026-12-30, version 0.0.461).
+- **A tab keeps its place at another width** (2026-12-30, version 0.0.462).
+- **Emoji in Emma** (2026-12-30, version 0.0.463).
+- **Emoji in Jaid, Parker and Settings** (2026-12-30, version 0.0.464).
+- **The Emoji application** (2026-12-30, version 0.0.465).
+- **A copy from a terminal keeps what joins an emoji** (2026-12-30, version 0.0.466).
+- **An emoji that is a letter until told takes one cell** (2026-12-30, version 0.0.467).
+- **Emoji sequences written without U+FE0F** (2026-12-30, version 0.0.468).
+- **Characters that show nothing** (2026-12-30, version 0.0.469).
+- **Highlighting with the keyboard in Emma** (2026-12-30, version 0.0.470).
+- **Shift with Ctrl-C and Ctrl-V** (2026-12-30, version 0.0.471).
+- **A line in Settings for the colour of the highlight** (2026-12-30, version 0.0.472).
+- **A window follows a held pointer** (2026-12-30, version 0.0.473).
+- **A REPL window keeps its rows while the heap has room** (2026-12-30, version 0.0.474).
+- **The title of a REPL window says how far back it looks** (2026-12-30, version 0.0.475).
+- **A pasted line is coloured as it comes** (2026-12-30, version 0.0.476).
+- **The package and the thread of the REPL** (2026-12-30, version 0.0.477).
+- **A removal takes back definitions in other packages** (2026-12-30, version 0.0.478).
+- **Keys for the size of a window** (2026-12-30, version 0.0.479).
+- **The cleanup of a directory copy at a kernel** (2026-12-30, version 0.0.480).
+- **OUT shows the values that a frame returned** (2026-12-30, version 0.0.481).
+- **Ctrl-C at a long read or print offers CONTINUE** (2026-12-30, version 0.0.482).

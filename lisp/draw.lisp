@@ -341,8 +341,11 @@
 ;;; font's, the family Emoji of lisp/type.lisp, which draws them: in a line
 ;;; of text an emoji is as wide as its picture, and several characters that
 ;;; the font has one picture for between them, a flag, a hand in one of its
-;;; colours, are that picture. In cells an emoji takes two, its own and the
-;;; one after it, and nothing is put together: a cell is a character. The
+;;; colours, are that picture. In cells an emoji of the picture kind takes
+;;; two, its own and the one after it, and nothing is put together: a cell
+;;; is a character. An emoji that a font draws as a letter until U+FE0F tells
+;;; it to be the picture takes one cell, its letter, and two only with that
+;;; U+FE0F after it (*TEXT-DEFAULT*, issue #254). The
 ;;; string that is drawn has +TAKEN+ in the second cell, a character that
 ;;; stands for a cell which another's picture lies in and shows nothing of
 ;;; its own, so that a place in such a string is still a cell. IN-CELLS
@@ -387,36 +390,99 @@
             (setq high middle))))
     (and (<= (svref *emoji* (+ low low)) code) (<= code (svref *emoji* (+ low low 1))))))
 
-;; Does CHARACTER show nothing by itself? The sixteen that say which of its
-;; forms the character before them is to be shown in, the one that joins
-;; two into one picture, the frame of a key around a digit, and the letters
-;; that the region of a flag is spelt in.
+;; Unicode 17.0 Default_Ignorable_Code_Point: the characters that a system
+;; passes over, 4,174 codes in 17 runs. Written by hand from Unicode's
+;; DerivedCoreProperties.txt, which tools/emoji.py prints with the option
+;; --silent; no file is fetched here (issue #258).
+(defvar *silent*
+  #(#x00AD #x00AD #x034F #x034F #x061C #x061C #x115F #x1160 #x17B4 #x17B5
+    #x180B #x180F #x200B #x200F #x202A #x202E #x2060 #x206F #x3164 #x3164
+    #xFE00 #xFE0F #xFEFF #xFEFF #xFFA0 #xFFA0 #xFFF0 #xFFF8 #x1BCA0 #x1BCA3
+    #x1D173 #x1D17A #xE0000 #xE0FFF))
+
+;; Is CODE within one of the runs of RUNS, a vector of the first and the last
+;; code of each run, in order? A binary search, the one that EMOJI-P does.
+(defun in-runs (code runs)
+  (let ((low 0) (high (- (floor (length runs) 2) 1)))
+    (loop
+      (when (>= low high)
+        (return))
+      (let ((middle (floor (+ low high) 2)))
+        (if (< (svref runs (+ middle middle 1)) code)
+            (setq low (+ middle 1))
+            (setq high middle))))
+    (and (<= (svref runs (+ low low)) code) (<= code (svref runs (+ low low 1))))))
+
+;; Does CHARACTER show nothing by itself? The characters that Unicode passes
+;; over (Default_Ignorable_Code_Point, *SILENT*): the sixteen that say which
+;; form the character before them takes, the one that joins two into one
+;; picture, the letters that a flag's region is spelt in, the space of no
+;; width, the marks of a text's direction, the hyphen that shows only at a
+;; line's end, and more. The frame of a key around a digit, U+20E3, shows
+;; nothing by itself too, though Unicode does not pass it over (issue #258).
 (defun silent-p (character)
   (let ((code (char-code character)))
-    (or (<= #xFE00 code #xFE0F) (= code #x200D) (= code #x20E3) (<= #xE0020 code #xE007F))))
+    (or (= code #x20E3) (in-runs code *silent*))))
+
+;; Unicode 17.0: 205 characters in 114 runs. Made by tools/emoji.py, and not by hand.
+(defvar *text-default*
+  #(#x203C #x203C #x2049 #x2049 #x2122 #x2122 #x2139 #x2139 #x2194 #x2199 #x21A9 #x21AA #x2328 #x2328 #x23CF #x23CF
+    #x23ED #x23EF #x23F1 #x23F2 #x23F8 #x23FA #x24C2 #x24C2 #x25AA #x25AB #x25B6 #x25B6 #x25C0 #x25C0 #x25FB #x25FC
+    #x2600 #x2604 #x260E #x260E #x2611 #x2611 #x2618 #x2618 #x261D #x261D #x2620 #x2620 #x2622 #x2623 #x2626 #x2626
+    #x262A #x262A #x262E #x262F #x2638 #x263A #x2640 #x2640 #x2642 #x2642 #x265F #x2660 #x2663 #x2663 #x2665 #x2666
+    #x2668 #x2668 #x267B #x267B #x267E #x267E #x2692 #x2692 #x2694 #x2697 #x2699 #x2699 #x269B #x269C #x26A0 #x26A0
+    #x26A7 #x26A7 #x26B0 #x26B1 #x26C8 #x26C8 #x26CF #x26CF #x26D1 #x26D1 #x26D3 #x26D3 #x26E9 #x26E9 #x26F0 #x26F1
+    #x26F4 #x26F4 #x26F7 #x26F9 #x2702 #x2702 #x2708 #x2709 #x270C #x270D #x270F #x270F #x2712 #x2712 #x2714 #x2714
+    #x2716 #x2716 #x271D #x271D #x2721 #x2721 #x2733 #x2734 #x2744 #x2744 #x2747 #x2747 #x2763 #x2764 #x27A1 #x27A1
+    #x2934 #x2935 #x2B05 #x2B07 #x3030 #x3030 #x303D #x303D #x3297 #x3297 #x3299 #x3299 #x1F170 #x1F171 #x1F17E #x1F17F
+    #x1F202 #x1F202 #x1F237 #x1F237 #x1F321 #x1F321 #x1F324 #x1F32C #x1F336 #x1F336 #x1F37D #x1F37D #x1F396 #x1F397 #x1F399 #x1F39B
+    #x1F39E #x1F39F #x1F3CB #x1F3CE #x1F3D4 #x1F3DF #x1F3F3 #x1F3F3 #x1F3F5 #x1F3F5 #x1F3F7 #x1F3F7 #x1F43F #x1F43F #x1F441 #x1F441
+    #x1F4FD #x1F4FD #x1F549 #x1F54A #x1F56F #x1F570 #x1F573 #x1F579 #x1F587 #x1F587 #x1F58A #x1F58D #x1F590 #x1F590 #x1F5A5 #x1F5A5
+    #x1F5A8 #x1F5A8 #x1F5B1 #x1F5B2 #x1F5BC #x1F5BC #x1F5C2 #x1F5C4 #x1F5D1 #x1F5D3 #x1F5DC #x1F5DE #x1F5E1 #x1F5E1 #x1F5E3 #x1F5E3
+    #x1F5E8 #x1F5E8 #x1F5EF #x1F5EF #x1F5F3 #x1F5F3 #x1F5FA #x1F5FA #x1F6CB #x1F6CB #x1F6CD #x1F6CF #x1F6E0 #x1F6E5 #x1F6E9 #x1F6E9
+    #x1F6F0 #x1F6F0 #x1F6F3 #x1F6F3))
+
+;; Is CHARACTER an emoji that a font of letters draws as a letter, one cell,
+;; until U+FE0F tells it to be the picture (Emoji and not Emoji_Presentation,
+;; *TEXT-DEFAULT*)? The four suits of cards, the arrows, the sign for a trade
+;; mark and some two hundred more are these (issues #254 and #257). The table
+;; is a part of *EMOJI*, so CHARACTER is an emoji whenever this is true.
+(defun text-default-p (character)
+  (in-runs (char-code character) *text-default*))
 
 ;; Is STRING one that is drawn as it always was: no emoji in it, and none of
-;; the characters that go with one? Every one of those has a code from 8192
-;; on, and so has +TAKEN+.
+;; the characters that go with one or show nothing? Every character from the
+;; code 8192 on makes it no such string, as +TAKEN+ does; so does one that
+;; shows nothing below there, the lowest of which is U+00AD (issue #258).
 (defun plain-p (string)
   (dotimes (i (length string) t)
-    (when (>= (char-code (char string i)) #x2000)
-      (return nil))))
+    (let* ((character (char string i)) (code (char-code character)))
+      (when (or (>= code #x2000) (and (>= code #x00AD) (silent-p character)))
+        (return nil)))))
 
-;; STRING as it stands in cells: +TAKEN+ after every emoji, and none of the
-;; characters that show nothing by themselves. The string itself when it
-;; has neither. A +TAKEN+ that it had is left out too, so a string that
-;; stands in cells already comes back as it is.
+;; STRING as it stands in cells: +TAKEN+ after every emoji that is a picture,
+;; and none of the characters that show nothing by themselves. An emoji of
+;; the picture kind is a picture across two cells. One that is a letter until
+;; it is told, a suit of cards and the like, is one cell, its letter, and two
+;; when U+FE0F follows it, or a +TAKEN+ already does, which is its second
+;; cell (issue #254). The string itself when it has no emoji and nothing
+;; silent. A +TAKEN+ that it had is left out too, so a string that stands in
+;; cells comes back as it is.
 (defun in-cells (string)
   (if (plain-p string)
       string
       (with-output-to-string (out)
-        (dotimes (i (length string))
-          (let ((character (char string i)))
-            (unless (or (char= character +taken+) (silent-p character))
-              (write-char character out)
-              (when (emoji-p character)
-                (write-char +taken+ out))))))))
+        (let ((end (length string)))
+          (dotimes (i end)
+            (let ((character (char string i)))
+              (unless (or (char= character +taken+) (silent-p character))
+                (write-char character out)
+                (when (and (emoji-p character)
+                           (or (not (text-default-p character))
+                               (and (< (+ i 1) end)
+                                    (let ((after (char string (+ i 1))))
+                                      (or (= (char-code after) #xFE0F) (char= after +taken+))))))
+                  (write-char +taken+ out)))))))))
 
 ;; The text of a string that stands in cells: STRING without its +TAKEN+s,
 ;; or itself when it has none.

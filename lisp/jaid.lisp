@@ -43,7 +43,7 @@
 
 (defpackage "CLARA.JAID"
   (:use "COMMON-LISP")
-  (:export "BROWSE"))
+  (:export "BROWSE" "SET-FONT"))
 (in-package "CLARA.JAID")
 
 (defstruct browser
@@ -87,15 +87,21 @@
 
 (defvar *blank* "        ")
 
-;; STRING, cut or made longer with spaces: WIDTH characters exactly.
+;; STRING in cells, cut or made longer with spaces: WIDTH cells exactly. An
+;; emoji is its two cells, and a cut falls between two characters, so a cut
+;; that would split an emoji drops it whole and a space stands there (#250).
 (defun fit (string width)
   (loop
     (when (>= (length *blank*) width)
       (return))
     (setq *blank* (concatenate 'string *blank* *blank*)))
-  (if (>= (length string) width)
-      (subseq string 0 width)
-      (concatenate 'string string (subseq *blank* 0 (- width (length string))))))
+  (let ((cells (clara.draw:in-cells string)))
+    (cond ((< (length cells) width)
+           (concatenate 'string cells (subseq *blank* 0 (- width (length cells)))))
+          ((and (> width 0) (< width (length cells)) (char= (char cells width) clara.draw:+taken+))
+           (concatenate 'string (subseq cells 0 (1- width)) (subseq *blank* 0 1)))
+          (t
+           (subseq cells 0 width)))))
 
 ;; Does NAME begin with START, in letters of either case?
 (defun begins-p (name start)
@@ -355,13 +361,27 @@
                  (concatenate 'string count keys)
                  count)))))
 
+;; STRING as one row of the list, its upper left corner at 0 and Y: in cells
+;; for a font of one width (DRAW-CELLS), and as a line of text for a font of
+;; many widths, so the words of a font like Sans do not come out spaced
+;; (issue #179). COLOR is the ink and GROUND the paper of the whole row,
+;; which is filled first.
+(defun draw-row (browser y string color ground)
+  (let ((font (browser-font browser)) (surface (browser-surface browser)))
+    (if (clara.type:one-width-p font)
+        (clara.draw:draw-cells surface 0 y string color ground font)
+        (progn
+          (clara.draw:fill-rectangle surface 0 y (* (browser-columns browser) (browser-wide browser))
+                                     (browser-high browser) ground)
+          (clara.draw:draw-text surface 0 y (clara.draw:from-cells string) color nil font)))))
+
 ;; The window shows the list again, around the name that is picked, and the
 ;; status: each row that is not what was drawn there is drawn, and then
 ;; shown.
 (defun render (browser)
-  (let ((rows (browser-rows browser)) (columns (browser-columns browser)) (surface (browser-surface browser))
+  (let ((rows (browser-rows browser)) (columns (browser-columns browser))
         (shown (browser-shown browser)) (ink (browser-ink browser)) (paper (browser-paper browser))
-        (picked (browser-picked browser)) (font (browser-font browser)))
+        (picked (browser-picked browser)))
     (cond ((< picked (browser-top browser)) (setf (browser-top browser) picked))
           ((>= picked (+ (browser-top browser) rows)) (setf (browser-top browser) (- picked rows -1))))
     (let ((names (nthcdr (browser-top browser) (browser-names browser))))
@@ -370,13 +390,13 @@
                          (and names (= (+ (browser-top browser) r) picked)))))
           (unless (equal (svref shown r) row)
             (if (cdr row)
-                (clara.draw:draw-cells surface 0 (* r (browser-high browser)) (car row) paper ink font)
-                (clara.draw:draw-cells surface 0 (* r (browser-high browser)) (car row) ink paper font))
+                (draw-row browser (* r (browser-high browser)) (car row) paper ink)
+                (draw-row browser (* r (browser-high browser)) (car row) ink paper))
             (setf (svref shown r) row))
           (setq names (cdr names)))))
     (let ((text (fit (concatenate 'string " " (status browser)) columns)))
       (unless (equal (svref shown rows) text)
-        (clara.draw:draw-cells surface 0 (* rows (browser-high browser)) text paper ink font)
+        (draw-row browser (* rows (browser-high browser)) text paper ink)
         (setf (svref shown rows) text)))
     (clara.windows:show (browser-window browser))))
 
@@ -715,6 +735,12 @@
              (attempt browser (lambda () (put browser name (browser-directory browser) (and *cut* t))))))
           ((= code 12) (load-picked browser))   ; Ctrl-L
           ((= code 14) (rename-picked browser)) ; Ctrl-N
+          ;; Ctrl with + (or Ctrl with =) gives the window the next larger
+          ;; letters, and Ctrl with - the next smaller (issue #176).
+          ((or (= code (+ clara.input:+control+ 43)) (= code (+ clara.input:+control+ 61)))
+           (step-font browser t))
+          ((= code (+ clara.input:+control+ 45))
+           (step-font browser nil))
           ((= code 17)                  ; Ctrl-Q
            (setf (browser-done browser) t)))))
 
@@ -802,9 +828,55 @@
     (clara.draw:fill-rectangle surface 0 0 width (* rows high) (browser-paper browser))
     (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (browser-ink browser))))
 
+;; The browser takes the font FONT, keeping the columns and the rows that it
+;; has (issue #176): its cells are as large as the font asks, the window is
+;; wished the size that the font needs, and the names are drawn again in the
+;; font. When that size has no room on the screen the browser keeps the font
+;; that it had, and says so in the status row. CLARA.WINDOWS:*TEXT-FONT*
+;; stays the font that the next window opens in. A program calls this; the
+;; keys Ctrl with + and Ctrl with - do it in the window. It returns the font
+;; when it took, or NIL when it did not.
+(defun set-font (browser font)
+  (let* ((wide (clara.draw:cell-width font))
+         (high (clara.draw:cell-height font))
+         (columns (browser-columns browser)) (rows (browser-rows browser))
+         (width (max 24 (* columns wide))) (height (* (1+ rows) high))
+         (screen (clara.draw:screen)))
+    (cond ((and screen (or (> width (clara.draw:surface-width screen))
+                           (> height (clara.draw:surface-height screen))))
+           (setf (browser-message browser)
+                 (format nil "the font stays: ~D by ~D cells in it would not fit the screen" columns rows))
+           nil)
+          (t
+           (let ((surface (clara.windows:new-surface (browser-window browser) width height)))
+             (setf (browser-font browser) font
+                   (browser-wide browser) wide
+                   (browser-high browser) high
+                   (browser-surface browser) surface
+                   (browser-shown browser) (make-array (1+ rows) :initial-element nil))
+             (clara.draw:fill-rectangle surface 0 0 width (* rows high) (browser-paper browser))
+             (clara.draw:fill-rectangle surface 0 (* rows high) width (- height (* rows high)) (browser-ink browser))
+             font)))))
+
+;; The browser takes the next larger or the next smaller of the sizes that
+;; Settings offers for a window's letters (issue #176), keeping its family,
+;; its bold and italic, and its lines: LARGER tells which. A window of the
+;; console's letters has no such sizes and keeps them. The one step is
+;; CLARA.TERMINAL:NEXT-SIZE, which the four windows share.
+(defun step-font (browser larger)
+  (let ((font (browser-font browser)))
+    (when font
+      (let ((next (clara.terminal::next-size (clara.type:font-size font) larger)))
+        (when next
+          (set-font browser (clara.type:font (clara.type:font-name font) next
+                                             :bold (clara.type:font-bold-p font)
+                                             :italic (clara.type:font-italic-p font)
+                                             :underline (clara.type:font-underline-p font)
+                                             :strike (clara.type:font-strike-p font))))))))
+
 (defun happened (browser event)
   (case (car event)
-    (:key (key browser (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
+    (:key (key browser (clara.input:plain-arrow (logandc2 (cadr event) clara.input:+shift+)))) ; Ctrl and Shift with an arrow are the arrow here (issues #705, #157)
     (:pointer (point browser (caddr event) (cadddr event)))
     (:drag (drag browser (cadddr event)))
     (:drop (drop browser (caddr event) (cadddr event)))

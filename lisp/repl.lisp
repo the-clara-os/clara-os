@@ -1,6 +1,6 @@
-;;;; listener.lisp: read, evaluate, print
+;;;; repl.lisp: read, evaluate, print
 ;;;;
-;;;; The listener reads what is typed on the console, a line at a time,
+;;;; The REPL reads what is typed on the console, a line at a time,
 ;;;; evaluates every form as soon as it is whole, and prints what the form
 ;;;; gives: its values, one to a line, or the condition that nothing
 ;;;; handled, as it reads for a person. A mistake at the prompt costs a
@@ -8,7 +8,7 @@
 ;;;;
 ;;;; It reads from *STANDARD-INPUT* and writes to *STANDARD-OUTPUT*, which
 ;;;; on ClaraOS are the console (lisp/console.lisp): what is typed on the
-;;;; serial port, or on a keyboard. A listener in a window binds the two to
+;;;; serial port, or on a keyboard. A REPL in a window binds the two to
 ;;;; the window's stream, and is this one all the same (lisp/terminal.lisp).
 ;;;; A question that a form asks (Y-OR-N-P) is asked on *QUERY-IO*, which
 ;;;; stands for *TERMINAL-IO*: the console's stream here and the window's
@@ -22,16 +22,17 @@
 ;;;; what is typed is told of every form that went well (*RECORD*): that is
 ;;;; how what is defined at a prompt gets written down (lisp/system.lisp).
 ;;;;
-;;;; A listener that is told to (*DEBUGGER*) does not give a form up when it
+;;;; A REPL that is told to (*DEBUGGER*) does not give a form up when it
 ;;;; fails. It stops where the form failed, in the debugger, which is the
 ;;;; second half of this file: the restarts that are in force can be chosen
 ;;;; there, the calls that led to the failure looked at, and forms be
 ;;;; evaluated with everything as the failure left it.
 
-(defpackage "CLARA.LISTENER"
+(defpackage "CLARA.REPL"
+  (:nicknames "CLARA.LISTENER") ; the old name, so a user file that names clara.listener:*record* is still read (issue #100)
   (:use "COMMON-LISP")
   (:export "RUN" "ANSWER" "READ-AND-ANSWER" "ANSWER-LINES" "*RECORD*" "*BEGUN*" "*ENDED*" "*DEBUGGER*" "DEBUGGER"))
-(in-package "CLARA.LISTENER")
+(in-package "CLARA.REPL")
 
 ;; What READ-FROM-STRING gives when no form is left: a cons, which is EQ to
 ;; nothing that a text can be read as.
@@ -42,39 +43,39 @@
 ;; the package that it was read in; or NIL, when nobody wants to know.
 (defvar *record* nil)
 
-;; While the listener reads a line, the text that the line goes on from:
+;; While the REPL reads a line, the text that the line goes on from:
 ;; what the lines before it began and did not finish, or a string with
 ;; nothing in it when the line is the first of something. Whoever gives the
-;; listener its lines can look here, which is how a window knows which
+;; REPL its lines can look here, which is how a window knows which
 ;; parentheses of a form of several lines belong together
 ;; (lisp/terminal.lisp). At any other time it is NIL: a line that is read
 ;; then is some program's, and goes on from nothing.
 (defvar *begun* nil)
 
-;; The line that a listener reads has its Enter: a window says so when it
+;; The line that a REPL reads has its Enter: a window says so when it
 ;; takes the Enter (NEXT-CODE of lisp/terminal.lisp). A Ctrl-C that comes
 ;; after that and before the line is handed over is for the form of the
-;; line, which was whole. The listener says "error: interrupted from the
+;; line, which was whole. The REPL says "error: interrupted from the
 ;; keyboard" for it, as it does for a form that is stopped (issue #444,
-;; 0.0.345). Before that, the listener gave such a line up and said
+;; 0.0.345). Before that, the REPL gave such a line up and said
 ;; nothing. A Ctrl-C while the line is typed gives the line up, as before.
 (defvar *ended* nil)
 
-;; Whether a form that fails in a listener ends up in the debugger: with
+;; Whether a form that fails in a REPL ends up in the debugger: with
 ;; NIL the error is said and the form is given up, which is how the console
-;; begins, and a listener in a window binds it to T (lisp/terminal.lisp).
+;; begins, and a REPL in a window binds it to T (lisp/terminal.lisp).
 ;; It is asked where the form fails, so a form can set it for itself.
 (defvar *debugger* nil)
 
-;; While a listener evaluates a form: the restart that gives the form up
-;; and goes back to the listener's prompt, and how many debuggers the form
+;; While a REPL evaluates a form: the restart that gives the form up
+;; and goes back to the REPL's prompt, and how many debuggers the form
 ;; is in, one inside the other.
 (defvar *top* nil)
 (defvar *level* 0)
 
-;; And where the listener's own calls end, the place of the innermost of
+;; And where the REPL's own calls end, the place of the innermost of
 ;; them (issue #458): the debugger leaves only a call inside the form.
-;; NIL where no form of a listener's or of a thread's runs.
+;; NIL where no form of a REPL's or of a thread's runs.
 (defvar *outside* nil)
 
 ;; True in a thread while it makes the thread of a program: an application
@@ -90,11 +91,11 @@
 (defvar *thread-end* nil)
 (defvar *failure* nil)
 
-;; That restart, when this thread is in a form of a listener's.
+;; That restart, when this thread is in a form of a REPL's.
 (defun top ()
   (and *top* (find-restart *top*)))
 
-;; What a listener does with an error that nothing in a form handled, where
+;; What a REPL does with an error that nothing in a form handled, where
 ;; it was signalled and before anything is left: it goes to
 ;; INVOKE-DEBUGGER when the function in *DEBUGGER-HOOK* or the debugger
 ;; is to have it, and otherwise on, to be said.
@@ -102,8 +103,8 @@
   (when (or *debugger-hook* (and *debugger* (top)))
     (invoke-debugger condition)))
 
-;; What a listener does with Ctrl-C in a form, where the form stands at a
-;; safe point: the debugger has it when the listener is to have one, and
+;; What a REPL does with Ctrl-C in a form, where the form stands at a
+;; safe point: the debugger has it when the REPL is to have one, and
 ;; otherwise it goes on, to be said, as before (issue #453). The debugger
 ;; offers CONTINUE too, which goes on with the form from that safe point
 ;; (CLARA::%INTERRUPTED, issue #725), except in a long sum, which can call
@@ -119,7 +120,7 @@
 ;; values. A form that fails moves the forms along and leaves the values,
 ;; as SBCL's prompt does. A form becomes + when it ends, so one that
 ;; stopped in the debugger comes after the forms that were typed there.
-;; This is a macro so that the listener has no call of its own between a
+;; This is a macro so that the REPL has no call of its own between a
 ;; form and ANSWER: the debugger lists the calls that led to an error.
 ;; AS, when it is there, is what is evaluated in the place of the form:
 ;; the debugger's way of giving a form the variables of a call.
@@ -145,7 +146,7 @@
 ;; for BREAK and INVOKE-DEBUGGER where there is no debugger to end in. And
 ;; an error that nothing in the form handled goes to the function in
 ;; *DEBUGGER-HOOK* when somebody has put one there, and then to the
-;; debugger when the listener has one, before it is said (UNHANDLED).
+;; debugger when the REPL has one, before it is said (UNHANDLED).
 (defun answer (form)
   (let ((well nil))
     (restart-case
@@ -205,14 +206,14 @@
 ;; line and the form that it was to go on, with what the reader has of it.
 ;; What a form left unread of a line that it asked for is forgotten at the
 ;; prompt (READ-CHAR): the next line that is typed is the next to be read.
-;; Every listener begins with the ten variables of a prompt at NIL and
+;; Every REPL begins with the ten variables of a prompt at NIL and
 ;; keeps its own from there, so * in one window is that window's last value.
 ;;
 ;; Ctrl-C can arrive after Enter and before ANSWER evaluates the form: while
 ;; the reader reads the line, or while a form after #. runs. A full heap can
-;; stop the reader there too. The listener reports such a condition, drops
+;; stop the reader there too. The REPL reports such a condition, drops
 ;; the line and continues with its ten variables. Before 0.0.244 the
-;; condition left the listener, and the kernel started a new one.
+;; condition left the REPL, and the kernel started a new one.
 (defun answer-lines ()
   (let ((text "") (given (list nil))
         (* nil) (** nil) (*** nil) (+ nil) (++ nil) (+++ nil) (/ nil) (// nil) (/// nil) (- nil))
@@ -244,7 +245,7 @@
           (format t "error: ~A~%" condition)
           (setq text "" given (list nil)))))))
 
-;; The listener of the console. CONDITION is for the substrate, which
+;; The REPL of the console. CONDITION is for the substrate, which
 ;; starts it again when a condition has come all the way out of it, and
 ;; says which.
 (defun run (&optional condition)
@@ -257,17 +258,17 @@
 
 ;;; The debugger
 ;;;
-;;; Where a form of a listener's ends up, when the listener is to have a
+;;; Where a form of a REPL's ends up, when the REPL is to have a
 ;;; debugger, with an error that nothing handled, with BREAK and with
 ;;; INVOKE-DEBUGGER: the function that INVOKE-DEBUGGER calls, with the
 ;;; condition (CLARA:PROVIDE-DEBUGGER, lisp/boot.lisp). The form has not
 ;;; been left then. So the debugger says what happened and which restarts
-;;; are in force, and reads lines as a listener does, on *DEBUG-IO*, the
+;;; are in force, and reads lines as a REPL does, on *DEBUG-IO*, the
 ;;; terminal that the thread is at: the number of a restart or its name
 ;;; invokes the restart, which is the way out; the name of a command does
 ;;; what the command is for; and anything else is a form, which is
 ;;; evaluated where the first one stopped, with what that one had bound
-;;; still bound, and written down like a form of the listener's when it
+;;; still bound, and written down like a form of the REPL's when it
 ;;; defines something. A form that fails there is in a debugger of its
 ;;; own, one level deeper, whose first restart goes back to this one.
 ;;; The way it speaks is SBCL's, whose debugger this one is made after.
@@ -310,7 +311,7 @@
     " STEP           goes on to the next call, and into a function it calls"
     " NEXT           goes on to the next safe point of the frame, over its calls"
     " OUT            goes on until the frame returns, and shows the values"
-    " TOPLEVEL, TOP  gives up what was typed first: back to the listener"
+    " TOPLEVEL, TOP  gives up what was typed first: back to the REPL"
     " HELP, ?        says this"
     "The first number in the prompt is the call that is looked at, 0 for the"
     "innermost. A second number, in brackets, says how many debuggers deep this"
@@ -362,7 +363,7 @@
 
 ;; A text, each of its lines behind a space. (One, where SBCL has two: a
 ;; line that begins with two is one that was typed, a form that goes on,
-;; wherever what a listener said is written down, in a session of the boot
+;; wherever what a REPL said is written down, in a session of the boot
 ;; test and in the manual. So nothing that the debugger says begins so.)
 (defun write-indented (text stream)
   (let ((start 0))
@@ -417,7 +418,7 @@
 ;; from the call in which the condition came up, or which called BREAK or
 ;; INVOKE-DEBUGGER. What lies between that call and this one is the
 ;; debugger's own way in and is left out, and so is the function by which
-;; a listener sends an error or Ctrl-C here (UNHANDLED, INTERRUPTED, and
+;; a REPL sends an error or Ctrl-C here (UNHANDLED, INTERRUPTED, and
 ;; CLARA::%INTERRUPTED, which the substrate calls for Ctrl-C), and
 ;; those by which an error of a thread comes to a window of its own
 ;; (THREAD-FAILED, *WINDOW-DEBUGGER*).
@@ -517,7 +518,9 @@
 
 ;; The name that the function of a call is shown by: its own, and for a
 ;; function that has none what stands between "#<FUNCTION " and ">" where
-;; it is written, (LAMBDA (X)).
+;; it is written, (LAMBDA (X)), without the address that issue #260 writes
+;; after it (" {HEX}"): the call is shown the same at every boot, and a
+;; nameless function is told from another by the arguments beside it.
 (defun call-name (function)
   (let ((name (and (functionp function)
                    (handler-case (nth-value 2 (function-lambda-expression function))
@@ -528,7 +531,11 @@
           ((and (> (length text) 12)
                 (string-equal (subseq text 0 11) "#<FUNCTION ") ; in small letters under a readtable that inverts
                 (char= (char text (1- (length text))) #\>))
-           (subseq text 11 (1- (length text))))
+           (let* ((between (subseq text 11 (1- (length text))))
+                  (brace (and (plusp (length between))
+                              (char= (char between (1- (length between))) #\})
+                              (position #\{ between :from-end t))))
+             (if (and brace (plusp brace)) (subseq between 0 (1- brace)) between)))
           (t
            text))))
 
@@ -704,15 +711,15 @@
 ;;; again (vm.c). The program goes on from there.
 
 ;; Whether the call that is looked at can be left: one that the form of a
-;; listener's made, or the function of a thread. What is outside is the
-;; listener's own, and is refused, with the reason on STREAM.
+;; REPL's made, or the function of a thread. What is outside is the
+;; REPL's own, and is refused, with the reason on STREAM.
 (defun leavable (stream)
   (let ((place (nth *frame* *places*)))
     (cond ((null (nth *frame* *frames*))
            (write-line "There is no call to look at." stream)
            nil)
           ((not #+clara (and place *outside* (> place *outside*)) #-clara place)
-           (write-line "The call is the listener's own, and the debugger cannot leave it." stream)
+           (write-line "The call is the REPL's own, and the debugger cannot leave it." stream)
            nil)
           (t t))))
 
@@ -776,8 +783,8 @@
 
 ;; The forms of a text that was typed at the debugger, each obeyed as soon
 ;; as it has been read, and what is returned is the text that is still to
-;; be read, as for a listener, and GIVEN goes with it (READ-AND-ANSWER). A
-;; form is evaluated as a listener evaluates one, but for where it writes:
+;; be read, as for a REPL, and GIVEN goes with it (READ-AND-ANSWER). A
+;; form is evaluated as a REPL evaluates one, but for where it writes:
 ;; its values and what becomes of it are the debugger's to say, on STREAM,
 ;; and *STANDARD-OUTPUT* is the form's, whatever it was when the first one
 ;; stopped. The restart ABORT that is in force meanwhile comes back here.
@@ -826,11 +833,11 @@
             (when (and well *record*)
               (funcall *record* form (subseq text from position) package))))))))
 
-;; The debugger: for a listener that is to have one, and for the thread
+;; The debugger: for a REPL that is to have one, and for the thread
 ;; that is in a form of it. Anywhere else it returns at once, and the
 ;; condition is given up as it is where there is no debugger. What ends it
 ;; is a restart; the end of the input, Ctrl-D at its prompt, is the one
-;; that goes back to the listener's prompt, and Ctrl-C there gives up the
+;; that goes back to the REPL's prompt, and Ctrl-C there gives up the
 ;; line, as at that prompt. It begins by looking at the innermost call,
 ;; which it shows under the restarts.
 (defun debugger (condition)
@@ -877,7 +884,7 @@
 
 ;;; The debugger of a thread that is not at a prompt (issue #454)
 ;;;
-;;; A thread that a form of a listener's makes while the debugger is on,
+;;; A thread that a form of a REPL's makes while the debugger is on,
 ;;; and the thread of an application or of a command of the launcher
 ;;; (lisp/windows.lisp binds *PROGRAM* for those), runs its function inside
 ;;; RUN-DEBUGGED. An error that nothing in the thread handles goes to the
@@ -915,7 +922,7 @@
             (return-from run-debugged (funcall function))))
       (abort ()
         :report "End the thread."
-        ;; Shown only for the error that the thread is in the debugger for: a listener in the thread,
+        ;; Shown only for the error that the thread is in the debugger for: a REPL in the thread,
         ;; the REPL's, lists its own restarts as before.
         :test (lambda (condition) (or (null condition) (eq condition *failure*)))
         (when *failure*

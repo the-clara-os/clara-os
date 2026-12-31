@@ -826,6 +826,66 @@
       (pprint-pop)
       (put-object (aref vector i) stream))))
 
+;; An array of more than one dimension, as the printer writes it between
+;; #nA and the elements in lists, one list inside another for each
+;; dimension (kernel/lisp/print.c). SBCL breaks the rows of a dimension
+;; together, and fills the innermost dimension as PPRINT-FILL does a list,
+;; so a long row wraps and the rows line up under one another (issue #560).
+(defun write-array-rows (array stream dimensions offset)
+  (if (cdr dimensions)
+      (let ((stride (apply #'* (cdr dimensions))))
+        (pprint-logical-block (stream nil :prefix "(" :suffix ")")
+          (dotimes (i (car dimensions))
+            (unless (zerop i)
+              (write-string " " stream)
+              (pprint-newline :linear stream))
+            (pprint-pop)
+            (write-array-rows array stream (cdr dimensions) (+ offset (* i stride))))))
+      (pprint-logical-block (stream nil :prefix "(" :suffix ")")
+        (dotimes (i (car dimensions))
+          (unless (zerop i)
+            (write-string " " stream)
+            (pprint-newline :fill stream))
+          (pprint-pop)
+          (put-object (row-major-aref array (+ offset i)) stream)))))
+
+(defun write-array (array stream)
+  (write-string "#" stream)
+  (let ((*print-base* 10) (*print-radix* nil))
+    (prin1 (array-rank array) stream))
+  (write-char #\A stream)
+  (write-array-rows array stream (array-dimensions array) 0))
+
+;; A structure that no method of PRINT-OBJECT writes, as #S(NAME :SLOT
+;; value ...): the name, then each slot's keyword and value with a place
+;; between them where a line may end (issue #560). The name and the slots
+;; come from what DEFSTRUCT kept of the type (lisp/boot.lisp), as the
+;; printer in C reads them (print_structure, kernel/lisp/print.c). SBCL
+;; breaks the slots together, one to a line.
+(defun write-structure (object stream)
+  (let ((name (cl::%type-of object)))
+    (pprint-logical-block (stream nil :prefix "#S(" :suffix ")")
+      (prin1 name stream)
+      (let ((index 0))
+        (dolist (slot (cdr (get name 'cl::%structure)))
+          (write-string " " stream)
+          (pprint-newline :linear stream)
+          (prin1 (intern (symbol-name slot) (find-package "KEYWORD")) stream)
+          (write-string " " stream)
+          (put-object (cl::%structure-ref object name index) stream)
+          (incf index))))))
+
+;; A structure that the printer writes as #S, so that the pretty printer
+;; writes it as a block too: one with named slots that no method writes.
+;; The structures that the printer in C gives a text of their own are not
+;; among them: a hash table, a restart, a stream, a readtable and a
+;; pathname (print_structure, kernel/lisp/print.c).
+(defun pprint-structure-p (object)
+  (let ((name (cl::%type-of object)))
+    (and (symbolp name)
+         (get name 'cl::%structure)
+         (not (member name '(hash-table restart cl::%stream readtable pathname))))))
+
 ;; The reader's shorthand for the list (operator form), when it has one,
 ;; as the printer has it (kernel/lisp/print.c): ' for QUOTE, #' for
 ;; FUNCTION, and what the reader made of a backquote and its commas.
@@ -923,10 +983,17 @@
                 *print-array* (not *print-readably*))
            (unless (met object stream)
              (write-vector object stream)))
+          ((and (arrayp object) (> (array-rank object) 1)
+                *print-array* (not *print-readably*))
+           (unless (met object stream)
+             (write-array object stream)))
           ((by-method-p object)
            (unless (met object stream)
              (let ((*met* object))
                (print-object object stream))))
+          ((pprint-structure-p object)
+           (unless (met object stream)
+             (write-structure object stream)))
           (t (plain object stream)))))
 
 (defun pretty-write (object stream)

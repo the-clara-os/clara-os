@@ -20,7 +20,7 @@
  * What an image is not: the machine. A thread is a stack of calls into
  * the kernel's own code, which is somewhere else on every boot, so no
  * thread comes back: the world begins again where a new one does, with the
- * console and the drivers started afresh and the listener at its prompt.
+ * console and the drivers started afresh and the REPL at its prompt.
  * The threads, locks and events of the heap come back as objects, without
  * what they were to the substrate: a thread that ran was stopped, a lock
  * is free, and nobody waits for anything. A special variable comes back

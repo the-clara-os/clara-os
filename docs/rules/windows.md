@@ -44,15 +44,15 @@ section "Windows" of `DESIGN.md` has the decisions.
   test that leaves the list open makes the keys after it go nowhere. `*picked*` and `*picked-sub*` are the
   picked lines.
 
-## The prompt variables (lisp/listener.lisp, lisp/boot.lisp, Julio's issue #326)
+## The prompt variables (lisp/repl.lisp, lisp/boot.lisp, Julio's issue #326)
 
-A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
+A REPL sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 `++`, `+++` and `-` for each form.
 
-- **`evaluated` is a macro on purpose.** A function there puts a listener call into each list of calls that
+- **`evaluated` is a macro on purpose.** A function there puts a REPL call into each list of calls that
   the debugger shows. tools/session.txt and the manual count those calls.
-- **`answer-lines` binds all ten, so each listener has its own.** The debugger runs inside a listener and
-  shares the ten of that listener.
+- **`answer-lines` binds all ten, so each REPL has its own.** The debugger runs inside a REPL and
+  shares the ten of that REPL.
 - **`(cl::%self-test)` can run at a prompt, where the ten are set.** A self-test text that reads one of them
   binds it first.
 
@@ -102,17 +102,25 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   application must not use them. Alt with the arrows left and right stay the terminal's and Ares's.
 - **START is for a user and RESUME is for the boot.** `lisp_main` looks for the package and calls RESUME.
   RESUME starts the window manager when `*running*` was true in the saved world.
+- **A thread that tells a held window again waits on an event at rest (issue #161).** The follow thread
+  blocks on `*follow*` and does nothing until `pointer-moved` signals it while the pointer is held past
+  an edge. It is gated on `*beat*`, as the clock is, so it exists only at a real kernel and not in the
+  host tests. It sleeps `follow-wait` seconds between tellings, 25 to 149 ms, less the further out.
+- **One telling is one row or one line (issue #161).** The terminal's `dragged` and Emma's `drag` move
+  the cursor one step past the edge at each call, and the window follows. The thread goes faster the
+  further out by a shorter sleep, not a larger step. The step stays one.
 
 ## The terminal and the REPL (lisp/terminal.lisp)
 
-- **A terminal is a window with cells and a stream.** Its application is the REPL, the listener in a window
+- **A terminal is a window with cells and a stream.** Its application is the REPL, the REPL in a window
   (`clara.terminal:repl`). The REPL is the first application defined, and START launches it while
   `clara.windows:*opens*` names it, as it does at first.
 - **The REPL is the name of the application (Julio's issue #40).** It was the Listener until 0.0.49. REPL is
   the name in the launcher list, on its window and for its thread.
-- **The listener keeps its name.** The code that reads, evaluates and prints in the REPL and at the serial
-  port is the listener (lisp/listener.lisp, CLARA.LISTENER). The thread at the serial port keeps that name.
-  Ctrl-C there is `clara:interrupt-thread`.
+- **The REPL's name now matches the application's (issue #100).** The code that reads, evaluates and prints
+  in the REPL and at the serial port is the package `CLARA.REPL` (lisp/repl.lisp), with `CLARA.LISTENER` as
+  a nickname. The thread at the serial port has the name "REPL" too, the name every REPL window's thread
+  already had. Ctrl-C there is `clara:interrupt-thread`.
 - **A terminal keeps what its rows say (issue #46).** `line` is the row in progress, and `kept` a ring of
   the finished rows (`keep-row`, `kept-row`). `back` is how many rows before the last ones the window shows.
   Page Up and Page Down change `back` in the keyboard thread (`scroll`, with the terminal lock).
@@ -122,12 +130,34 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 - **The bar, the list and the titles write through `label`.** It writes halfway up a strip in the letters of
   the window manager. These are the font that `clara.windows:*font*` names, which START makes and `redraw`
   makes again (`*letters*`). When that is NIL or the font is not available, they are the console letters.
+- **`*rows-kept*` NIL means the heap is the limit.** The default is NIL. The terminal asks
+  `(cl::%heap-room)` once for each 256 rows (`keep-row`, `+room-check+`) and caps the kept rows while a
+  megabyte no longer fits, so a loop that prints without end cannot fill the heap (issue #144). Numbers:
+  3000 rows written, fewer than 1000 kept, heap never full (`tools/memory.txt`).
+- **The window title tells how far back it looks.** `retitle` renames the window to `<title> - N rows
+  back`, or `<title> - first row` at the oldest kept row, and back to the title the window opened with in
+  the last rows (issue #146). It renames the window only when the words must change, so a line you type
+  does not relight the title bar.
 - **The strips are as high as the letters need (issue #177).** `bar-height`, `item-height` and
   `band-height` give the heights from `label-height`, and `button-width` gives the width of the button.
   Never write 20, 21 or 112 for them. The tests have `bar-high`, `item-high`, `band-high` and `button-wide`.
   A test rule for a new piece of text takes its place from `label-rule`.
 - **`redraw` moves each window by the change of the bar and the band.** It moves a pending wish and the
   kept place of a maximized window by as much. It wishes a maximized window the new screen under the bar.
+- **Ctrl with `+` and Ctrl with `-` step an open window's letters.** They take the window to the next
+  larger or the next smaller of the sizes that Settings offers, 9 to 24 pixels. `step-font` does the step
+  and calls `set-font`, keeping the family, the bold, the italic and the lines. A size that leaves no room
+  on the screen is refused in words, and the window keeps its font. Ctrl with `=` does what Ctrl with `+`
+  does. A window of the console's letters, which have no sizes, does not step. `clara.terminal:next-size`
+  is the one step through the sizes. Emma, Jaid and Parker share it. (Alt with `+` and `-`, which changed
+  a window's size since #744, stays as it was.)
+- **A program sets a style for what it writes with `clara.terminal:with-style`.** `(with-style (terminal
+  :bold t :italic t :underline t :strike t) ...)` sets the style of the cells that the body writes. Each
+  cell keeps its style as it keeps its colour, through scrollback and a resize. A styled cell is drawn in
+  a variant of the window's one font, which `clara.type:font` caches. In a font of one width a bold or
+  italic letter moves on as far as the upright. A nested `with-style` sets its own style, not added to the
+  one around it. The console's letters have no variants, so they take no style. A line that a user types
+  is plain.
 
 ## Minimize, maximize and other sizes (Julio's issue #99)
 
@@ -157,6 +187,10 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   of `press`.
 - **The program of a window gives its size.** Nothing in lisp/windows.lisp makes a surface for an open
   window except `new-surface`, which the program calls.
+- **A window-sizing key delegates the snap to the program.** `size-step` passes pixels to `wish`, so a
+  text window takes the nearest whole columns and rows, as a pointer drag does (issue #744). The key
+  belongs to the window manager, like Alt+Up and Alt+Down. A window that `window-resize` refuses does not
+  see it.
 - **The pointer, the box and `resize-window` make a `wish`.** `wish` keeps where the window must go
   (`window-wish`). It returns a function that tells the program. Call it after the lock is free, as for all
   that a window is told.
@@ -263,7 +297,11 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   drawing.
 - **`echo` echoes a line read in a terminal.** `clara.console:read-edited-line` calls it. It remembers where
   it drew a character as a row by its number (`count`), not by its place in the window.
-- **The listener binds `clara.listener:*begun*` around the line that it reads.** A line read with the
+- **Colour an appended character by going on, not by re-scanning.** `echo` keeps `clara.syntax:scan`'s
+  end-state (`terminal-scanned`, `terminal-scanned-at`) and scans only a character added at the end of the
+  line from there. It scans from the start for any other change. Reason: a full re-scan at every character
+  is quadratic. Numbers: 72.6 ms fell to 3.3 ms for 4000 characters (issue #164).
+- **The REPL binds `clara.repl:*begun*` around the line that it reads.** A line read with the
   variable NIL belongs to a program. It begins a text of its own and is not remembered.
 - **In Emma, `paint` finds the cells of the visible rows that are not ink on paper.** `shown` holds the text
   of a row with them. Thus a row whose colours alone changed is drawn again.
@@ -305,7 +343,7 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   A line that goes on inside a form gets the blanks of its indentation when the keyboard began the form
   (`*form-from-keyboard*`, set in `next-code`), by the indentation in columns, since every line there sits
   behind a two-column prompt. `read-text-line` passes them as BEGIN. lisp/terminal.lisp hands the console a
-  function (`provide-indent`) that reads `clara.listener:*begun*` and asks `clara.syntax:indentation`,
+  function (`provide-indent`) that reads `clara.repl:*begun*` and asks `clara.syntax:indentation`,
   because both load after the console. A line that the serial port sends keeps its own blanks, so none are
   added. A line that wraps is not adjusted for.
 - **Guide test helpers.** `+guide+` is the colour, and a blank with the tint `+guide+` is a guide to
@@ -339,6 +377,9 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   same in the keyboard thread.
 - **Ctrl-V sends its text to `keys` whole, past `+keys-limit+`.** It leaves out the characters that are not
   text.
+- **A line is held to 4096 and says so once.** `read-edited-line` tells the reader once, when the line is
+  read, that it dropped what passed `+line-limit+` (4096 characters), instead of dropping it without a
+  word (issue #164).
 - **In Emma the highlight is the text from `mark` to the cursor (`marked`).** `paint` adds its cells
   (`lit-cells`).
 - **Set `mark` to NIL at each change of the text and each cursor move by a key.** If not, the mark is a
@@ -362,19 +403,19 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
 
 `DESIGN.md` has the decisions.
 
-- **The history is `clara.terminal::*history*`.** It has the lines that a listener read in a terminal, the
+- **The history is `clara.terminal::*history*`.** It has the lines that a REPL read in a terminal, the
   newest first, one list for all windows. A program reads and sets it with `clara.terminal:history`, a copy
   both ways.
 - **Never change the history list in place.** `remember` and `set-history` make a new list with
   `*history-lock*` held. The reason: a window that goes through the lines keeps the list that it found.
 - **In `read-text-line`, `asked` is that list, taken at the first arrow.** `at` is the place in it. `left`
   holds the lines that the arrows left, as they were left.
-- **Only `read-text-line` remembers a line.** It remembers only the line of a listener: a line read while
-  `clara.listener:*begun*` was a string.
+- **Only `read-text-line` remembers a line.** It remembers only the line of a REPL: a line read while
+  `clara.repl:*begun*` was a string.
 - **`clara.console:read-edited-line` knows nothing of the history.** It asks RECALL about a key that types
   no character. A line that RECALL gives takes the place of the current line through `becomes`. Each change
   to a line goes through `becomes` (see "The line cursor").
-- **A history test sets the lines first, and the section ends with none.** The reason: a listener line that
+- **A history test sets the lines first, and the section ends with none.** The reason: a REPL line that
   an earlier test typed is among the lines.
 - **To see that an arrow did nothing, type a character after it.** A row that shows what it showed says
   nothing about whether the key was read.
@@ -414,7 +455,7 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   lisp/input.lisp, which loads after lisp/console.lisp.
 - **Left, right, Home, End, Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-W, Alt-Left and Alt-Right work in each line that a
   window reads.** Ctrl-Left and Ctrl-Right move by a word there, as Alt-Left and Alt-Right do (issue #705).
-  Up and down, and Ctrl with them, work only in a listener line.
+  Up and down, and Ctrl with them, work only in a REPL line.
 - **The terminal side.** `echoed` is the line as the rows show it, and `cells` is where each of its
   characters was drawn, the last one first. `point` is the cell of the character after the cursor, or NIL at
   the end of the line.
@@ -493,6 +534,9 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   that Lisp never wrote is `+unknown+` and shows as a blank once it leaves, so the boot report is not kept.
 - **The first prompt keeps no history (issue #167).** The arrows up and down bring nothing back there yet.
   `line-recall` has no up or down branch, and no line is remembered. The serial port is unchanged.
+- **The console line editor at the first prompt gives Shift no meaning (issue #157).** `line-recall`
+  matches the plain arrow codes, so a `+shift+` code is dropped, as Page Up and the function keys are.
+  Shift with an arrow there does nothing. The window manager and Emma are where Shift highlights.
 - **Reset `*grid*`, `*kept*` and their counters in `start` and the test `new-machine` (issue #147).** The
   page frames were another machine's. `start` sets them NIL so `use-screen` gets fresh ones, and the ring
   empties for a machine that is new.
@@ -518,9 +562,19 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   and each other glyph under `with-clip`. The two ways must give the same pixels. The reason: a window draws
   at one time a row and at another time one cell of it.
 - **The terminal, Emma, Jaid and Parker keep `font`, `wide` and `high` in their structure.** They set them
-  when the window opens. They draw each string with `clara.draw:draw-cells` and that font.
-- **None of the four names `clara.font:+width+` or `clara.draw:draw-text` now.** New drawing code there asks
-  the structure for the cell size.
+  when the window opens, or `set-font` sets them again later (issue #176). The terminal and Emma draw each
+  string with `clara.draw:draw-cells` and that font. Jaid and Parker draw that way only for a font of one
+  width. For a font of many widths they draw with `clara.draw:draw-text` instead (issue #179).
+- **None of the four names `clara.font:+width+` now.** New drawing code there asks the structure for the
+  cell size.
+- **`set-font` changes an open window's font, keeping its columns and rows.** `clara.terminal:set-font`,
+  `clara.emma:set-font`, `clara.jaid:set-font` and `clara.parker:set-font` grow or shrink the cells to the
+  font and wish the window the size it needs, through `clara.windows:new-surface`. A font whose window has
+  no room on the screen is refused in words, and the window keeps its font (issue #176).
+- **Ctrl with `+`, `=` or `-` steps an open window's letters.** `key-typed` in each of the four calls
+  `step-font`, which goes by `clara.terminal::next-size`. `next-size` is the one step through the Settings
+  sizes, 9 to 24, that the four windows share. A window of the console's letters has no such sizes and does
+  not step (issue #176).
 - **`hide-cursor` in a terminal draws the cell again from the row text.** The reason: the bar lies over the
   foot of a letter that has one.
 - **The counts of columns and rows are in the structure too.** They change after a resize (see "Terminal
@@ -623,6 +677,10 @@ A listener sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   (`*setting-names*`, `*setting-rows*`, `*setting-notes*`).
 - **A new line under System moves the lines below it.** Change the down keys in tools/upgrade.txt and the
   row numbers in the host tests (`*setting-headings*`).
+- **A new Settings entry goes under its own heading, so the panel indices do not move (issue #617).**
+  `lisp/settings.lisp` loads after `lisp/system.lisp`, and `listed` groups lines by the heading's first
+  appearance. A line under a new heading lands after the core ones. Putting three new lines under "System"
+  once shifted indices 5 to 20 and broke 46 host checks. A new heading, "This machine", fixed it.
 - **The tests check the two lists against each other.** A check at the top of lisp/host/tests.lisp writes
   the 11 variables of `*settings*` out with the values that the system comes with.
 - **A host test that calls `new-desk` with applications gets a REPL thread.** Bind

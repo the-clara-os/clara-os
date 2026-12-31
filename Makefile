@@ -175,7 +175,7 @@ run-%: all
 
 # The Lisp files, loaded under SBCL on top of a machine that lisp/host/
 # makes up, and checked there: what the console sends, draws and reads,
-# and what the listener answers.
+# and what the REPL answers.
 host-test:
 	$(SBCL) --script lisp/host/tests.lisp
 
@@ -305,6 +305,10 @@ ansi: $(ANSI)/clara
 # after the minute and a half was over, with every answer as the session
 # has it (issue #213). With three minutes, the same boot was 173 s and
 # 175 s on such runners, and 103 s to 158 s on the others (issue #626).
+# With five minutes, it took 273 s at 0.0.482 on the slowest runner that
+# was seen, and x86_64-objects took 272 s there. So the first boot of
+# x86_64 and x86_64-objects have seven and a half minutes (TIMEOUT=450,
+# Julio's pick of 2026-12-31). The first boots of AArch64 keep five.
 # After every boot the host's own checker of FAT
 # volumes looks at the disk. Five of the boots that follow start from a
 # 300 MiB disk. tools/mkdisk.py makes it of a first session's disk, with
@@ -439,7 +443,7 @@ ansi: $(ANSI)/clara
 # like the other long sessions: a form that is typed is a tenth of a
 # second there, and there are six hundred of them.) Then the heap when it
 # is full: a machine of 128 MiB (MEM=) in that same world is typed
-# tools/memory.txt. It fills the heap for a handler, for the listener and
+# tools/memory.txt. It fills the heap for a handler, for the REPL and
 # for the debugger, prints seven million digits, and takes an image of the
 # heap. After each the heap has to be as short as it was before, and the
 # image wants its page frames side by side, which they were not on x86_64
@@ -475,9 +479,11 @@ ansi: $(ANSI)/clara
 # session (tools/stress-evaluator.txt). "compiled code" is
 # aarch64-stress-code: the texts in compiled code and in code for the
 # processor, and tools/stress.txt. Each half is a part of its own, with a
-# job of its own on CI, and each is given thirty-five minutes, which with
+# job of its own on CI, and each is given fifty minutes, which with
 # the first boot's five and the job's other steps is less than the
-# forty-five minutes of its job. The kernel that checks itself is given
+# sixty minutes of its job. With thirty-five minutes, the half for the
+# evaluator ran out of its time at 0.0.482 on a slow runner, at the last
+# form of its session (Julio's pick of 2026-12-31). The kernel that checks itself is given
 # 1,400 s three times over (PATIENCE), seventy minutes, which with the first
 # boot's fifteen is less than the ninety minutes of its job (issue #506).
 # There the half for compiled code is the long one: 2,289 s on the runner
@@ -531,7 +537,7 @@ WITH_STICKS := SESSION=tools/usb.txt STICKS='$(STICK) $(STICK) $(STICK)'
 BEHIND_A_HUB := -device usb-hub,bus=usb-bus.0,port=1 -device usb-kbd,bus=usb-bus.0,port=1.1 -device usb-storage,bus=usb-bus.0,port=1.2,drive=stick1 -device usb-storage,bus=usb-bus.0,port=2,drive=stick2
 RESUME := SESSION=tools/resumed.txt EXPECT='^lisp: the heap is an image;;^type: 13 files of outlines came with the system;;^lisp: and with it [0-9]* KiB of code for the processor;;^lisp:   of the functions .* and 0 are walked;;^lisp:   the processor runs [1-9][0-9]* of the compiled ones itself, .* and the machine 3[^0-9]*$$'
 define FIRST_X86_64
-	TIMEOUT=300 tools/boottest.sh x86_64
+	TIMEOUT=450 tools/boottest.sh x86_64
 endef
 define FIRST_AARCH64
 	TIMEOUT=300 MKDISK="--fat 16 --table mbr --size 48" tools/boottest.sh aarch64 -machine gic-version=3
@@ -550,7 +556,7 @@ define AFTER_X86_64
 	python3 -I tools/mkdisk.py $(BUILD)/system-other/esp $(BUILD)/other.img
 	NAME=x86_64-upgrade DISK=$(BUILD)/grown-x86_64.img SESSION=tools/upgrade.txt TIMEOUT=300 $(UPGRADED) \
 		tools/boottest.sh x86_64 $(call SECOND,other)
-	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=300 \
+	NAME=x86_64-objects DISK=$(BUILD)/boot-x86_64.img SESSION=tools/objects.txt TIMEOUT=450 \
 		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
 	NAME=x86_64-memory DISK=$(BUILD)/boot-x86_64.img MEM=128M SESSION=tools/memory.txt TIMEOUT=300 \
 		EXPECT='^lisp: the heap is an image' tools/boottest.sh x86_64
@@ -619,7 +625,7 @@ define AFTER_GIC2
 	NAME=aarch64-gic2-utm NO_HVF=1 DISK=$(BUILD)/grown-aarch64-gic2.img $(call AS_UTM,$(NEWEST)) \
 		tools/boottest.sh aarch64 -machine gic-version=2
 endef
-STRESSED := TIMEOUT=$(if $(SANITIZE),1400,2100) DISK=$(BUILD)/boot-aarch64.img SPOIL=1
+STRESSED := TIMEOUT=$(if $(SANITIZE),1400,3000) DISK=$(BUILD)/boot-aarch64.img SPOIL=1
 define STRESS
 	NAME=aarch64-stress SESSION=tools/stress-evaluator.txt STRESS='the evaluator' $(STRESSED) \
 		EXPECT='^lisp: clara.image is not resumed: it is not what was saved;;^lisp: a collection at every safe point: boot.lisp once more in [0-9]\{4,\}, [0-9]* texts once more in [0-9]\{5,\}' \

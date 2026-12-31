@@ -302,6 +302,15 @@ DEFSTRUCT, FORMAT directives for floats, Pathnames, and MAP under the sequence h
 - **A DEFSTRUCT constructor binds a slot under the slot's own name.** Only a name that CLARA:VARIABLE-KIND
   calls constant or special gets a new symbol. One for each slot cost the GC stress boot 2,260 collections
   for lisp/boot.lisp alone (#421).
+- **A typed slot is checked at the constructor and the writer, not the reader (issue #420).** A slot with a
+  `:type` other than T signals a TYPE-ERROR for a wrong value, once lisp/clos.lisp has loaded TYPEP. A
+  structure that the system defines before then holds no check, or the build does not come up. An untyped
+  slot costs nothing.
+- **A BOA constructor leaves an `&aux` slot with no value form unset (issue #420).** A bare `&aux` variable
+  with no `(name form)` is not set, not defaulted and not type-checked by the constructor (`%aux-unset`,
+  lisp/boot.lisp). An `&optional` or `&key` slot with no value still takes the slot's default, which is
+  checked, and the slot writer always checks. `tools/resumed.txt` shows `make-boa-aux`. A kernel-only check:
+  DEFSTRUCT under SBCL is SBCL's own.
 
 ## FORMAT directives for floats
 

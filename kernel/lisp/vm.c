@@ -1037,6 +1037,17 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
             return block + NATIVE_LEAVE; /* the code gives the stack back itself, and says NIL */
         g_call = (lisp *)(uintptr_t)*link;
         g_sp = base;
+        /* The frame of a step out has returned (issue #755): the debugger has it again, in the caller, and
+         * shows the values that the frame returned, which are in lisp_values here. Only this frame comes
+         * back, so a plain return costs no more than the test of g_step_mode, which a thread that does not
+         * step out never passes. The step is cleared, so the safe point in the caller does not stop again. A
+         * frame of processor code does not reach this return, so OUT shows no values for one (under "Left").
+         * An exit (g_unwind.to) is no return of the frame's values, and does not come here. */
+        if (!g_unwind.to && g_step_mode == 3 && (lisp)(uintptr_t)locals == g_step_frame && !g_cleaning) {
+            g_step_mode = 0;
+            if (lisp_step_out() == 0)
+                return LISP_NIL; /* a restart led to an exit, which is under way */
+        }
         return value;
     }
 }
@@ -1367,7 +1378,7 @@ static int step_inside(lisp frame)
  * which the substrate calls for a step and for Ctrl-C. A step must not stop
  * in these while they return from the debugger by their CONTINUE, or it
  * would step the resume itself and never reach the computation (issue #740).
- * CLARA:BACKTRACE leaves the same functions out (`calls`, lisp/listener.lisp). */
+ * CLARA:BACKTRACE leaves the same functions out (`calls`, lisp/repl.lisp). */
 static int step_resuming(void)
 {
     lisp fn = g_call ? g_call[-1] : LISP_NIL, sym;

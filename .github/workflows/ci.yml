@@ -65,7 +65,7 @@ jobs:
   host:
     runs-on: ubuntu-latest
     # The forty-five minutes that the one job had while everything ran in
-    # it (issue #93). Every job here has them: this one is over in five.
+    # it (issue #93). The boots have sixty: this one is over in five.
     timeout-minutes: 45
 
     steps:
@@ -107,13 +107,15 @@ jobs:
     runs-on: ubuntu-latest
     # One run in three is on a runner that is a third slower than the
     # others, and there the one job that had all of this did not fit in
-    # the thirty minutes that it had (issue #93). Each part has the
-    # forty-five that the job was given then. The times that the boots of
-    # a part are given add up to forty minutes at most: the twelve boots
-    # of AArch64 have thirty-seven, and each half of the boot that collects
-    # at every safe point has forty with the session before it. So a part
-    # in which every boot keeps to its time is over before that.
-    timeout-minutes: 45
+    # the thirty minutes that it had (issue #93). Each part had the
+    # forty-five that the job was given then, and has sixty since each half
+    # of the boot that collects at every safe point is given fifty minutes
+    # (Julio's pick of 2026-12-31). The times that the boots of a part are
+    # given add up to fifty-five minutes at most: the twelve boots of
+    # AArch64 have thirty-seven, and each half of the boot that collects
+    # at every safe point has fifty-five with the session before it. So a
+    # part in which every boot keeps to its time is over before that.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout

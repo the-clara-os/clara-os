@@ -56,7 +56,7 @@
 (defpackage "CLARA.TYPE"
   (:use "COMMON-LISP")
   (:export "START" "FONT" "FONT-P" "FONT-NAME" "FONT-SIZE" "FONT-HEIGHT" "FONT-ASCENT" "FONT-DESCENT"
-           "FONT-BOLD-P" "FONT-ITALIC-P" "FONT-UNDERLINE-P" "FONT-STRIKE-P"
+           "FONT-BOLD-P" "FONT-ITALIC-P" "FONT-UNDERLINE-P" "FONT-STRIKE-P" "ONE-WIDTH-P"
            "FAMILIES" "DEFINE-FAMILY" "FORGET"))
 (in-package "CLARA.TYPE")
 
@@ -128,7 +128,8 @@
   others    ; and of the others: (code . glyph)
   joined    ; the glyphs that stand for several characters, by their numbers in the file: (number . glyph)
   emoji     ; the font that the emoji of a text in this one are drawn in, or :NONE, once that was asked for
-  wide)     ; how wide a cell of the font is, once that was asked for: CELL-WIDTH
+  wide      ; how wide a cell of the font is, once that was asked for: CELL-WIDTH
+  even)     ; :YES or :NO, once that was asked for, whether every printable glyph moves on by a cell: ONE-WIDTH-P
 
 ;; What a character looks like in a font.
 (defstruct glyph
@@ -530,9 +531,50 @@
 ;; that stands for all of it, and the first that fits is the one, which a
 ;; font writes with the longest first. A list that cannot be read joins
 ;; nothing, and is no error: the characters are still drawn, each by itself.
+;; A row that joins nothing is tried once more with U+FE0F put after each
+;; emoji that is a letter until it is told, the one spelling that the font
+;; has of many a sequence (JOINED-TOLD, issue #257).
 (defun joined (face string start)
-  (handler-case (joined-in face string start)
+  (handler-case
+      (or (joined-in face string start)
+          (joined-told face string start))
     (error () nil)))
+
+;; What JOINED-IN finds for the characters of STRING from START when each
+;; emoji among them that is a letter until it is told has a U+FE0F put after
+;; it, and how many of the characters as they were that glyph covers:
+;; (glyph . count), or NIL. A white flag, a joiner and a rainbow are the
+;; rainbow flag only with a U+FE0F after the flag, which the font's one
+;; spelling of the sequence has (issue #257). No more of STRING than a glyph
+;; can join is spelt out, and the count leaves out each U+FE0F that was put
+;; in.
+(defun joined-told (face string start)
+  (let ((length (length string))
+        (end (min (length string) (+ start +joined+)))
+        (chars nil) (origin nil) (any nil))
+    (do ((i start (+ i 1)))
+        ((>= i end))
+      (let ((character (char string i))
+            (next (and (< (+ i 1) length) (char-code (char string (+ i 1))))))
+        (setq chars (cons character chars)
+              origin (cons t origin))
+        ;; A character that already has a selector of its own, U+FE0E for a
+        ;; letter or U+FE0F for the picture, keeps it: the row said so.
+        (when (and (clara.draw::text-default-p character)
+                   (not (and next (<= #xFE0E next #xFE0F))))
+          (setq any t
+                chars (cons (code-char #xFE0F) chars)
+                origin (cons nil origin)))))
+    (when any
+      (let* ((spelt (coerce (nreverse chars) 'string))
+             (flags (coerce (nreverse origin) 'vector))
+             (found (joined-in face spelt 0)))
+        (when found
+          (let ((count 0))
+            (dotimes (j (cdr found))
+              (when (svref flags j)
+                (setq count (+ count 1))))
+            (cons (car found) count)))))))
 
 (defun joined-in (face string start)
   (let ((joins (face-joins face)) (end (length string)))
@@ -1397,6 +1439,26 @@
         ;; The glyphs may all have been let go of on the way, and what was kept with them.
         (setf (kept-wide (live font)) wide)
         wide)))
+
+;; Whether FONT is of one width: every one of its printable characters, from
+;; the space to the tilde, moves on by the width of a cell, as Mono does, so
+;; that it fits a grid of cells. False for a font whose letters differ in
+;; width, such as Sans or Serif, where an i is narrower than a W, which comes
+;; out spaced in a grid of cells (issue #179). The console's letters (NIL)
+;; are of one width. A list that writes a row as a line of text for a font of
+;; many widths asks this.
+(defun one-width-p (font)
+  (if (null font)
+      t
+      (let ((even (kept-even (live font))))
+        (unless even
+          (let ((wide (cell-width font)))
+            (setq even (do ((code 32 (1+ code)))
+                           ((> code 126) :yes)
+                         (unless (= (glyph-advance (glyph font code)) wide)
+                           (return :no))))
+            (setf (kept-even (live font)) even)))
+        (eq even :yes))))
 
 ;; STRING in FONT, a character to the cell, the upper left corner of the
 ;; first cell at X and Y, in COLOR. With BACKGROUND the cells are filled with

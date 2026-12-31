@@ -221,17 +221,20 @@ section "The world and the system" of `DESIGN.md` has the decisions.
   `clara.system::*settings*` as it loads, with the value that the system comes with. So a source that a user
   adds goes into /home/settings.lisp and across an upgrade, as `clara.system:*releases*` does, and `carry`
   and `arrive` need no change. Settings has a line for each source (issue #746, `docs/rules/windows.md`).
-- **An install notes what it defines in COMMON-LISP-USER, on the disk beside the package (issue #114).**
-  `bring` takes `:verify`, true only from `settle-in`. Under it, `bound-now` and `defined-outside` find each
-  function, macro or variable that a symbol of COMMON-LISP-USER's own did not have before; `settle-in`
-  writes them to `/packages/<name>/defined` with `write-defined`. A removal reads that file
-  (`take-back-disk-definitions`) and makes each name unbound, so the record outlasts the install's world: a
-  removal after a start that reloaded the package still takes the definitions back. Only the install looks
-  for new definitions, not each start's load: `with-package-iterator` over COMMON-LISP-USER's own present
-  symbols, not every package of the world, because a scan of them all on each of a start's loads cost the
-  host tests about a quarter of their time (that package grows over a run). `unload` prefers the world's own
-  record (`take-back-definitions`, by the function object, so a replaced definition stays) when this world
-  made it, and the disk file otherwise. A definition qualified into another package is not tracked.
+- **An install notes what it defines outside its own packages, on the disk beside the package (issue #114,
+  issue #754).** `bring` takes `:verify`, true only from `settle-in`. Under it, `bound-now` and
+  `defined-outside` walk every package of the world. They find each function, macro or variable that one of
+  its own symbols did not have before. `settle-in` writes them to `/packages/<name>/defined` with
+  `write-defined`, naming each symbol's package. A removal reads that file (`take-back-disk-definitions`)
+  and makes each name unbound, so the record outlasts the install's world. A removal after a start that
+  reloaded the package still takes the definitions back. A package that the install itself made is left out
+  of the look, since it goes with the package whole. Only the install looks for new definitions, not each
+  start's load. A scan of every package on each of a start's loads cost the host tests about a quarter of
+  their time (issue #114). That is because COMMON-LISP-USER grows over a run. Over 39 packages, the
+  install's own look costs about 10 ms at a kernel, far under its 1 s budget (issue #754). `unload` prefers
+  the world's own record (`take-back-definitions`) when this world made it, and the disk file otherwise. The
+  world's record removes by the function object, so a replaced definition stays. A definition with a package
+  prefix, or after `in-package`, is tracked too, in a package that was there before the install.
 - **An install reads each application's file to its end; a start does not (issue #115).** The same `:verify`
   of `bring`: `read-whole` reads the file with the standard reader in COMMON-LISP-USER and evaluates nothing,
   so a file that cannot be read refuses the package at the install, not only at the pick.

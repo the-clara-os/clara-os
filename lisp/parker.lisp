@@ -59,7 +59,7 @@
 
 (defpackage "CLARA.PARKER"
   (:use "COMMON-LISP")
-  (:export "*SOURCES*" "AVAILABLE" "INSTALLED" "INSTALL" "UNINSTALL" "UPDATE" "LOAD-INSTALLED" "PARKER"))
+  (:export "*SOURCES*" "AVAILABLE" "INSTALLED" "INSTALL" "UNINSTALL" "UPDATE" "LOAD-INSTALLED" "PARKER" "SET-FONT"))
 (in-package "CLARA.PARKER")
 
 (defvar *lock* (clara:make-lock "parker")) ; one thing is done about the packages at a time
@@ -430,14 +430,15 @@
         clara:*module-provider-functions*
         (remove-if (lambda (provider) (member provider providers)) clara:*module-provider-functions*)))
 
-;; The symbols that COMMON-LISP-USER has of its own which have a function,
-;; and the ones which have a value, each in a table of its own: what that
-;; package has before the files of a package load (issue #114). A package's
-;; files load with COMMON-LISP-USER as *PACKAGE*, so what they define
-;; outside their own packages goes there. Only the symbols that the package
-;; has of its own are looked at, not the ones it borrows from another, and
-;; not the symbols of every package of the world: that keeps the look cheap
-;; on each of the many loads that a start and the tests do.
+;; The symbols that a package has of its own which have a function, and the
+;; ones which have a value: what is bound before the files of a package
+;; load, over every package of the world (issue #754). A package's files
+;; load with COMMON-LISP-USER as *PACKAGE*, so what they define with no
+;; prefix goes there; a file can also define a name with a prefix, or after
+;; IN-PACKAGE, in another package that was there before the install. Only
+;; the symbols that a package has of its own are looked at, not the ones it
+;; borrows from another. The whole-world look is done only at the install,
+;; not on each of a start's loads, so it stays cheap (issue #114).
 (defmacro do-own-symbols ((symbol package) &body body)
   (let ((more (gensym)) (found (gensym)) (home (gensym)) (pkg (gensym)))
     `(let ((,pkg ,package))
@@ -452,25 +453,30 @@
 
 (defun bound-now ()
   (let ((functions (make-hash-table :test #'eq)) (values (make-hash-table :test #'eq)))
-    (do-own-symbols (symbol (find-package "COMMON-LISP-USER"))
-      (when (fboundp symbol) (setf (gethash symbol functions) t))
-      (when (boundp symbol) (setf (gethash symbol values) t)))
+    (dolist (package (list-all-packages))
+      (do-own-symbols (symbol package)
+        (when (fboundp symbol) (setf (gethash symbol functions) t))
+        (when (boundp symbol) (setf (gethash symbol values) t))))
     (cons functions values)))
 
-;; What the load of a package defined in COMMON-LISP-USER: a function or a
-;; macro, or a variable, that a symbol homed there did not have before BOUND
-;; said so. Each as (symbol :function function) or (symbol :variable value),
-;; so that UNLOAD can take it back, unless something has replaced it since.
-;; This is for what a file defines outside its own packages, which go with
-;; the package themselves (issue #114).
+;; What the load of a package defined outside its own packages: a function
+;; or a macro, or a variable, that a symbol homed in a package that was
+;; there before the install did not have before BOUND said so (issue #754).
+;; Each as (symbol :function function) or (symbol :variable value), so that
+;; UNLOAD can take it back, unless something has replaced it since. The
+;; packages that the load itself made are MADE, and are left out: they go
+;; with the package whole, not a name at a time. This covers a name defined
+;; with a package prefix or after IN-PACKAGE, not in COMMON-LISP-USER alone
+;; (issue #114).
 (defun defined-outside (bound made)
-  (declare (ignore made))
   (let ((functions (car bound)) (values (cdr bound)) (found nil))
-    (do-own-symbols (symbol (find-package "COMMON-LISP-USER"))
-      (when (and (fboundp symbol) (not (gethash symbol functions)))
-        (setq found (cons (list symbol :function (symbol-function symbol)) found)))
-      (when (and (boundp symbol) (not (keywordp symbol)) (not (gethash symbol values)))
-        (setq found (cons (list symbol :variable (symbol-value symbol)) found))))
+    (dolist (package (list-all-packages))
+      (unless (member package made)
+        (do-own-symbols (symbol package)
+          (when (and (fboundp symbol) (not (gethash symbol functions)))
+            (setq found (cons (list symbol :function (symbol-function symbol)) found)))
+          (when (and (boundp symbol) (not (keywordp symbol)) (not (gethash symbol values)))
+            (setq found (cons (list symbol :variable (symbol-value symbol)) found))))))
     found))
 
 ;; The functions, macros and variables that a package made outside its own
@@ -486,16 +492,20 @@
         (:variable (when (and (boundp symbol) (eql (symbol-value symbol) object))
                      (ignore-errors (makunbound symbol))))))))
 
-;; What an install noted of COMMON-LISP-USER goes onto the disk beside the
-;; package, a line for each: its kind and the symbol's name. So a removal
-;; takes it back even when the world of the install is long gone, after a
-;; start that loaded the package made no record of it (issue #114).
+;; What an install noted goes onto the disk beside the package, a line for
+;; each: its kind, the name of the symbol's package and the symbol's name.
+;; So a removal takes it back even when the world of the install is long
+;; gone, after a start that loaded the package made no record of it (issue
+;; #114). A line from before issue #754 named the symbol with no package,
+;; and meant COMMON-LISP-USER; TAKE-BACK-DISK-DEFINITIONS reads either.
 (defun definitions-text (definitions)
   (with-output-to-string (out)
     (dolist (one definitions)
       (destructuring-bind (symbol kind object) one
         (declare (ignore object))
-        (write-line (concatenate 'string (string-downcase (symbol-name kind)) " " (symbol-name symbol)) out)))))
+        (write-line (concatenate 'string (string-downcase (symbol-name kind)) " "
+                                 (package-name (symbol-package symbol)) " " (symbol-name symbol))
+                    out)))))
 
 (defun write-defined (name definitions)
   (when definitions
@@ -503,22 +513,30 @@
       (clara.system::write-text (concatenate 'string "/packages/" name "/defined") (definitions-text definitions)))))
 
 ;; What the file "defined" of a package names is taken back by name: each
-;; symbol of COMMON-LISP-USER that it names loses its function or its value,
+;; symbol of the package that a line names loses its function or its value,
 ;; unless it is gone already. This is the record that a start cannot keep in
 ;; the world, read at the removal, not at any load (issue #114).
 (defun take-back-disk-definitions (name)
-  (let ((volume (clara.system:boot-volume)) (users (find-package "COMMON-LISP-USER")))
+  (let ((volume (clara.system:boot-volume)))
     (when volume
       (clara.system::on-volume (volume)
         (when (clara.system::there-p (concatenate 'string "/packages/" name "/") "defined")
           (dolist (line (clara.system::lines (clara.fat:file-text (concatenate 'string "/packages/" name "/defined"))))
-            (let ((fields (clara.system::words line 1)))
-              (when (= (length fields) 2)
-                (let ((symbol (find-symbol (second fields) users)))
+            (let ((fields (clara.system::words line 2)) (kind nil) (package nil) (symbol-name nil))
+              ;; three fields since issue #754, the kind, the package and the name; two from before, the
+              ;; kind and the name, which mean COMMON-LISP-USER (that way had only it, issue #114)
+              (cond ((and (= (length fields) 3) (find-package (second fields)))
+                     (setq kind (first fields) package (find-package (second fields)) symbol-name (third fields)))
+                    (t
+                     (let ((old (clara.system::words line 1)))
+                       (when (= (length old) 2)
+                         (setq kind (first old) package (find-package "COMMON-LISP-USER") symbol-name (second old))))))
+              (when (and package symbol-name)
+                (let ((symbol (find-symbol symbol-name package)))
                   (when symbol
-                    (cond ((string= (first fields) "function")
+                    (cond ((string= kind "function")
                            (when (fboundp symbol) (ignore-errors (fmakunbound symbol))))
-                          ((string= (first fields) "variable")
+                          ((string= kind "variable")
                            (when (and (boundp symbol) (not (keywordp symbol))) (ignore-errors (makunbound symbol)))))))))))))))
 
 ;; A file of a package is read to its end, and nothing in it is evaluated:
@@ -1019,15 +1037,21 @@
 
 (defvar *blank* "        ")
 
-;; STRING, cut or made longer with spaces: WIDTH characters exactly.
+;; STRING in cells, cut or made longer with spaces: WIDTH cells exactly. An
+;; emoji is its two cells, and a cut falls between two characters, so a cut
+;; that would split an emoji drops it whole and a space stands there (#250).
 (defun fit (string width)
   (loop
     (when (>= (length *blank*) width)
       (return))
     (setq *blank* (concatenate 'string *blank* *blank*)))
-  (if (>= (length string) width)
-      (subseq string 0 width)
-      (concatenate 'string string (subseq *blank* 0 (- width (length string))))))
+  (let ((cells (clara.draw:in-cells string)))
+    (cond ((< (length cells) width)
+           (concatenate 'string cells (subseq *blank* 0 (- width (length cells)))))
+          ((and (> width 0) (< width (length cells)) (char= (char cells width) clara.draw:+taken+))
+           (concatenate 'string (subseq cells 0 (1- width)) (subseq *blank* 0 1)))
+          (t
+           (subseq cells 0 width)))))
 
 ;; What the window lists: every package that is installed or that a source
 ;; has, once.
@@ -1083,18 +1107,32 @@
                  (concatenate 'string count keys)
                  count)))))
 
+;; STRING as one row of the list, its upper left corner at 0 and Y: in cells
+;; for a font of one width (DRAW-CELLS), and as a line of text for a font of
+;; many widths, so the words of a font like Sans do not come out spaced
+;; (issue #179). COLOR is the ink and GROUND the paper of the whole row,
+;; which is filled first. The four columns of the list drift in a font of
+;; many widths; a place for each is still to come (see the report).
+(defun draw-row (view y string color ground)
+  (let ((font (view-font view)) (surface (view-surface view)))
+    (if (clara.type:one-width-p font)
+        (clara.draw:draw-cells surface 0 y string color ground font)
+        (progn
+          (clara.draw:fill-rectangle surface 0 y (* (view-columns view) (view-wide view)) (view-high view) ground)
+          (clara.draw:draw-text surface 0 y (clara.draw:from-cells string) color nil font)))))
+
 ;; The window shows the list again, around the package that is picked,
 ;; between its two rows: each row that is not what was drawn there is
 ;; drawn, and then shown.
 (defun render (view)
-  (let ((rows (view-rows view)) (columns (view-columns view)) (surface (view-surface view))
+  (let ((rows (view-rows view)) (columns (view-columns view))
         (shown (view-shown view)) (ink (view-ink view)) (paper (view-paper view))
-        (picked (view-picked view)) (font (view-font view)))
+        (picked (view-picked view)))
     (cond ((< picked (view-top view)) (setf (view-top view) picked))
           ((>= picked (+ (view-top view) rows)) (setf (view-top view) (- picked rows -1))))
     (let ((text (fit (heading) columns)))
       (unless (equal (svref shown 0) text)
-        (clara.draw:draw-cells surface 0 0 text ink paper font)
+        (draw-row view 0 text ink paper)
         (setf (svref shown 0) text)))
     (let ((lines (nthcdr (view-top view) (view-lines view))))
       (dotimes (r rows)
@@ -1102,13 +1140,13 @@
                          (and lines (= (+ (view-top view) r) picked)))))
           (unless (equal (svref shown (1+ r)) row)
             (if (cdr row)
-                (clara.draw:draw-cells surface 0 (* (1+ r) (view-high view)) (car row) paper ink font)
-                (clara.draw:draw-cells surface 0 (* (1+ r) (view-high view)) (car row) ink paper font))
+                (draw-row view (* (1+ r) (view-high view)) (car row) paper ink)
+                (draw-row view (* (1+ r) (view-high view)) (car row) ink paper))
             (setf (svref shown (1+ r)) row))
           (setq lines (cdr lines)))))
     (let ((text (fit (concatenate 'string " " (status view)) columns)))
       (unless (equal (svref shown (1+ rows)) text)
-        (clara.draw:draw-cells surface 0 (* (1+ rows) (view-high view)) text paper ink font)
+        (draw-row view (* (1+ rows) (view-high view)) text paper ink)
         (setf (svref shown (1+ rows)) text)))
     (clara.windows:show (view-window view))))
 
@@ -1199,6 +1237,12 @@
                      (view-message view) (concatenate 'string "copied " name)))))
           ((= code 18)                  ; Ctrl-R
            (ask-sources view))
+          ;; Ctrl with + (or Ctrl with =) gives the window the next larger
+          ;; letters, and Ctrl with - the next smaller (issue #176).
+          ((or (= code (+ clara.input:+control+ 43)) (= code (+ clara.input:+control+ 61)))
+           (step-font view t))
+          ((= code (+ clara.input:+control+ 45))
+           (step-font view nil))
           ((= code 17)                  ; Ctrl-Q
            (setf (view-done view) t)))))
 
@@ -1234,9 +1278,56 @@
     (clara.draw:fill-rectangle surface 0 0 width (* (1+ rows) high) (view-paper view))
     (clara.draw:fill-rectangle surface 0 (* (1+ rows) high) width (- height (* (1+ rows) high)) (view-ink view))))
 
+;; The view takes the font FONT, keeping the columns and the rows that it
+;; has (issue #176): its cells are as large as the font asks, the window is
+;; wished the size that the font needs, and the list is drawn again in the
+;; font. When that size has no room on the screen the view keeps the font
+;; that it had, and says so in the status row. CLARA.WINDOWS:*TEXT-FONT*
+;; stays the font that the next window opens in. A program calls this; the
+;; keys Ctrl with + and Ctrl with - do it in the window. The window has two
+;; rows more than the list, one for the headings above and one for the
+;; status below. It returns the font when it took, or NIL when it did not.
+(defun set-font (view font)
+  (let* ((wide (clara.draw:cell-width font))
+         (high (clara.draw:cell-height font))
+         (columns (view-columns view)) (rows (view-rows view))
+         (width (max 24 (* columns wide))) (height (* (+ rows 2) high))
+         (screen (clara.draw:screen)))
+    (cond ((and screen (or (> width (clara.draw:surface-width screen))
+                           (> height (clara.draw:surface-height screen))))
+           (setf (view-message view)
+                 (format nil "the font stays: ~D by ~D cells in it would not fit the screen" columns rows))
+           nil)
+          (t
+           (let ((surface (clara.windows:new-surface (view-window view) width height)))
+             (setf (view-font view) font
+                   (view-wide view) wide
+                   (view-high view) high
+                   (view-surface view) surface
+                   (view-shown view) (make-array (+ rows 2) :initial-element nil))
+             (clara.draw:fill-rectangle surface 0 0 width (* (1+ rows) high) (view-paper view))
+             (clara.draw:fill-rectangle surface 0 (* (1+ rows) high) width (- height (* (1+ rows) high)) (view-ink view))
+             font)))))
+
+;; The view takes the next larger or the next smaller of the sizes that
+;; Settings offers for a window's letters (issue #176), keeping its family,
+;; its bold and italic, and its lines: LARGER tells which. A window of the
+;; console's letters has no such sizes and keeps them. The one step is
+;; CLARA.TERMINAL:NEXT-SIZE, which the four windows share.
+(defun step-font (view larger)
+  (let ((font (view-font view)))
+    (when font
+      (let ((next (clara.terminal::next-size (clara.type:font-size font) larger)))
+        (when next
+          (set-font view (clara.type:font (clara.type:font-name font) next
+                                          :bold (clara.type:font-bold-p font)
+                                          :italic (clara.type:font-italic-p font)
+                                          :underline (clara.type:font-underline-p font)
+                                          :strike (clara.type:font-strike-p font))))))))
+
 (defun happened (view event)
   (case (car event)
-    (:key (key view (clara.input:plain-arrow (cadr event)))) ; Ctrl with an arrow is the arrow here
+    (:key (key view (clara.input:plain-arrow (logandc2 (cadr event) clara.input:+shift+)))) ; Ctrl and Shift with an arrow are the arrow here (issues #705, #157)
     (:pointer (point view (caddr event) (cadddr event)))
     ;; The wheel of a mouse (Julio's issue #134): the line that is picked goes a line up for each step away from the
     ;; hand, as with the arrow. A question that waits for its answer keeps the list as it is.

@@ -4134,11 +4134,14 @@
 ;;;   front. The name is no type: TYPEP knows nothing of it.
 ;;;
 ;;; After a slot's default, :READ-ONLY T leaves out what writes the slot,
-;;; and :TYPE is read and not held.
+;;; and :TYPE names the type that the slot holds: the constructor and what
+;;; writes the slot refuse a value of another type, with a TYPE-ERROR, once
+;;; TYPEP is there (lisp/clos.lisp), so a structure defined before it holds
+;;; no type (issue #420). A slot with no :TYPE costs a structure nothing.
 ;;;
 ;;; A type keeps what it is made of on the property list of its name:
 ;;; (name slot...) under %STRUCTURE, which every structure of the type has
-;;; too, each slot as (name default read-only) under %SLOTS, and the type
+;;; too, each slot as (name default read-only type) under %SLOTS, and the type
 ;;; that it includes under %INCLUDES. A structure with a :TYPE keeps its
 ;;; layout under %TYPED instead: (representation element-type length names
 ;;; slots), each name as (index . name) and each slot as (name default
@@ -4152,6 +4155,37 @@
   (if (consp slot)
       (list (car slot) (cadr slot) (getf (cddr slot) :read-only))
       (list slot nil nil)))
+
+;; A slot of a structure that is no list and no vector, as
+;; (name default read-only type): %STRUCTURE-SLOT's three and the slot's
+;; :TYPE, or T when it names none (issue #420). The four go into one list
+;; at once: this runs for each slot as boot.lisp loads, and APPEND of a
+;; fresh three-list cost the GC stress boot collections it need not (issue
+;; #420, the texts' cost).
+(defun %structure-slot* (slot)
+  (if (consp slot)
+      (list (car slot) (cadr slot) (getf (cddr slot) :read-only) (getf (cddr slot) :type t))
+      (list slot nil nil t)))
+
+;; VALUE when it is of TYPE, and a TYPE-ERROR when it is not (issue #420):
+;; what a constructor of a structure and what writes a slot of one do for a
+;; slot that holds a type. TYPE is from lisp/clos.lisp, so this runs only
+;; after that file is loaded, where a structure with a typed slot is made.
+(defun %slot-of-type (value type)
+  (if (typep value type)
+      value
+      (error 'type-error :datum value :expected-type type)))
+
+;; The form that a constructor or a writer puts where a slot's value goes:
+;; the value as it is when the slot holds any type, and a value held to the
+;; slot's :TYPE when it holds one (issue #420). A structure defined before
+;; TYPEP is there (lisp/clos.lisp) holds no type, and the fourth of a slot
+;; of a structure with a :TYPE is an index, no type: neither is checked.
+(defun %slot-typed-value (value slot)
+  (let ((type (cadddr slot)))
+    (if (and type (not (eq type t)) (not (integerp type)) (fboundp 'typep))
+        `(%slot-of-type ,value ',type)
+        value)))
 
 ;; The variables that a list of arguments binds.
 (defun %bound-names (lambda-list)
@@ -4174,6 +4208,13 @@
                     (t item)))
             lambda-list)))
 
+;; The &aux variables of a constructor's argument list that have no value
+;; form: a bare symbol after &AUX, not (name form). A slot whose name is one
+;; is left not set by the constructor, and its default and its :TYPE are not
+;; used (issue #420).
+(defun %aux-unset (lambda-list)
+  (remove-if-not #'symbolp (cdr (member '&aux lambda-list))))
+
 ;; The function that a constructor is. MAKE takes a form for each slot, in
 ;; the slots' order, and gives the form that makes the structure. The
 ;; constructor with keywords never binds a slot's name that is a keyword,
@@ -4182,10 +4223,16 @@
 ;; reads the variable itself.
 (defun %constructor-form (constructor slots make)
   (if (cdr constructor)
-      (let ((bound (%bound-names (cadr constructor))))
+      (let ((bound (%bound-names (cadr constructor)))
+            (unset (%aux-unset (cadr constructor))))
         `(defun ,(car constructor) ,(%constructor-arguments (cadr constructor) slots)
            ,(funcall make (mapcar (lambda (slot)
-                                    (if (member (car slot) bound) (car slot) (cadr slot)))
+                                    ;; An &aux variable with no value leaves the slot not set,
+                                    ;; so no type is checked there (issue #420); any other value
+                                    ;; the constructor gives a typed slot is held to its :TYPE.
+                                    (if (member (car slot) unset)
+                                        (car slot)
+                                        (%slot-typed-value (if (member (car slot) bound) (car slot) (cadr slot)) slot)))
                                   slots))))
       (let ((keys nil) (values nil))
         (dolist (slot slots)
@@ -4197,7 +4244,7 @@
                 (setq keys (cons (list name (cadr slot)) keys)
                       values (cons name values)))))
         `(defun ,(car constructor) (&key ,@(reverse keys))
-           ,(funcall make (reverse values))))))
+           ,(funcall make (mapcar #'%slot-typed-value (reverse values) slots))))))
 
 ;; The constructors of a structure: the ones with keywords first.
 (defun %constructor-forms (constructors slots make)
@@ -4220,7 +4267,8 @@
                            (t `(aref object ,index))))
                   ,@(unless (caddr slot)
                       `((defun ,writer (object value)
-                          ,(cond ((null representation) `(%structure-set object ',name ,index value))
+                          ,(cond ((null representation)
+                                  `(%structure-set object ',name ,index ,(%slot-typed-value 'value slot)))
                                  ((eq representation 'list) `(setf (nth ,index object) value))
                                  (t `(setf (aref object ,index) value))))
                         (defsetf ,reader ,writer))))))
@@ -4353,7 +4401,7 @@
                                    (list 'name include))))
          (setq inherited (mapcar (lambda (slot) (or (assoc (car slot) overrides) slot))
                                  (get include '%slots))))
-       (let* ((slots (append inherited (mapcar #'%structure-slot slots)))
+       (let* ((slots (append inherited (mapcar #'%structure-slot* slots)))
               (type (cons name (mapcar #'car slots))))
          `(progn
             (%put ',name '%structure ',type) ; for whoever asks what the name is the type of (lisp/clos.lisp)
@@ -4433,7 +4481,10 @@
 
 ;; What a condition of a type with these slots says. A function is given
 ;; a condition that says nothing yet, and what it writes is what the one
-;; that is made says.
+;; that is made says. This is the old way, for a type without a report
+;; function of a program's: SIMPLE-CONDITION's %SAID, which FORMAT does,
+;; and a report that is a string. A report function runs when the
+;; condition is written, not here (%CONDITION-TEXT, issue #302).
 (defun %said (type values)
   (let ((report (%report type)))
     (cond ((null report) nil)
@@ -4447,6 +4498,25 @@
                                (with-output-to-string (stream)
                                  (funcall report condition stream)))
                  (error () nil)))))))
+
+;; What a condition says when it is written, which the printer asks for
+;; (kernel/lisp/print.c, %CONDITION-TEXT, issue #302): the report of its
+;; type, run now and given the condition itself, not a stand-in made when
+;; the condition was. A report that is a string or SIMPLE-CONDITION's
+;; %SAID (FORMAT of the control string) says the same whenever it runs. A
+;; report function that signals signals from here, so the write signals,
+;; where MAKE-CONDITION no longer does (SBCL is the measure, issue #302).
+(defun %condition-text (condition)
+  (let* ((type (%type-of condition)) (report (%report type)) (values (%condition-slots condition)))
+    (cond ((null report) nil)
+          ((stringp report) report)
+          ((eq report '%said)
+           (let ((control (getf values 'format-control)))
+             (if (or (stringp control) (functionp control))
+                 (%plainly (apply #'format nil control (getf values 'format-arguments))))))
+          (t (%plainly
+               (with-output-to-string (stream)
+                 (funcall report condition stream)))))))
 
 ;; What (:DEFAULT-INITARGS key form ...) says for a type of condition and
 ;; for the types above it, the type's own first: a list of (key function),
@@ -4541,7 +4611,18 @@
                  (setq values (append values (list (car slot) (cadr given)))))
                 ((caddr slot)
                  (setq values (append values (list (car slot) (funcall (caddr slot))))))))))
-    (%make-condition type (%said type values) values)))
+    ;; A report function runs when the condition is written, not here
+    ;; (issue #302): the condition is made saying nothing, and the printer
+    ;; asks Lisp for its text when it writes it (%CONDITION-TEXT,
+    ;; kernel/lisp/print.c). A report that is a string, or
+    ;; SIMPLE-CONDITION's %SAID that FORMAT does, has no side effect and
+    ;; says the same whenever it runs, so it is made now.
+    (let ((report (%report type)))
+      (%make-condition type
+                       (if (or (functionp report) (and report (symbolp report) (not (eq report '%said))))
+                           nil
+                           (%said type values))
+                       values))))
 
 (defun %slot (condition name)
   (let ((found (%supplied (%condition-slots condition) name)))
@@ -4692,7 +4773,13 @@
     (if (consp (cadr found))
         (rplaca (cdr found) (make-string-input-stream (car (cadr found)) (cdr (cadr found)))))
     (cadr found)))
-(define-condition end-of-file (stream-error) ())
+;; END-OF-FILE says what ended: the stream that has nothing more to read.
+;; The report runs when the condition is written (issue #302), so it names
+;; the stream that a reader filled, which STREAM-ERROR-STREAM gives (issue
+;; #393).
+(define-condition end-of-file (stream-error) ()
+  (:report (lambda (condition stream)
+             (format stream "~S has nothing more to read" (stream-error-stream condition)))))
 (define-condition parse-error (error) ())
 
 ;; *PRINT-READABLY* asked for a text that reads back as the same object,
@@ -4797,7 +4884,7 @@
 ;;; from or go to in the end (%INPUT, %OUTPUT).
 ;;;
 ;;; *TERMINAL-IO* is the terminal that a thread is at: the console, or the
-;;; window of a listener that is in one (lisp/terminal.lisp). *QUERY-IO*,
+;;; window of a REPL that is in one (lisp/terminal.lisp). *QUERY-IO*,
 ;;; *DEBUG-IO*, *ERROR-OUTPUT* and *TRACE-OUTPUT* are synonym streams of it.
 ;;; So a question is asked and answered at the terminal, the debugger speaks
 ;;; there, and a warning and what TIME says are written there, wherever
@@ -4937,12 +5024,17 @@
                 (%stream-p (cdr (%stream-of stream))))
            (%stream-column (cdr (%stream-of stream))))
           ((eq (%stream-kind stream) 'string-stream)
-           (let ((string (%stream-of stream))
-                 (column 0))
-             (if (stringp string)
-                 (let ((newline (position #\Newline string :from-end t)))
-                   (if newline (- (length string) newline 1) (length string)))
-                 (%stream-written stream))))
+           (let ((string (%stream-of stream)))
+             (cond ((stringp string)
+                    (let ((newline (position #\Newline string :from-end t)))
+                      (if newline (- (length string) newline 1) (length string))))
+                   ;; A stream that a move collapsed keeps (string . place):
+                   ;; its column is the characters of that string after the
+                   ;; last new line before the place (issue #546).
+                   ((consp string)
+                    (let ((newline (position #\Newline (car string) :from-end t :end (cdr string))))
+                      (if newline (- (cdr string) newline 1) (cdr string))))
+                   (t (%stream-written stream)))))
           (t (%stream-written stream)))))
 
 ;; START and END bound what is written of the string. (A string that is
@@ -5101,6 +5193,7 @@
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
+(defvar %bell nil)      ; the function that lisp/sound.lisp handed over, to call for attention before YES-OR-NO-P (issue #392)
 
 ;; T is *STANDARD-OUTPUT* here, which it is nowhere else, and NIL is no
 ;; stream at all: the string itself.
@@ -5189,6 +5282,25 @@
   (or (%bytes-p stream t) (%output stream))
   nil)
 
+;; What WRITE-STRING gives a stream of MAKE-STRING-OUTPUT-STREAM. Before
+;; FILE-POSITION moves it, the stream keeps the strings in its PARTS, the
+;; last first, and GET-OUTPUT-STREAM-STRING joins them. Once a move has
+;; collapsed those into one string behind a place (issue #546), its OF is
+;; the cons (string . place): the new characters go over that string from
+;; the place on, and past its end they lengthen it, as a file's stream
+;; writes over and then grows.
+(defun %string-stream-write (stream string)
+  (let ((moved (%stream-of stream)))
+    (if (consp moved)
+        (let ((flat (car moved)) (place (cdr moved)))
+          (dotimes (i (length string))
+            (if (< place (fill-pointer flat))
+                (setf (char flat place) (char string i))
+                (vector-push-extend (char string i) flat))
+            (setq place (1+ place)))
+          (rplacd moved place))
+        (setf (%stream-parts stream) (cons string (%stream-parts stream))))))
+
 ;; A stream that keeps what is written to it, for GET-OUTPUT-STREAM-STRING.
 ;; There is one kind of character, so :ELEMENT-TYPE changes nothing when
 ;; it names a type of characters. The element type NIL makes a stream for
@@ -5208,7 +5320,7 @@
                                (char string 0)))))
         (setf (%stream-write stream)
               (lambda (string)
-                (setf (%stream-parts stream) (cons string (%stream-parts stream))))))
+                (%string-stream-write stream string))))
     stream))
 
 ;; Whether a string stream writes to a string that holds nothing.
@@ -5217,12 +5329,18 @@
     (and (eq (%stream-kind stream) 'string-stream) (stringp string) (null (array-element-type string)))))
 
 (defun get-output-stream-string (stream)
-  (let ((parts (reverse (%stream-parts stream))))
-    (setf (%stream-parts stream) nil)
-    (setf (%stream-written stream) 0)
-    (if (%holds-nothing-p stream)
-        (make-string 0 :element-type nil)
-        (%join parts))))
+  (let ((moved (%stream-of stream)))
+    (if (consp moved)
+        ;; A stream that a move collapsed keeps its one string behind a
+        ;; place: give that string and begin the stream empty again.
+        (prog1 (subseq (car moved) 0 (fill-pointer (car moved)))
+          (setf (%stream-of stream) nil (%stream-parts stream) nil (%stream-written stream) 0))
+        (let ((parts (reverse (%stream-parts stream))))
+          (setf (%stream-parts stream) nil)
+          (setf (%stream-written stream) 0)
+          (if (%holds-nothing-p stream)
+              (make-string 0 :element-type nil)
+              (%join parts))))))
 
 ;; A stream whose characters go to the end of STRING, which has a fill
 ;; pointer. The stream keeps the string, for FILE-POSITION.
@@ -5402,7 +5520,9 @@
 ;; stream, or the value that was asked for in its place.
 (defun %at-end (stream eof-error-p eof-value)
   (if eof-error-p
-      (error (%make-condition 'end-of-file "nothing is left to read from the stream" (list 'stream stream)))
+      ;; It says nothing of its own: its report names the stream when it is
+      ;; written (issues #302 and #393).
+      (error (%make-condition 'end-of-file nil (list 'stream stream)))
       eof-value))
 
 (defun read-char (&optional stream (eof-error-p t) eof-value recursive-p)
@@ -5664,7 +5784,7 @@
 ;;; (dribble "file") begins a record: what the prompt reads and what is
 ;;; written there go into the file as well, behind what the file has.
 ;;; (dribble) ends the record. A prompt reads lines from *STANDARD-INPUT*
-;;; and writes to *STANDARD-OUTPUT* (lisp/listener.lisp), so the record is
+;;; and writes to *STANDARD-OUTPUT* (lisp/repl.lisp), so the record is
 ;;; two streams in the place of those two. One writes what it is given to
 ;;; the stream that was there and to the file. The other reads a line from
 ;;; the stream that was there and writes it to the file. A line that was
@@ -5677,7 +5797,9 @@
 ;;; the debugger and a warning.
 ;;;
 ;;; %DRIBBLES has, for every record that is open, the two streams, the
-;;; file, and the two streams that were there before.
+;;; file, and the three streams that were there before: *STANDARD-OUTPUT*,
+;;; *STANDARD-INPUT* and *ERROR-OUTPUT*. A stream of the record stands in
+;;; for *ERROR-OUTPUT* too (issue #619), so a warning goes into the file.
 (defvar %dribbles nil)
 
 (defun dribble (&optional pathname &key (if-exists :append))
@@ -5685,15 +5807,20 @@
     (when record
       (setq *standard-output* (nth 3 record)
             *standard-input* (nth 4 record)
+            *error-output* (nth 5 record)
             %dribbles (remove record %dribbles))
       (close (nth 2 record)))
     (when pathname
       (let* ((file (open pathname :direction :output :if-exists if-exists :if-does-not-exist :create))
              (output *standard-output*)
              (input *standard-input*)
+             (errors *error-output*)
              (both (make-%stream :write (lambda (string)
                                           (write-string string output)
                                           (write-string string file))))
+             (warnings (make-%stream :write (lambda (string)
+                                              (write-string string errors)
+                                              (write-string string file))))
              (typed (make-%stream :text ""
                                   :read (lambda ()
                                           (let ((line (read-line input nil)))
@@ -5702,9 +5829,10 @@
                                               (setf (%stream-fresh both) t)
                                               (setf (%stream-written both) 0))
                                             line)))))
-        (setq %dribbles (cons (list both typed file output input) %dribbles)
+        (setq %dribbles (cons (list both typed file output input errors warnings) %dribbles)
               *standard-output* both
-              *standard-input* typed)))
+              *standard-input* typed
+              *error-output* warnings)))
     (values)))
 
 ;;; What a stream says of itself
@@ -6146,7 +6274,9 @@
 (defun %read-string (string eof-error-p eof-value start end preserve how)
   (multiple-value-bind (form position passed) (%read-from-string string start end (not preserve) how)
     (cond (position (values form position passed))
-          (eof-error-p (error 'end-of-file))
+          ;; The stream that ended is one that reads the string from START:
+          ;; STREAM-ERROR-STREAM makes it when it is asked (issue #393).
+          (eof-error-p (error (%make-condition 'end-of-file nil (list 'stream (cons string (or start 0))))))
           (t (values eof-value (or end (length string)) nil)))))
 
 (defun read-from-string (string &optional (eof-error-p t) eof-value &key (start 0) end preserve-whitespace)
@@ -6179,11 +6309,15 @@
 
 ;; (y-or-n-p "Save ~A?" name) asks, and a line that begins with a y or with
 ;; an n answers. YES-OR-NO-P is for a question that one key should not
-;; answer, and wants the word.
+;; answer, and wants the word. It asks for attention first: a machine with
+;; a sound card beeps one time (%BELL, which lisp/sound.lisp hands over
+;; with CLARA:PROVIDE-BELL, and a machine without a card does not), where
+;; another system rings the terminal's bell (issue #392).
 (defun y-or-n-p (&optional control &rest arguments)
   (%ask "y" "n" nil control arguments))
 
 (defun yes-or-no-p (&optional control &rest arguments)
+  (when %bell (funcall %bell))
   (%ask "yes" "no" t control arguments))
 
 ;;; Pathnames
@@ -8144,14 +8278,40 @@
                      (setf (%stream-at stream) (+ start to))
                      t)
                    (- (%stream-at stream) start))))
-            (t
-             (let ((length (if (stringp of)
-                               (length of)
-                               (let ((count 0))
-                                 (dolist (part (%stream-parts stream) count)
-                                   (setq count (+ count (length part))))))))
+            ;; A stream that a move already collapsed: one string and a
+            ;; place, as a file's stream has (issue #546).
+            ((consp of)
+             (let ((length (fill-pointer (car of))))
+               (if set
+                   (let ((to (cond ((eq position :start) 0) ((eq position :end) length) (t position))))
+                     (when (> to length)
+                       (error "the place ~D is past the end of ~S, which has ~D characters" to stream length))
+                     (rplacd of to)
+                     t)
+                   (cdr of))))
+            ;; A string with a fill pointer (WITH-OUTPUT-TO-STRING writes to
+            ;; the end of it) or the element type NIL: it does not move, and
+            ;; any place but its end answers NIL (issue #546).
+            ((stringp of)
+             (let ((length (length of)))
                (if set
                    (eql length (cond ((eq position :start) 0) ((eq position :end) length) (t position)))
+                   length)))
+            ;; A stream of MAKE-STRING-OUTPUT-STREAM that was not moved yet:
+            ;; its parts, which a move collapses into one string behind a
+            ;; place (issue #546).
+            (t
+             (let ((length (let ((count 0))
+                             (dolist (part (%stream-parts stream) count)
+                               (setq count (+ count (length part)))))))
+               (if set
+                   (let ((to (cond ((eq position :start) 0) ((eq position :end) length) (t position))))
+                     (when (> to length)
+                       (error "the place ~D is past the end of ~S, which has ~D characters" to stream length))
+                     (let ((flat (make-array length :element-type 'character :adjustable t :fill-pointer length)))
+                       (replace flat (%join (reverse (%stream-parts stream))))
+                       (setf (%stream-of stream) (cons flat to) (%stream-parts stream) nil))
+                     t)
                    length)))))))
 
 ;; FILE-LENGTH says how long the file of a stream is: in bytes, or in
@@ -8347,7 +8507,7 @@
 ;; sets them to ends with the stream. With PRINT the values of each form
 ;; are written, behind a semicolon.
 ;;
-;; The collector has its turn after each form, as it has in the listener
+;; The collector has its turn after each form, as it has in the REPL
 ;; (issue #671, since 0.0.336). Without that turn, an object that a form
 ;; keeps lies behind the garbage of the forms before it, and the heap
 ;; stays that long. %LOAD-TEXT does the same for a file of a disk
@@ -8731,8 +8891,8 @@
 ;;; restarts of those names. So what can be done about a failure is said
 ;;; where it happens, and which of it is done is decided where somebody
 ;;; knows: WARN offers MUFFLE-WARNING, CERROR and ASSERT offer CONTINUE,
-;;; CHECK-TYPE offers STORE-VALUE (lisp/clos.lisp), and a listener offers
-;;; ABORT around every form (lisp/listener.lisp).
+;;; CHECK-TYPE offers STORE-VALUE (lisp/clos.lisp), and a REPL offers
+;;; ABORT around every form (lisp/repl.lisp).
 ;;;
 ;;; The substrate looks at two variables of this part (kernel/lisp/eval.c,
 ;;; which says what an item of the first is): %*HANDLERS*, what HANDLER-BIND
@@ -9157,13 +9317,13 @@
       :interactive %value-from-terminal
       new)))
 
-;; The debugger is Lisp that is loaded after this file (lisp/listener.lisp),
+;; The debugger is Lisp that is loaded after this file (lisp/repl.lisp),
 ;; and it says that it is there with CLARA:PROVIDE-DEBUGGER, which it gives
 ;; its function: that is called with the condition, lets somebody look at
 ;; what happened and choose a restart, and returns only when it is not for
 ;; this thread or nobody answers it. What stands in for a debugger then,
-;; and where there is none, is the restart ABORT that a listener offers
-;; around every form: the condition is said on the terminal, as a listener
+;; and where there is none, is the restart ABORT that a REPL offers
+;; around every form: the condition is said on the terminal, as a REPL
 ;; says an error, and the form is given up. Anywhere else the condition
 ;; goes to the top level of its thread as one that nothing handled.
 (defvar %debugger nil)
@@ -9961,11 +10121,11 @@
 
 ;;; The variables of a prompt
 ;;;
-;;; A listener sets these ten for every form you type (lisp/listener.lisp).
+;;; A REPL sets these ten for every form you type (lisp/repl.lisp).
 ;;; * is the value of the last form, ** of the one before it and *** of the
 ;;; one before that. / // and /// are the lists of all their values. + ++
 ;;; and +++ are the three forms themselves, and - is the form that is being
-;;; evaluated now. Each listener has its own, so two windows do not share.
+;;; evaluated now. Each REPL has its own, so two windows do not share.
 (defvar * nil)
 (defvar ** nil)
 (defvar *** nil)
@@ -9990,9 +10150,9 @@
 (in-package "CLARA")
 
 (export '(make-thread with-lock-held make-stream keyboard-interrupt provide-files save-image provide-compiler
-          volumes copy-file copy-directory provide-format provide-loop provide-entropy provide-debugger backtrace
+          volumes copy-file copy-directory provide-format provide-bell provide-loop provide-entropy provide-debugger backtrace
           *time-zone* read-as-written read-typed provide-pretty-printer with-standard-reader *module-provider-functions*
-          name-conflict resolve-conflict))
+          name-conflict resolve-conflict thread lock event))
 
 ;; The functions that REQUIRE asks for a module that nothing provided and
 ;; that has no file: each gets the name of the module as a string, and
@@ -10027,13 +10187,24 @@
 ;; shows where the step stopped and reads lines, inside a RESTART-CASE with
 ;; CONTINUE, so the thread steps on or goes on. OUT is true for a step out of
 ;; a call: the step stopped once the call returned, so the frame that is
-;; looked at is the one it returned to. T when the thread is to go on.
-(defun %stepped (out)
+;; looked at is the one it returned to. SHOWN is true when VALUES are the
+;; values that the call returned, which the machine has where the frame
+;; returned (lisp_step_out, issue #755); a frame of processor code returns
+;; with no such look, so there OUT stops in the caller and shows none. T when
+;; the thread is to go on.
+(defun %stepped (out values shown)
   (restart-case
       (cl::%give-up "step"
                     (cl::%condition 'simple-condition
-                                    (if out "the call returned, and the step stopped in the caller"
-                                        "the step stopped at the next safe point")))
+                                    (cond ((not out)
+                                           "the step stopped at the next safe point")
+                                          ((not shown)
+                                           "the call returned, and the step stopped in the caller")
+                                          ((null values)
+                                           "the call returned no values, and the step stopped in the caller")
+                                          (t
+                                           (format nil "the call returned ~{~S~^ ~}, and the step stopped in the caller"
+                                                   values)))))
     (continue ()
       :report "Go on from where the step stopped."
       t)))
@@ -10104,6 +10275,17 @@
     (funcall copy from to)
     to))
 
+;; How COPY-DIRECTORY makes a directory and takes an empty one away. Each
+;; is NIL, which means the file system's own call: (nth 9 cl::%files)
+;; makes a directory and says whether this call made it, and (nth 12
+;; cl::%files) takes an empty one away. A test at a kernel binds one to a
+;; function of its own, one that fails or one that makes a directory as
+;; another thread would, so that the cleanup of a copy that stops is tried
+;; at a real kernel, as the host copy is (issue #738). The host copy in
+;; lisp/host/clara.lisp has the two under the same names.
+(defvar *need-directory* nil)
+(defvar *remove-directory* nil)
+
 ;; A directory of the name TO that holds what the directory FROM holds,
 ;; with all that is in it, on the same volume or on another (issue #188).
 ;; The names of all that is in FROM are taken first, and then TO and the
@@ -10127,7 +10309,7 @@
          (directory-p (name)
            (char= (char name (1- (length name))) #\/)))
     (let* ((from (as-directory from)) (to (as-directory to)) (found (probe-file (cl::%plain-name from))) (names nil)
-           (made nil) (above-made nil) (need (nth 9 cl::%files)))
+           (made nil) (above-made nil) (need (or *need-directory* (nth 9 cl::%files))))
       (cond ((null found) (error "there is no directory ~A" from))
             ((pathname-name found) (error "~A is a file, and not a directory" (cl::%plain-name from)))
             ((probe-file (cl::%plain-name to)) (error "there is ~A already" (cl::%plain-name to))))
@@ -10173,7 +10355,7 @@
                     (progn (copy-file (cl::%string-append from name) there)
                            (setq made (cons (list :file there) made)))))))
         (serious-condition (condition)
-          (let ((remove (nth 12 cl::%files)))
+          (let ((remove (or *remove-directory* (nth 12 cl::%files))))
             (handler-case
                 (dolist (item made)
                   (let ((name (cl::%plain-name (cadr item))))
@@ -10214,6 +10396,13 @@
   (setq cl::%formatter function)
   nil)
 
+;; The sound driver says how to beep for attention (lisp/sound.lisp):
+;; FUNCTION is called before YES-OR-NO-P asks, for a machine with a sound
+;; card. Without it YES-OR-NO-P asks with no sound (issue #392).
+(defun provide-bell (&optional function)
+  (setq cl::%bell function)
+  nil)
+
 ;; The pretty printer says that it is there (lisp/pprint.lisp): WRITE
 ;; writes an object to a stream as *PRINT-PRETTY* asks, COLUMN says which
 ;; column one of the pretty printer's own streams is at, and TABLE is the
@@ -10231,7 +10420,7 @@
   (setq cl::%looper function)
   nil)
 
-;; The debugger says that it is there (lisp/listener.lisp): FUNCTION is
+;; The debugger says that it is there (lisp/repl.lisp): FUNCTION is
 ;; called with the condition by INVOKE-DEBUGGER, after the function in
 ;; *DEBUGGER-HOOK*, and by BREAK. Without a function a condition that gets
 ;; that far is given up again, as the comment on INVOKE-DEBUGGER says.
@@ -10244,7 +10433,7 @@
 ;; for its heap, in place of loading the files of lisp/ again
 ;; (kernel/lisp/image.c). What is defined comes back, and what the special
 ;; variables hold outside every binding; threads do not, nor what a driver
-;; knew of its device: the world begins again at the listener, with the
+;; knew of its device: the world begins again at the REPL, with the
 ;; drivers started afresh. NAME is where the kernel looks, and the file is
 ;; written on the volume that the machine was started from, wherever the
 ;; names of other files are looked up at the moment.
@@ -10310,7 +10499,7 @@
 
 ;; What a new thread runs of the function that it was given: NIL for the
 ;; function itself, or a function that makes what the thread runs of it.
-;; The debugger puts one here (lisp/listener.lisp, issue #454), which is
+;; The debugger puts one here (lisp/repl.lisp, issue #454), which is
 ;; asked in the thread that makes the new one.
 (defvar %thread-start nil)
 

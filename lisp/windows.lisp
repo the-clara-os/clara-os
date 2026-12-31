@@ -132,6 +132,7 @@
 (defconstant +edge+ 4)      ; so far outside the line of a frame the pointer still has hold of that edge,
 (defconstant +corner+ 12)   ; and so far from the corner along either edge it has hold of both
 (defconstant +least+ 24)    ; an inside that the pointer gives another size stays this high at the least
+(defconstant +size-step+ 32) ; Alt with + or - changes the size of the focused window by so many pixels (issue #744)
 (defconstant +events-limit+ 1024) ; what happens to a window and waits to be taken; what happens past that is dropped
 (defconstant +slack+ 3)     ; a pointer that is nearer than this to where its button went down has not been dragged yet
 
@@ -163,7 +164,7 @@
   '(("Development" "REPL" "Emma")   ; of them names is in the sub-menu of that category, the first that names it, and
     ("Internet" "Ares" "Violet")    ; not in the list itself. A category that has no application of the list has no
     ("Science" "Sara")              ; line. With NIL the list has every application, as it had before 0.0.319
-    ("System" "Jaid" "Settings" "Console" "Parker"))) ;   (Julio's issue #104)
+    ("System" "Jaid" "Settings" "Console" "Emoji" "Parker"))) ;   (Julio's issue #104)
 (defvar *drag* nil)         ; (window dx . dy): the window that the pointer has by its frame, and where it took hold
 (defvar *held* nil)         ; (window x y dragged carried): the window on whose inside the left button went down and is down
                             ;   still, where on the screen that was, whether the pointer has been further from there since,
@@ -193,6 +194,9 @@
                             ;   divided by that. With NIL there START makes no such thread, and the time is told by
                             ;   whoever calls TELL-TIME: the tests, whose screens nothing may draw on unasked
 (defvar *mute* nil)         ; the clock that failed and was said to have, so that it is said once and not every second
+(defvar *follow* (clara:make-event "follow")) ; woken when a window has the button and the pointer is held past its edge (issue #161)
+(defvar *follower* nil)     ; the thread that tells that window again every so often while that lasts, so it goes on by itself;
+                            ;   it waits on *FOLLOW* at rest, so it costs nothing then. With NIL for *BEAT* START makes none
 (defvar *font* (list "Sans" 13)) ; what the bar, the list and the titles are written in: a font of outlines, said as
                             ;   CLARA.TYPE:FONT is told, its name, its size and what else it takes, in a list; or such a
                             ;   font itself; or NIL for the console's letters. START reads it, and REDRAW again.
@@ -1338,6 +1342,28 @@
     (funcall tell))
   window)
 
+;; WINDOW, larger or smaller by a step: SIGN is above zero for larger and
+;; below for smaller (issue #744). It grows by +SIZE-STEP+ pixels in each
+;; direction, no further than leaves the window on the screen where it
+;; lies; it shrinks by as much, no smaller than the pointer may make it,
+;; which is 72 wide and +LEAST+ high. Its program is told, so a window of
+;; text takes the nearest whole columns and rows. NIL when the window keeps
+;; its size, or its program gives it no other; otherwise a function that
+;; tells the program, for when the lock is free. The lock is held.
+(defun size-step (window sign)
+  (when (and window (window-resize window))
+    (let* ((least-wide (+ +hold+ (* 3 +box+)))
+           (max-wide (- (clara.draw:surface-width *back*) (window-x window) 1))
+           (max-high (- (clara.draw:surface-height *back*) (window-y window) 1))
+           (width (if (plusp sign)
+                      (min (+ (window-width window) +size-step+) (max max-wide (window-width window)))
+                      (max (- (window-width window) +size-step+) least-wide)))
+           (height (if (plusp sign)
+                       (min (+ (window-height window) +size-step+) (max max-high (window-height window)))
+                       (max (- (window-height window) +size-step+) +least+))))
+      (when (or (/= width (window-width window)) (/= height (window-height window)))
+        (wish window (window-x window) (window-y window) width height nil)))))
+
 (defun focused-window ()
   (car (windows)))
 
@@ -1352,6 +1378,8 @@
 ;; key is the list's (MENU-KEY, issue #355). The arrow up with Alt held
 ;; maximizes the window that has the focus, and the arrow down gives it back
 ;; its size when it is maximized, and minimizes it otherwise (issue #365).
+;; A plus with Alt held makes the focused window larger by a step, and a
+;; minus makes it smaller (SIZE-STEP, issue #744).
 (defun key-typed (code)
   (let ((call nil) (theirs nil))
     (clara:with-lock-held (*lock*)
@@ -1384,6 +1412,10 @@
                       (setq call (zoom window)))
                      (t
                       (minimize window)))))
+            ((= code (+ clara.input:+alt+ 43))
+             (setq call (size-step (car *windows*) 1)))
+            ((= code (+ clara.input:+alt+ 45))
+             (setq call (size-step (car *windows*) -1)))
             (t
              (setq theirs t))))
     (when call
@@ -1403,7 +1435,10 @@
 ;; away. Any other key does nothing. What is to be done when the lock is
 ;; free comes back, as a function, or NIL. The lock is held.
 (defun menu-key (code)
-  (let* ((lines (menu-lines)) (members (and (stringp *menu*) *picked-sub* (sub-menu)))
+  ;; The launcher's list gives Shift no meaning: a key that moves the picked line
+  ;; works whether Shift is held or not (issue #157).
+  (let* ((code (logandc2 code clara.input:+shift+))
+         (lines (menu-lines)) (members (and (stringp *menu*) *picked-sub* (sub-menu)))
          (count (if members (length members) (length lines))) (call nil))
     (menu-damaged)
     (cond ((or (= code clara.input:+up+) (= code clara.input:+down+))
@@ -1756,6 +1791,10 @@
                    (multiple-value-bind (window part) (window-at x y)
                      (when (and window (eq part :inside))
                        (setq call (tell window (window-pointer window) x y buttons)))))))
+          ;; A window whose button is held while the pointer is outside it is told
+          ;; again by a thread of the window manager, so it goes on by itself (issue #161).
+          (when (held-outside)
+            (clara:signal-event *follow*))
           (settle))))
     (dolist (function let-go)
       (when function
@@ -1763,6 +1802,59 @@
     (when call
       (funcall call)))
   nil)
+
+;;; A window that is told again while the pointer is held outside it (issue #161)
+;;;
+;;; While the left button is held, the window that it went down on hears
+;;; where the pointer is as it moves, and of nothing while it stands still.
+;;; So text beyond the window's edge stops being highlighted once the hand
+;;; stops. A thread of the window manager takes that over: while the button
+;;; is held and the pointer lies past an edge, it tells the window again and
+;;; again, the faster the further out, so a terminal goes a row further and
+;;; Emma a line further at each telling. The thread waits on *FOLLOW* at
+;;; rest, so it costs nothing until a drag reaches past an edge.
+
+;; How far the pointer lies beyond the edges of the window that has the
+;; button, in pixels, while that window is being dragged and can be, or NIL
+;; when the pointer is within it or no window has the button. Call it with
+;; *LOCK* held.
+(defun held-outside ()
+  (and *held* (cadddr *held*) (window-drag (car *held*))
+       (let* ((window (car *held*))
+              (dist (max 0
+                         (- (window-y window) *pointer-y*)
+                         (- *pointer-y* (1- (+ (window-y window) (window-height window))))
+                         (- (window-x window) *pointer-x*)
+                         (- *pointer-x* (1- (+ (window-x window) (window-width window)))))))
+         (and (plusp dist) dist))))
+
+;; How long the thread sleeps between two tellings, in seconds: less the
+;; further the pointer is outside the window, so the text goes faster there.
+(defun follow-wait (dist)
+  (/ (max 25 (- 150 dist)) 1000.0))
+
+;; The thread: while the button is held and the pointer is outside the
+;; window, it tells the window its DRAG again every FOLLOW-WAIT seconds, with
+;; the pointer where it is. The window goes one row or line further at each
+;; telling (DRAGGED in the terminal, DRAG in Emma). The telling runs after
+;; the lock is free, as every call to a window does.
+(defun follow-held ()
+  (loop
+    (let ((tell nil) (wait nil))
+      (clara:with-lock-held (*lock*)
+        (unless (eq *follower* (clara:current-thread))
+          (return))
+        (when *running*
+          (let ((dist (and (/= 0 (logand *buttons* 1)) (held-outside))))
+            (when dist
+              (setq tell (tell (car *held*) (window-drag (car *held*)) *pointer-x* *pointer-y* *buttons*)
+                    wait (follow-wait dist))))))
+      (cond (tell
+             (funcall tell)
+             (sleep wait))
+            (t
+             (clara:wait-event *follow*)
+             (loop while (clara:wait-event *follow* 0)))))))
 
 ;; From the drivers of mice: the wheel turned by so many steps, away from
 ;; the hand when the number is above zero. The window that the pointer is
@@ -1974,7 +2066,7 @@
       (error "there is no window manager to launch ~A with: (clara.windows:start) starts it"
              (application-name application)))
     (let* ((ready (clara:make-event (application-name application)))
-           (thread (let ((clara.listener::*program* t)) ; an error there has a debugger in a window (issue #454)
+           (thread (let ((clara.repl::*program* t)) ; an error there has a debugger in a window (issue #454)
                      (clara:make-thread (lambda () (run-application application arguments ready))
                                         :name (application-name application)))))
       (clara:with-lock-held (*lock*)
@@ -2056,7 +2148,7 @@
 ;;; it, and it opens no window that the launcher would know of.
 
 (defun run-command (command)
-  (let ((clara.listener::*program* t)) ; an error there has a debugger in a window (issue #454)
+  (let ((clara.repl::*program* t)) ; an error there has a debugger in a window (issue #454)
     (clara:make-thread (cdr command) :name (car command))))
 
 ;; The command of that name, in letters of either case, or NIL.
@@ -2567,9 +2659,11 @@
           (clara.input:send-pointer-to #'pointer-moved)
           (clara.input:send-wheel-to #'wheel-turned)
           ;; The thread looks whether it is the clock's before it does anything,
-          ;; with the lock, so it finds itself here.
+          ;; with the lock, so it finds itself here. The thread that tells a window
+          ;; held outside its edge looks the same way (issue #161).
           (when *beat*
-            (setq *timekeeper* (clara::%own-thread #'keep-time :name "clock"))))))
+            (setq *timekeeper* (clara::%own-thread #'keep-time :name "clock")
+                  *follower* (clara::%own-thread #'follow-held :name "drag"))))))
     (when (and started *applications* (not *holding*))
       (open-first))
     (running-p)))
@@ -2584,9 +2678,10 @@
     (clara:with-lock-held (*lock*)
       (when *running*
         (setq stopped t
-              threads (if *timekeeper* (cons *timekeeper* *launched*) *launched*)
+              threads (append (and *timekeeper* (list *timekeeper*)) (and *follower* (list *follower*)) *launched*)
               *running* nil
               *timekeeper* nil
+              *follower* nil
               *time* nil
               *launched* nil
               *dirty* nil
@@ -2633,6 +2728,7 @@
           *dirty* nil
           *launched* nil
           *timekeeper* nil
+          *follower* nil
           *time* nil
           *menu* nil
           *drag* nil

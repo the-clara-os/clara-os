@@ -129,7 +129,14 @@
 ;; name is one piece, so a name that TEXT has only a part of is of no kind:
 ;; a text is gone through a line at a time, and no name is in two lines.
 ;; Two pieces of one kind that touch come as one.
-(defun scan (text state tag function &optional tinted)
+;;
+;; START, when it is given, is where in TEXT to begin, and STATE is what is
+;; known at that place: the characters before START are passed over, and the
+;; indexes that FUNCTION is given and that the opening parentheses keep are of
+;; TEXT all the same. It is how a line that grows a character at a time is
+;; gone on with from where it was before, in place of scanning the whole of it
+;; again (lisp/terminal.lisp, issue #164). START is not meant with TINTED.
+(defun scan (text state tag function &optional tinted (start 0))
   (let* ((mode (and state (state-mode state)))
          (pending (and state (state-pending state)))
          (opens (and state (state-opens state)))
@@ -138,7 +145,7 @@
          (name nil) (word nil) ;   where the name began that is under way, and what it may be: :KEYWORD or :HEAD;
          (opened nil)          ;   the character before was an opening parenthesis that a name can follow;
          (quoted nil))         ;   and the character before was a quote
-    (dotimes (i (length text))
+    (do ((i start (1+ i))) ((>= i (length text)))
       (let ((c (char text i)) (before mode) (begun pending) (held opens))
         (cond ((eq pending :escape)     ; the character after a backslash is taken as it is,
                (setq pending nil)
