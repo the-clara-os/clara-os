@@ -6716,6 +6716,16 @@ static void lisp_main(void)
     if (!lisp_evaluate(own_form("(let ((tls (find-package \"CLARA.TLS\")))"
                                 "  (if tls (funcall (intern \"START\" tls))))")))
         panic("lisp: what keeps a connection closed did not start");
+    /* What the start let go of is collected before the first form is read:
+     * what it made and dropped, and in a world that was saved the glyphs
+     * that came with it, which the fonts forgot above. Until a collection
+     * that memory is in no list of free blocks, so what the first program
+     * makes goes behind it, at the end of the heap, and what it keeps of
+     * that holds the heap that long, as between two forms (issue #538,
+     * lisp_collect_between). An application's file that was loaded first
+     * in a world which had the pictures of the emoji in it kept the heap
+     * 4 MiB longer, and the world was saved that long. */
+    lisp_collect();
     listen = own_form("clara.repl:run");
     while (!lisp_call(listen, told, &condition)) {
         condition = lisp_values.value[0];

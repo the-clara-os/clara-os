@@ -117,6 +117,11 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
 - **A top level between two forms calls `(cl::%collect-between)` (issue #538).** The REPL and the
   debugger call it (`lisp/repl.lisp`). It collects when the forms made a quarter of the bytes in use.
   LOAD does not call it (#671). A new top level that holds nothing of the form before calls it also.
+- **A start ends with one collection (`lisp_main`, `kernel/lisp/lisp.c`).** Do not remove it. A start
+  drops objects, and the fonts let go of the glyphs that a saved world came with (`clara.type:start`).
+  Without the collection, the first application that loads its file makes its functions at the end of the
+  heap. The heap then stays that long, and the power boot of the kernel that checks itself has no room
+  to save the world.
 - **`lisp_heap_hold` delays the collection.** `lisp_collect` does nothing while a thread is away in a long
   sum. The collection comes at the first safe point after the sum is back. So a function that calls
   `lisp_collect` cannot be sure of the collection.
@@ -140,6 +145,10 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
   fits, so a loop that prints without end cannot fill the heap. The old default, 100000, was an arbitrary
   guard (issue #144). `tools/memory.txt` writes 3000 rows and checks that fewer than 1000 stay kept while
   the heap never fills.
+- **After a fill "until a megabyte no longer fits", make no long object in a session.** The room that
+  stays is from nothing to a megabyte, and the memory of the machine decides it. A string of 100,000
+  characters fitted in the released kernel and not in the kernel that checks itself. An object of 32
+  words or fewer always fits (`lisp_heap_room`).
 
 ## Freed memory that was used
 

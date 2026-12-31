@@ -134,7 +134,7 @@ NIL
 > (list (>= (clara.terminal::terminal-count *rows*) 3000)                ; all of them were written,
         (< (clara.terminal::terminal-held *rows*) 1000)                  ; few are kept: the oldest went (#144),
         (not (cl::%heap-room))                                           ; the heap is still near full,
-        (stringp (make-string 100000)))                                 ; and it never filled: a string is made after them all
+        (stringp (make-string 60)))                                     ; and it never filled: a short string is made after them
 (T T T T)
 > (progn (setq *fill* nil) (cl::%collect)                                ; the fill let go, and the window closed
          (clara.windows:close-window (clara.terminal:terminal-window *rows*)))

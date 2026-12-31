@@ -311,6 +311,12 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 - `g_made` counts all that the forms made, also the bytes before a collection in the middle of a form.
 - A quarter, not a half: with a half, a form of 16 MiB in a heap of 40 MiB leaves its garbage for the next
   form.
+- The first thread collects one time at the end of a start, before the REPL reads the first form
+  (`lisp_main`).
+- Reason: the start drops objects, and in a saved world the fonts let go of the glyphs that came with it.
+- Until a collection, that memory is in no list of free blocks, so the first program makes its objects at
+  the end of the heap.
+- An object that stays there keeps the heap that long, and the next saved world is that much larger.
 
 ### The collector during a long sum
 
