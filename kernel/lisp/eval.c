@@ -87,6 +87,7 @@ lisp *g_call;
 int g_step_mode;    /* the debugger's step for the running thread (issue #740, eval.h) */
 lisp g_step_frame;
 lisp g_step_from;
+struct lisp_out g_out; /* the return address that a step out changed (issue #759, eval.h) */
 int g_reserve;      /* a handler of a stack that is full is running in the reserve, once (issue #434) */
 static int g_overflow; /* the STORAGE-CONDITION being made is a stack that is full, not a heap (issue #434) */
 
@@ -105,6 +106,8 @@ struct lisp_evaluator {
     struct lisp_multiple values;
     int step_mode;    /* the debugger's step for this thread (issue #740) */
     lisp step_frame, step_from;
+    struct lisp_out out;        /* the return address that a step out changed (issue #759) */
+    struct lisp_entry *entered; /* this thread's last entry into code for the processor (issue #759) */
     int reserve;      /* the reserve of a full stack is out for this thread (issue #434) */
 };
 static const struct boot_file *g_files;
@@ -1118,6 +1121,8 @@ void lisp_evaluator_out(struct lisp_evaluator *e)
     e->step_mode = g_step_mode;
     e->step_frame = g_step_frame;
     e->step_from = g_step_from;
+    e->out = g_out;
+    e->entered = lisp_machine.entered;
     e->reserve = g_reserve;
 }
 
@@ -1142,6 +1147,8 @@ void lisp_evaluator_in(const struct lisp_evaluator *e)
     g_step_mode = e->step_mode;
     g_step_frame = e->step_frame;
     g_step_from = e->step_from;
+    g_out = e->out;
+    lisp_machine.entered = e->entered;
     lisp_bindings_in();
 }
 
@@ -1263,8 +1270,8 @@ static COLD int stepped(int out, int shown)
     g_sp += n;
     /* The values that the frame returned, as a list for the debugger to show (issue #755): making it never
      * collects, and each value is on the value stack already, so none is lost. SHOWN is false where these
-     * are not the frame's values: at the safe point after a frame of processor code returned, where the
-     * machine has no look at the return, the step stops in the caller and shows none (OUT under "Left"). */
+     * are not the frame's values: at the safe point that stops a step, and at the first safe point after
+     * an exit passed through the frame of a step out. */
     if (shown)
         for (unsigned i = n; i-- > 0;)
             values = lisp_cons(base[i], values);
@@ -1287,10 +1294,15 @@ static COLD int stepped(int out, int shown)
 /* The machine (vm.c) comes here where the frame of a step out returns, with
  * the values that it returned in lisp_values (issue #755): the debugger has
  * it again, as it does at the safe point that stops a step, and shows the
- * values. 1 to go on, 0 when a restart led to an exit, -1 for no room or no
- * such function. */
-int lisp_step_out(void)
+ * values. VALUE is the first of them. A call that returns one value says
+ * only the count in lisp_values, so the first value goes in here: the
+ * debugger shows it, and the collector finds it while the debugger runs
+ * (issue #759). 1 to go on, 0 when a restart led to an exit, -1 for no room
+ * or no such function. */
+int lisp_step_out(lisp value)
 {
+    if (lisp_values.count)
+        lisp_values.value[0] = value;
     return stepped(1, 1);
 }
 

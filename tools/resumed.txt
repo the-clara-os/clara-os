@@ -703,7 +703,7 @@ I = 2
 0] out
 
 debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
- the call returned, and the step stopped in the caller
+ the call returned 6, and the step stopped in the caller
 
 Type HELP for debugger help.
 
@@ -815,6 +815,8 @@ NIL
 VOUT-INNER
 > (defun vout-outer () (list :outer (multiple-value-list (vout-inner 10))))
 VOUT-OUTER
+> (defun vout-one (y) (break "one") (+ y 7))
+VOUT-ONE
 > (setq clara.native:*translate* t)
 T
 > (list (clara.native:translated-p 'vout-inner) (clara.native:translated-p 'vout-outer))
@@ -847,6 +849,107 @@ restarts (invokable by number or by possibly-abbreviated name):
 ^A continue
 0] continue
 (:OUTER (17 20))
+> (let ((clara.repl:*debugger* t)) (list :one (vout-one 10)))              ; and the one value of a machine frame (issue #759)
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ one
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(VOUT-ONE 10)
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ the call returned 17, and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A continue
+0] continue
+(:ONE 17)
+> (defun nout-inner (y) (break "inner") (values (+ y 7) (* y 2)))          ; out shows the values a frame of code for the processor returned (issue #759)
+NOUT-INNER
+> (defun nout-outer (y) (list :outer (multiple-value-list (nout-inner y)) (apply #'nout-inner (list (1+ y)))))
+NOUT-OUTER
+> (list (clara.native:translated-p 'nout-inner) (clara.native:translated-p 'nout-outer))
+(T T)
+> (let ((clara.repl:*debugger* t)) (nout-outer 10))
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ inner
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(NOUT-INNER 10)
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ the call returned 17 20, and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(NOUT-OUTER 10)
+^A continue
+0] continue
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ inner
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Return from BREAK.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(NOUT-INNER 11)
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ the call returned 18 22, and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+(NOUT-OUTER 10)
+^A out
+0] out
+
+debugger invoked on a SIMPLE-CONDITION in thread #<THREAD "REPL">:
+ the call returned (:OUTER (17 20) 18), and the step stopped in the caller
+
+Type HELP for debugger help.
+
+restarts (invokable by number or by possibly-abbreviated name):
+ 0: [CONTINUE] Go on from where the step stopped.
+ 1: [ABORT   ] Give up what was typed and go back to the prompt.
+
+((LAMBDA NIL))
+^A continue
+0] continue
+(:OUTER (17 20) 18)
 > (mapcar #'clara.native:translate '(slow-stage slow-spin-sum))          ; code for the processor again, as the resumed world expects
 (SLOW-STAGE SLOW-SPIN-SUM)
 > (list (symbolp (gensym)) (string-upcase "it is all here"))

@@ -96,7 +96,23 @@ extern lisp g_step_from; /* the frame from which the step was armed: the debugge
                             not fire in. The step fires once that frame is gone, so after the debugger has
                             left by its CONTINUE and the computation goes on. */
 int lisp_step_here(void); /* vm.c: does the current safe point stop the step? */
-int lisp_step_out(void);  /* the frame of a step out returned: the debugger shows its values (issue #755) */
+int lisp_step_out(lisp value); /* the frame of a step out returned VALUE first: the debugger shows its values
+                                  (issue #755) */
+
+/* A step out of a call of code for the processor (issue #759). Such a call
+ * returns through its own code, with no look by the machine. So the debugger
+ * writes the address of lisp_native_out (entry.S) over the return address
+ * that the call keeps on the processor's stack (lisp_p_step, vm.c). SLOT is
+ * the word that it changed, or NULL when it changed none. TO is the address
+ * that the word had. CALLER is the call that made the call, which is the
+ * innermost again once the call has returned. All three are a thread's own:
+ * lisp_evaluator keeps them. */
+struct lisp_out {
+    uint64_t *slot;
+    uint64_t to;
+    lisp *caller;
+};
+extern struct lisp_out g_out;
 
 /* Symbols the evaluator knows by sight: all in COMMON-LISP or KEYWORD, so
  * the packages hold them. */
@@ -199,3 +215,9 @@ lisp     lisp_native_slow_call(uint64_t argc, lisp *locals); /* from lisp_native
  * way that such code calls a function. */
 lisp lisp_native_enter(const void *code, lisp *locals, lisp function, struct lisp_machine *machine, lisp nil);
 void lisp_native_call(void);
+void lisp_native_entered(void);            /* no function: the place in lisp_native_enter that the entered call
+                                              returns to */
+void lisp_native_out(void);                /* no function in C either: a call that the debugger steps out of returns
+                                              here (issue #759) */
+uint64_t lisp_native_returned(lisp *value); /* vm.c, from lisp_native_out: the call has returned VALUE. Says where
+                                              the call returns to */

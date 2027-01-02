@@ -134,8 +134,14 @@ probe_failed:
 
 /* lisp lisp_native_enter(const void *code, lisp *locals, lisp function, struct lisp_machine *machine, lisp nil)
  * From C into such code: a call whose local variables are made already
- * (lisp_call_compiled). Five registers are pushed, which leaves the stack
- * as a call wants it. */
+ * (lisp_call_compiled). Five registers are pushed, and 16 bytes more are
+ * taken, which leaves the stack as a call wants it.
+ *
+ * The lowest word of those 16 bytes is a record of the entry (struct
+ * lisp_entry, lisp.h): it says where the record of the entry before this
+ * one is. The machine has the newest record. The calls that the entered
+ * code makes itself lie right below the record, so the debugger finds the
+ * return address of each of them (issue #759). */
     .globl lisp_native_enter
 lisp_native_enter:
     push %rbx
@@ -143,20 +149,46 @@ lisp_native_enter:
     push %rdi
     push %r14
     push %r15
-    mov 80(%rsp), %rdi              /* the fifth argument, above the five and the return address */
+    sub $8, %rsp
+    push MACHINE_ENTERED(%r9)
+    mov %rsp, MACHINE_ENTERED(%r9)
+    mov 96(%rsp), %rdi              /* the fifth argument, above the 56 bytes and the return address */
     mov %rcx, %rax
     mov %rdx, %rsi
     mov %r8, %rcx
     mov %r9, %r15
     mov MACHINE_SP(%r15), %rbx
     call *%rax
+    .globl lisp_native_entered
+lisp_native_entered:                /* the entered call returns here */
     mov %rcx, %rax
+    pop MACHINE_ENTERED(%r15)
+    add $8, %rsp
     pop %r15
     pop %r14
     pop %rdi
     pop %rsi
     pop %rbx
     ret
+
+/* A call of such code returns here when the debugger steps out of it
+ * (issue #759). The debugger wrote this address over the return address
+ * that the call kept (lisp_p_step, vm.c). The call has returned as each
+ * call does: its first value is in rcx, and the value stack is cut back.
+ * C shows the values and says where the call returns to
+ * (lisp_native_returned). A call that nobody steps out of never comes
+ * here, so it pays nothing. */
+    .globl lisp_native_out
+lisp_native_out:
+    sub $48, %rsp                   /* 32 bytes for the function in C, the value, and 8 that put the stack right */
+    mov %rcx, 32(%rsp)
+    mov %rbx, MACHINE_SP(%r15)
+    lea 32(%rsp), %rcx              /* C can change the value: NIL when an exit is under way */
+    call lisp_native_returned
+    mov MACHINE_SP(%r15), %rbx
+    mov 32(%rsp), %rcx
+    add $48, %rsp
+    jmp *%rax
 
 /* How such code calls a function: the function, or the symbol that names
  * it, and after it edx arguments are on top of the value stack. When what

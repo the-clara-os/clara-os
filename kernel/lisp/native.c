@@ -55,6 +55,8 @@ static uint64_t g_pieces, g_made;
 _Static_assert(offsetof(struct lisp_machine, sp) == MACHINE_SP, "machine.h and struct lisp_machine disagree");
 _Static_assert(offsetof(struct lisp_machine, attention) == MACHINE_ATTENTION,
                "machine.h and struct lisp_machine disagree");
+_Static_assert(offsetof(struct lisp_machine, entered) == MACHINE_ENTERED,
+               "machine.h and struct lisp_machine disagree");
 _Static_assert(offsetof(struct lisp_symbol, function) - LISP_TAG_SYMBOL == SYMBOL_FUNCTION,
                "machine.h and struct lisp_symbol disagree");
 _Static_assert(offsetof(struct lisp_function, entry) - LISP_TAG_OBJECT == FUNCTION_ENTRY,
