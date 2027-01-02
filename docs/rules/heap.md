@@ -149,6 +149,9 @@ section "Objects and the heap" of `DESIGN.md` has the decisions.
   stays is from nothing to a megabyte, and the memory of the machine decides it. A string of 100,000
   characters fitted in the released kernel and not in the kernel that checks itself. An object of 32
   words or fewer always fits (`lisp_heap_room`).
+- **A full heap keeps no reserve for HANDLER-BIND, unlike a full stack (issue #434).** A full stack gives
+  a HANDLER-BIND function a reserve once, through `take_reserve` (eval.c). A full heap has only what a
+  collection frees: the existing STORAGE-CONDITION path, with no separate room set aside.
 
 ## Freed memory that was used
 

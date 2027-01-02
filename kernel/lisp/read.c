@@ -1422,6 +1422,52 @@ static int holds_comma(lisp form)
     return 0;
 }
 
+/* A #S with a comma in it inside a backquote: (UNQUOTE (%STRUCTURE-FROM-PLIST
+ * (QUOTE name) (QUASIQUOTE (:slot value ...)))). The backquote fills the
+ * plist in when the form runs, %STRUCTURE-FROM-PLIST calls the constructor
+ * (builtin.c), and the printers write the form back as the #S it was read
+ * from (print.c, lisp/pprint.lisp). The slot names are made into keywords
+ * here, as read_structure does for a #S with no comma; the values are the
+ * forms as they were read, a comma among them or not (issue #615). */
+static lisp backquoted_structure(struct lisp_reader *r, const uint8_t *start, lisp form)
+{
+    lisp *base = lisp_stack(), cl = lisp_roots.common_lisp, name = lisp_as_cons(form)->car, pairs;
+    lisp plist = LISP_NIL, inside, call;
+
+    for (pairs = lisp_as_cons(form)->cdr; lisp_is_cons(pairs) && lisp_is_cons(lisp_as_cons(pairs)->cdr);
+         pairs = lisp_as_cons(lisp_as_cons(pairs)->cdr)->cdr) {
+        lisp slot = lisp_as_cons(pairs)->car, named = lisp_is_symbol(slot) ? lisp_as_symbol(slot)->name : slot;
+        uint32_t one = lisp_is_character(slot) ? lisp_character_code(slot) : 0;
+
+        if (!lisp_is(named, LISP_STRING) && !lisp_is_character(slot)) {
+            lisp_stack_drop(base);
+            return fail(r, start, "a slot in a #S that is named by neither a symbol nor a string nor a character");
+        }
+        slot = lisp_is_character(slot)
+                   ? lisp_intern(lisp_roots.keyword, &one, 1)
+                   : lisp_intern(lisp_roots.keyword, lisp_as_string(named)->chars, lisp_length(lisp_as_string(named)->header));
+        if (!lisp_push(slot) || !lisp_push(lisp_as_cons(lisp_as_cons(pairs)->cdr)->car)) {
+            lisp_stack_drop(base);
+            return fail(r, start, "a structure of more slots than there is room for");
+        }
+    }
+    if (pairs != LISP_NIL) {
+        lisp_stack_drop(base);
+        return fail(r, start, "a slot in a #S without a value after it");
+    }
+    if (!lisp_heap_room((uint64_t)(lisp_stack() - base) + 16)) {
+        lisp_stack_drop(base);
+        return fail(r, start, "a structure of more slots than there is room for");
+    }
+    for (lisp *at = lisp_stack(); at > base;) /* the pushed :slot value ... into a plist, in order */
+        plist = lisp_cons(*--at, plist);
+    lisp_stack_drop(base);
+    inside = lisp_cons(lisp_roots.quasiquote, lisp_cons(plist, LISP_NIL));
+    call = lisp_cons(lisp_symbol_in(cl, "%STRUCTURE-FROM-PLIST", 0),
+                     lisp_cons(lisp_cons(lisp_roots.quote, lisp_cons(name, LISP_NIL)), lisp_cons(inside, LISP_NIL)));
+    return lisp_cons(lisp_roots.unquote, lisp_cons(call, LISP_NIL));
+}
+
 /* #S(name slot value ...): what the constructor of the structure makes of
  * the values, the one that takes each slot by a keyword, which DEFSTRUCT
  * leaves under %CONSTRUCTOR on the name (lisp/boot.lisp). A slot is named
@@ -1440,12 +1486,12 @@ static lisp read_structure(struct lisp_reader *r, const uint8_t *start)
         return LISP_NIL;
     if (r->dry)
         return r->passed++, form; /* as it is written: no constructor is called */
-    if (r->backquotes && holds_comma(form))
-        return fail(r, start, "a structure with a comma in it inside a backquote, which the reader does not know yet");
     if (lisp_is_cons(form) && lisp_is_symbol(lisp_as_cons(form)->car))
         constructor = property(lisp_as_cons(form)->car, "%CONSTRUCTOR");
     if (!lisp_is_symbol(constructor) || constructor == LISP_NIL || lisp_as_symbol(constructor)->function == LISP_UNBOUND)
         return fail(r, start, "#S without the name of a structure that has a constructor which takes its slots by keywords");
+    if (r->backquotes && holds_comma(form)) /* a comma inside: a form that makes the structure when the backquote runs */
+        return backquoted_structure(r, start, form);
     if (!whole(r))
         return LISP_NIL;
     if (again(r, &form))
@@ -1602,6 +1648,46 @@ static lisp read_array(struct lisp_reader *r, const uint8_t *start, lisp from, u
     return lisp_make_array(storage, list, LISP_ARRAY_T);
 }
 
+/* An array of several dimensions with a comma in it inside a backquote:
+ * (UNQUOTE (MAKE-ARRAY (QUOTE (d ...)) :INITIAL-CONTENTS (QUASIQUOTE from))).
+ * The backquote fills the contents in when the form runs, MAKE-ARRAY builds
+ * the array, and the printers write the form back as the #nA it was read
+ * from (print.c, lisp/pprint.lisp). The dimensions come from the shape of
+ * the contents as they were read, the way read_array measures them; a
+ * splice that changes a row's length makes MAKE-ARRAY refuse the contents at
+ * run time (issue #615). */
+static lisp backquoted_array(struct lisp_reader *r, const uint8_t *start, lisp from, uint64_t rank)
+{
+    enum { RANKS = 8 };
+    uint64_t dimensions[RANKS];
+    lisp cl = lisp_roots.common_lisp, level = from, dims = LISP_NIL, contents, call;
+
+    if (rank >= RANKS)
+        return fail(r, start, "#nA with more dimensions than an array can have, which is 7");
+    for (unsigned k = 0; k < rank; k++) {
+        if (!items_of(level, &dimensions[k]))
+            return fail(r, start, "#nA without a list or a vector for each of its dimensions");
+        if (dimensions[k] >> 32)
+            return fail(r, start, "an array of more items than there is room for");
+        if (!dimensions[k]) { /* nothing to look into: the dimensions after this one are 0 as well */
+            for (k++; k < rank; k++)
+                dimensions[k] = 0;
+            break;
+        }
+        level = first_item(level);
+    }
+    if (!lisp_heap_room(rank + 16))
+        return fail(r, start, "an array of more items than there is room for");
+    for (unsigned k = (unsigned)rank; k--;)
+        dims = lisp_cons(lisp_fixnum((int64_t)dimensions[k]), dims);
+    contents = lisp_cons(lisp_roots.quasiquote, lisp_cons(from, LISP_NIL));
+    call = lisp_cons(lisp_symbol_in(cl, "MAKE-ARRAY", 1),
+                     lisp_cons(lisp_cons(lisp_roots.quote, lisp_cons(dims, LISP_NIL)),
+                               lisp_cons(lisp_symbol_in(lisp_roots.keyword, "INITIAL-CONTENTS", 1),
+                                         lisp_cons(contents, LISP_NIL))));
+    return lisp_cons(lisp_roots.unquote, lisp_cons(call, LISP_NIL));
+}
+
 /* #* and its bits, the zeroes and ones of a token: a vector of bits. With a number between the two it is that
  * long, and the last bit is there as often as it takes to fill it. */
 static lisp read_bits(struct lisp_reader *r, const uint8_t *start, const struct token *t, int sized, uint64_t size)
@@ -1747,8 +1833,8 @@ static lisp read_sharp(struct lisp_reader *r, const uint8_t *start)
             return fail(r, start, "#A without the number of its dimensions between the two");
         if (r->backquotes && number == 1 && (lisp_is_cons(form) || form == LISP_NIL))
             return backquoted_vector(form, 0, 0);
-        if (r->backquotes && holds_comma(form))
-            return fail(r, start, "an array with a comma in it inside a backquote, which the reader does not know yet");
+        if (r->backquotes && holds_comma(form)) /* a comma inside: a form that makes the array when the backquote runs */
+            return backquoted_array(r, start, form, number);
         return number == 1 ? read_vector(r, start, form, 0, 0) : read_array(r, start, form, number);
     case '=':
         return read_labelled(r, start, number);
@@ -1932,10 +2018,12 @@ static int64_t sub_character(const struct lisp_reader *r)
  * SET-DISPATCH-MACRO-CHARACTER). Its function wants a stream to read on
  * from, and the reader has a text. %READER-MACRO (lisp/boot.lisp) makes a
  * stream of the text as a string, which stands behind the character, calls
- * the function, and says how far the stream was read and what the function
- * gave: (place . values), or something else when the stream ended first.
- * The reader goes on from that place. A function that gives no value has
- * read a comment, and the next thing in the text is read.
+ * the function, and says how far the stream was read, the labels that the
+ * read has now, and what the function gave: (place labels . values), or
+ * something else when the stream ended first. The reader goes on from that
+ * place, and takes the labels back when it lent its own (issue #611). A
+ * function that gives no value has read a comment, and the next thing in
+ * the text is read.
  *
  * The string is the one that whoever reads has the text as (r->source), or
  * one that the reader makes of the text from the form's beginning on, for
@@ -1951,6 +2039,11 @@ static enum item read_by_lisp(struct lisp_reader *r, const uint8_t *start, int64
     lisp *base = lisp_stack(), helper = lisp_symbol_in(lisp_roots.common_lisp, "%READER-MACRO", 0);
     lisp function, sub = LISP_NIL, number = LISP_NIL, gave = LISP_NIL;
     uint64_t from, at, end, behind;
+    /* The read that the function starts begins with the labels of the form around the character and the
+     * backquotes that are open there (issue #611). The labels go only when none of the form's own are still
+     * being read (r->open == 0): a #n= that is not closed yet stands in what is read as a cons, and the
+     * reader would not resolve one that a Lisp-made list carried off. The labels the read defines come back. */
+    int thread_labels = r->open == 0;
 
     if (lisp_is_cons(m->entry))
         function = lisp_as_cons(m->entry)->car;
@@ -1995,8 +2088,9 @@ static enum item read_by_lisp(struct lisp_reader *r, const uint8_t *start, int64
     if (hold(r) && lisp_push(function) && lisp_push(lisp_character((uint32_t)c)) && lisp_push(r->string) &&
         lisp_push(lisp_fixnum((int64_t)from)) && lisp_push(lisp_fixnum((int64_t)at)) &&
         lisp_push(lisp_fixnum((int64_t)end)) && lisp_push(r->suppress ? lisp_roots.t : LISP_NIL) && lisp_push(sub) &&
-        lisp_push(number))
-        gave = lisp_apply(helper, 9, lisp_stack() - 9);
+        lisp_push(number) && lisp_push(thread_labels ? r->labels : LISP_NIL) &&
+        lisp_push(lisp_fixnum((int64_t)r->backquotes)))
+        gave = lisp_apply(helper, 11, lisp_stack() - 11);
     lisp_stack_drop(base);
     if (lisp_unwinding()) {
         fail(r, start, "the function of a macro character did not come back");
@@ -2012,7 +2106,10 @@ static enum item read_by_lisp(struct lisp_reader *r, const uint8_t *start, int64
         return FORM;
     }
     r->at = forward(r->at, r->end, behind - at);
-    gave = lisp_as_cons(gave)->cdr;
+    gave = lisp_as_cons(gave)->cdr; /* (labels . values): the read's labels, then the value when it gave one */
+    if (thread_labels && lisp_is_cons(gave))
+        r->labels = lisp_as_cons(gave)->car; /* the labels the read has now, the form's own among the new ones */
+    gave = lisp_is_cons(gave) ? lisp_as_cons(gave)->cdr : gave;
     if (!lisp_is_cons(gave))
         return read_item(r, form); /* a comment, to the reader */
     *form = r->suppress ? LISP_NIL : lisp_as_cons(gave)->car;
@@ -2109,6 +2206,8 @@ void lisp_reader_init(struct lisp_reader *r, const void *text, size_t size)
     r->from = r->text;
     r->table = r->source = r->string = LISP_NIL;
     r->origin = r->text;
+    r->seed_labels = LISP_NIL;
+    r->seed_backquotes = 0;
 }
 
 /* The next form of the text. After LISP_READ_SHORT or LISP_READ_ERROR,
@@ -2120,7 +2219,7 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
 
     r->status = LISP_READ_OK;
     r->depth = 0;
-    r->backquotes = 0;
+    r->backquotes = r->seed_backquotes; /* a macro character's read begins inside the backquotes around it (issue #611) */
     r->suppress = r->passing;
     r->letters = lisp_letters(); /* a form can change the readtable for the forms after it, */
     r->table = lisp_reader_table();
@@ -2130,7 +2229,8 @@ enum lisp_read_status lisp_read(struct lisp_reader *r, lisp *form)
     r->lists = r->open = r->handing = 0;
     r->whole = 0;
     r->passed = 0;
-    r->labels = r->aside = LISP_NIL; /* a label is for the form that it is in, and no further */
+    r->labels = r->seed_labels; /* the labels of the form around a macro character, when it reads for one (issue #611) */
+    r->aside = LISP_NIL;
     r->again = lisp_is_cons(r->given) ? lisp_as_cons(r->given)->car : LISP_NIL;
     skip(r);
     start = r->from = r->at;

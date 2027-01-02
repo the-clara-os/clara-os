@@ -511,11 +511,12 @@ A REPL sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   system, and `make site` asks for a word in the manual about each exported name. Without a hook the
   console does what it did: the cursor at the end, Ctrl-V nothing. So a world saved by a system without
   the hooks goes on unchanged.
-- **The first prompt draws its line in the one ink, with no colours (issue #150).** Colouring the
-  parentheses means a scan of the line, which is Lisp calls at each key. The GC stress boot types
-  tools/stress.txt through this console with a collection at every call, so each call there is a collection.
-  The first commit that scanned at each key took aarch64-stress-code from 462 s to 730 s on this Mac under
-  NO_HVF (58 % more), far over the 2 % limit. So #150 waits for a way that does not scan at each key.
+- **The first prompt colours its line from a scan of the keyboard's line only (issue #150).** Colouring
+  every key's line would add a Lisp call at each key, and the GC stress boot types tools/stress.txt through
+  this console with a collection at every call there. An earlier commit that scanned at each key took
+  aarch64-stress-code from 462 s to 730 s on this Mac under NO_HVF (58 % more), far over the 2 % limit. The
+  scan now runs only when `*screen*`, `*form-from-keyboard*` and the `provide-syntax` hook are all there, so
+  a serial character still takes the plain path and the stress boot stays within the limit.
 - **`console-echo` does not go through the line (issue #318).** `read-edited-line` tells it how many first
   characters did not change (`*echo-same*`), so a character typed at the end is one cell drawn, not a look
   through the line. `alike` there would be the same trap as the scan of #150: a call at each key, and a
@@ -532,8 +533,11 @@ A REPL sets `*`, `**`, `***`, `/`, `//`, `///`, `+`,
   and Page Down into `scroll-view`, which moves `*view*` and `repaint`s from the ring and the grid, in the
   thread of the keyboard under `*lock*`. A key that types brings the live screen back (`to-live`). A cell
   that Lisp never wrote is `+unknown+` and shows as a blank once it leaves, so the boot report is not kept.
-- **The first prompt keeps no history (issue #167).** The arrows up and down bring nothing back there yet.
-  `line-recall` has no up or down branch, and no line is remembered. The serial port is unchanged.
+- **The first prompt keeps history now, with the lines of the REPL windows (issue #167).** `line-recall`
+  has an up and a down branch over `*history-get*`'s lines, kept in `*asked*`, `*asked-at*` and
+  `*asked-left*` while a line is read. `read-text-line` remembers a keyboard line through `*history-put*`.
+  Only a line the keyboard types is kept. A serial line and a line some program reads are not, since the
+  gate is `*form-from-keyboard*` and `clara.repl:*begun*` being a string. The serial port is unchanged.
 - **The console line editor at the first prompt gives Shift no meaning (issue #157).** `line-recall`
   matches the plain arrow codes, so a `+shift+` code is dropped, as Page Up and the function keys are.
   Shift with an arrow there does nothing. The window manager and Emma are where Shift highlights.

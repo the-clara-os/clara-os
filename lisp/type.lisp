@@ -56,7 +56,7 @@
 (defpackage "CLARA.TYPE"
   (:use "COMMON-LISP")
   (:export "START" "FONT" "FONT-P" "FONT-NAME" "FONT-SIZE" "FONT-HEIGHT" "FONT-ASCENT" "FONT-DESCENT"
-           "FONT-BOLD-P" "FONT-ITALIC-P" "FONT-UNDERLINE-P" "FONT-STRIKE-P" "ONE-WIDTH-P"
+           "FONT-BOLD-P" "FONT-ITALIC-P" "FONT-UNDERLINE-P" "FONT-STRIKE-P" "ONE-WIDTH-P" "LEANS-P"
            "FAMILIES" "DEFINE-FAMILY" "FORGET"))
 (in-package "CLARA.TYPE")
 
@@ -129,7 +129,8 @@
   joined    ; the glyphs that stand for several characters, by their numbers in the file: (number . glyph)
   emoji     ; the font that the emoji of a text in this one are drawn in, or :NONE, once that was asked for
   wide      ; how wide a cell of the font is, once that was asked for: CELL-WIDTH
-  even)     ; :YES or :NO, once that was asked for, whether every printable glyph moves on by a cell: ONE-WIDTH-P
+  even      ; :YES or :NO, once that was asked for, whether every printable glyph moves on by a cell: ONE-WIDTH-P
+  leans)    ; :YES or :NO, once that was asked for, whether any printable glyph reaches past its cell: LEANS-P
 
 ;; What a character looks like in a font.
 (defstruct glyph
@@ -1057,6 +1058,12 @@
   (setq *made* nil
         *cells* 0))
 
+;; A save lets the fonts go of their glyphs first (issue #767), so the file
+;; of the world does not carry memory that the next start drops. SAVE-IMAGE
+;; is in lisp/boot.lisp, which loads before this file, so it runs the thunks
+;; that a later file hands it before it images the heap.
+#+clara (pushnew #'shed cl::%before-save)
+
 ;; The glyph of that number in a font as its own outline makes it: the
 ;; outline brought to the font's size, in 256ths of a pixel, and turned
 ;; over, since a font counts upwards from its baseline and a picture
@@ -1355,12 +1362,79 @@
           (setq drew t))))
     drew))
 
-;; A picture across two cells of WIDTH by HEIGHT pixels, the first of which
+;; A picture across CELLS cells of WIDTH by HEIGHT pixels, the first of which
 ;; has its upper left corner at X and Y, the picture's baseline at BASELINE:
-;; in the middle of the two, and nothing of it outside them.
+;; in the middle of them all, and nothing of it outside them. A flag or a
+;; sequence joined by U+200D is one picture across the cells of its
+;; characters (issue #763).
+(defun draw-run (surface x y width height baseline picture color cells)
+  (clara.draw:with-clip (surface x y (* cells width) height)
+    (put-glyph surface (+ x (floor (- (* cells width) (glyph-advance picture)) 2)) baseline picture color)))
+
+;; A picture across two cells, the one an emoji of the picture kind has with
+;; its +TAKEN+ cell.
 (defun draw-pair (surface x y width height baseline picture color)
-  (clara.draw:with-clip (surface x y (* 2 width) height)
-    (put-glyph surface (+ x (floor (- (* 2 width) (glyph-advance picture)) 2)) baseline picture color)))
+  (draw-run surface x y width height baseline picture color 2))
+
+;; Whether the cells of STRING from cell I are one picture of EMOJI, and how
+;; many cells that is: (glyph . cells), or NIL for none. It puts the run's
+;; cells back together as the text they stand for, each cell's character and
+;; then the characters that JOINS keeps for it, the ones that show nothing of
+;; their own (U+200D and U+FE0F), as a faithful copy does (issue #252). So a
+;; flag, a hand in a colour or a sequence joined by U+200D is the one picture
+;; the font has of it (issue #763). JOINS is a vector as long as STRING, NIL
+;; where a cell keeps none, or NIL itself for a string that keeps no join
+;; (which still groups a flag, whose letters are both in the cells).
+(defun joined-cells (emoji string joins i)
+  (and emoji
+       (clara.draw:emoji-p (char string i))
+       (let ((out (make-string-output-stream)) (spans nil) (j i) (end (length string)) (chars 0))
+         (loop
+           (when (or (>= j end) (char= (char string j) clara.draw:+taken+) (>= chars +joined+))
+             (return))
+           (let ((cells (if (and (clara.draw:emoji-p (char string j)) (< (+ j 1) end)
+                                  (char= (char string (+ j 1)) clara.draw:+taken+))
+                            2 1)))
+             (write-char (char string j) out)
+             (setq spans (cons cells spans) chars (+ chars 1))
+             ;; A cell's joins are kept on its last cell (JOIN-MAP), the +TAKEN+
+             ;; of an emoji, and come after its character, as a copy gives them.
+             (let ((join (and joins (aref joins (min (1- (length joins)) (+ j cells -1))))))
+               (when join
+                 (dotimes (k (length join))
+                   (write-char (char join k) out)
+                   (setq spans (cons 0 spans)))))
+             (setq j (+ j cells))))
+         (setq spans (nreverse spans))
+         (let* ((text (get-output-stream-string out))
+                (found (and (>= (length text) 2) (joined (kept-face (live emoji)) text 0))))
+           (when (and found (> (cdr found) 1))
+             (let ((cells 0) (rest spans))
+               (dotimes (k (cdr found))
+                 (when rest
+                   (setq cells (+ cells (car rest)) rest (cdr rest))))
+               (when (> cells 1)
+                 (cons (numbered emoji (car found)) cells))))))))
+
+;; The run of cells that COLUMN is in, when it is in one that is a picture of
+;; several cells: (start . cells), or NIL. EMOJI is the font of the pictures,
+;; STRING the cells and JOINS their joins, as JOINED-CELLS has them. A cell
+;; that is redrawn by itself (a highlight, a colour) finds its run this way,
+;; so the picture stays whole under it (issue #763).
+(defun run-of (emoji string joins column)
+  (and emoji
+       (let ((i 0) (end (length string)))
+         (loop
+           (when (or (> i column) (>= i end))
+             (return nil))
+           (let* ((found (joined-cells emoji string joins i))
+                  (cells (if found (cdr found)
+                             (if (and (clara.draw:emoji-p (char string i)) (< (+ i 1) end)
+                                      (char= (char string (+ i 1)) clara.draw:+taken+))
+                                 2 1))))
+             (when (and found (<= i column) (< column (+ i cells)))
+               (return (cons i cells)))
+             (setq i (+ i (max 1 cells))))))))
 
 ;;; Text
 
@@ -1460,49 +1534,84 @@
             (setf (kept-even (live font)) even)))
         (eq even :yes))))
 
+;; Whether FONT leans: whether any of its printable glyphs, from the space to
+;; the tilde, reaches past the left or the right edge of its cell, as an
+;; italic letter of Mono does. The console's letters (NIL) do not lean, nor
+;; does an upright font whose every glyph fits. A window that draws a row of
+;; cells asks this: when a font leans, a letter reaches into the cell beside
+;; it, so the row is drawn as one run and the cells beside a changed cell are
+;; drawn again with it (issue #178). Cached beside the font in KEPT-LEANS.
+(defun leans-p (font)
+  (and font
+       (let ((leans (kept-leans (live font))))
+         (unless leans
+           (let ((wide (cell-width font)))
+             (setq leans (do ((code 32 (1+ code)))
+                             ((> code 126) :no)
+                           (let* ((glyph (glyph font code))
+                                  (left (+ (floor (- wide (glyph-advance glyph)) 2) (glyph-left glyph))))
+                             (when (and (glyph-shades glyph)
+                                        (or (< left 0) (> (+ left (glyph-width glyph)) wide)))
+                               (return :yes)))))
+             (setf (kept-leans (live font)) leans)))
+         (eq leans :yes))))
+
 ;; STRING in FONT, a character to the cell, the upper left corner of the
 ;; first cell at X and Y, in COLOR. With BACKGROUND the cells are filled with
 ;; that first. A line under the text or through it goes across the cells,
 ;; as far as it lies within them. Says whether anything of it was drawn.
-(defun draw-cells (surface x y string color background font)
+(defun draw-cells (surface x y string color background font &optional joins)
   (live font)
   (let* ((width (cell-width font))
          (up (font-up font))
          (height (+ up (font-down font) (font-gap font)))
          (count (length string))
          (emoji (and (not (clara.draw::plain-p string)) (pictures font)))
-         (drew nil))
+         (drew nil)
+         (i 0))
     (when (> count 0)
       (when background
         (when (clara.draw:fill-rectangle surface x y (* count width) height background)
           (setq drew t)))
-      (dotimes (i count)
-        (let* ((character (char string i))
-               (cell (+ x (* i width)))
-               ;; The picture of an emoji that has its second cell after it.
-               (picture (and emoji (< (+ i 1) count) (char= (char string (+ i 1)) clara.draw:+taken+)
-                             (let ((glyph (glyph emoji (char-code character))))
-                               (and (shows-p glyph) glyph)))))
-          (cond (picture
-                 (when (draw-pair surface cell y width height (+ y up) picture color)
-                   (setq drew t)))
-                ((char= character clara.draw:+taken+))
-                (t
-                 (let ((glyph (glyph font (char-code character))))
-                   (when (glyph-shades glyph)
-                     ;; Where the picture lies in its cell, from the cell's upper left corner.
-                     (let ((left (+ (floor (- width (glyph-advance glyph)) 2) (glyph-left glyph)))
-                           (top (+ up (glyph-top glyph))))
-                       (if (and (>= left 0) (>= top 0)
-                                (<= (+ left (glyph-width glyph)) width) (<= (+ top (glyph-height glyph)) height))
-                           (when (clara.draw:draw-shades surface (+ cell left) (+ y top) (glyph-shades glyph)
-                                                         (glyph-width glyph) (glyph-height glyph) color (glyph-step glyph))
-                             (setq drew t))
-                           ;; Some of it lies outside the cell, and is left out.
-                           (clara.draw:with-clip (surface cell y width height)
-                             (when (clara.draw:draw-shades surface (+ cell left) (+ y top) (glyph-shades glyph)
-                                                           (glyph-width glyph) (glyph-height glyph) color (glyph-step glyph))
-                               (setq drew t)))))))))))
+      ;; The cells are one run: a letter that leans reaches into the cell
+      ;; beside it, and only the two ends of the run are cut, not each cell
+      ;; (issue #178). A cell drawn again by itself is a run of one, so the
+      ;; caller draws the cells beside a changed one with it when the font
+      ;; leans, and the picture stays whole under them.
+      (clara.draw:with-clip (surface x y (* count width) height)
+        (loop
+          (when (>= i count)
+            (return))
+          (let* ((character (char string i))
+                 (cell (+ x (* i width)))
+                 ;; A flag or a sequence joined by U+200D, as one picture across its cells (issue #763).
+                 (run (joined-cells emoji string joins i))
+                 ;; Else the picture of an emoji that has its second cell after it.
+                 (picture (and (not run) emoji (< (+ i 1) count) (char= (char string (+ i 1)) clara.draw:+taken+)
+                               (let ((glyph (glyph emoji (char-code character))))
+                                 (and (shows-p glyph) glyph)))))
+            (cond (run
+                   (when (draw-run surface cell y width height (+ y up) (car run) color (cdr run))
+                     (setq drew t))
+                   (setq i (+ i (cdr run))))
+                  (picture
+                   (when (draw-pair surface cell y width height (+ y up) picture color)
+                     (setq drew t))
+                   (setq i (+ i 1)))
+                  ((char= character clara.draw:+taken+)
+                   (setq i (+ i 1)))
+                  (t
+                   (let ((glyph (glyph font (char-code character))))
+                     (when (glyph-shades glyph)
+                       ;; Where the picture lies, from the cell's upper left corner: it
+                       ;; may reach past the cell into a neighbour, and the run's clip
+                       ;; cuts it only at the two ends and at the top and foot.
+                       (let ((left (+ (floor (- width (glyph-advance glyph)) 2) (glyph-left glyph)))
+                             (top (+ up (glyph-top glyph))))
+                         (when (clara.draw:draw-shades surface (+ cell left) (+ y top) (glyph-shades glyph)
+                                                       (glyph-width glyph) (glyph-height glyph) color (glyph-step glyph))
+                           (setq drew t)))))
+                   (setq i (+ i 1)))))))
       ;; As much of either line as lies within the cells, which may be none of it.
       (when (font-underline font)
         (let ((top (+ up (font-under font))))
@@ -1634,34 +1743,39 @@
           drew))))
 
 ;; STRING in the console's letters, a character to the cell: an emoji that
-;; has its second cell after it is its picture across the two.
-(defun cells-among-letters (surface x y string color background)
+;; has its second cell after it is its picture across the two, and a flag or
+;; a sequence joined by U+200D, whose joins JOINS keeps, is its one picture
+;; across the cells of its characters (issue #763).
+(defun cells-among-letters (surface x y string color background &optional joins)
   (let ((emoji (among-letters)))
     (if (null emoji)
         (clara.draw::draw-letters surface x y string color background)
         (let ((wide clara.font:+width+) (high clara.font:+height+) (baseline (letters-baseline emoji y))
               (count (length string)) (from 0) (i 0) (drew nil))
-          (loop
-            (when (>= i count)
-              (return))
-            (let ((picture (and (< (+ i 1) count) (char= (char string (+ i 1)) clara.draw:+taken+)
-                                (let ((glyph (glyph emoji (char-code (char string i)))))
-                                  (and (shows-p glyph) glyph)))))
-              (cond (picture
-                     (when (< from i)
-                       (when (clara.draw::draw-letters surface (+ x (* wide from)) y (subseq string from i) color background)
-                         (setq drew t)))
-                     (when (and background (clara.draw:fill-rectangle surface (+ x (* wide i)) y (* 2 wide) high background))
-                       (setq drew t))
-                     (when (draw-pair surface (+ x (* wide i)) y wide high baseline picture color)
-                       (setq drew t))
-                     (setq i (+ i 2)
-                           from i))
-                    (t
-                     (setq i (+ i 1))))))
-          (when (< from count)
-            (when (clara.draw::draw-letters surface (+ x (* wide from)) y (subseq string from count) color background)
-              (setq drew t)))
+          (flet ((letters (to)
+                   ;; The letters that have waited, from FROM to before TO.
+                   (when (< from to)
+                     (when (clara.draw::draw-letters surface (+ x (* wide from)) y (subseq string from to) color background)
+                       (setq drew t)))))
+            (loop
+              (when (>= i count)
+                (return))
+              (let* ((run (joined-cells emoji string joins i))
+                     (picture (and (not run) (< (+ i 1) count) (char= (char string (+ i 1)) clara.draw:+taken+)
+                                   (let ((glyph (glyph emoji (char-code (char string i)))))
+                                     (and (shows-p glyph) glyph))))
+                     (cells (cond (run (cdr run)) (picture 2) (t nil))))
+                (cond (cells
+                       (letters i)
+                       (when (and background (clara.draw:fill-rectangle surface (+ x (* wide i)) y (* cells wide) high background))
+                         (setq drew t))
+                       (when (draw-run surface (+ x (* wide i)) y wide high baseline (if run (car run) picture) color cells)
+                         (setq drew t))
+                       (setq i (+ i cells)
+                             from i))
+                      (t
+                       (setq i (+ i 1))))))
+            (letters count))
           drew))))
 
 ;;; The machine
@@ -1719,10 +1833,16 @@
                             (draw surface x y string color background font))
                           (lambda (font) (cell-width font))
                           (lambda (font) (font-height font))
-                          (lambda (surface x y string color background font)
-                            (draw-cells surface x y string color background font))
+                          (lambda (surface x y string color background font joins)
+                            (draw-cells surface x y string color background font joins))
                           (lambda (string) (letters-width string))
                           (lambda (surface x y string color background)
                             (draw-among-letters surface x y string color background))
-                          (lambda (surface x y string color background)
-                            (cells-among-letters surface x y string color background)))
+                          (lambda (surface x y string color background joins)
+                            (cells-among-letters surface x y string color background joins))
+                          ;; The run of cells a column is in, when it is a picture of several (issue #763).
+                          (lambda (string joins column font)
+                            (let ((emoji (if font
+                                             (and (not (clara.draw::plain-p string)) (pictures font))
+                                             (among-letters))))
+                              (run-of emoji string joins column))))

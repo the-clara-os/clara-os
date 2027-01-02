@@ -332,6 +332,10 @@ kernel/lisp/heap.c and kernel/lisp/image.c.
 - An image is the heap word for word, as far as its last object.
 - It holds `lisp_roots` and a few words of description (kernel/lisp/image.c).
 - A C function with no safe point copies the heap into page frames. `clara:save-image` writes them to a file.
+- `clara:save-image` runs the thunks of `%before-save` before it copies the heap (issue #767). A later
+  file hands it a thunk there to do first. `lisp/type.lisp` hands it `shed`, so the fonts let their
+  glyphs go before the collection. The file of the world then carries no memory that the next start
+  would drop anyway.
 - The file is `/clara/clara.image` on the boot volume.
 - A C function is in the heap as its table place, found again by its name.
 - A saved world holds its code after the heap, so the order of those words is part of the image.
@@ -1122,11 +1126,23 @@ lisp/pprint.lisp.
 ### Reader macro functions
 
 - The reader calls `%READER-MACRO` in lisp/boot.lisp with a string stream of the text after the character.
-- It answers with the new place and the value. No value is a comment.
+- It answers with the new place, the labels the read has now, and the value. No value is a comment (issue
+  #611).
 - END-OF-FILE on that stream gives `:SHORT`. READ fetches more text and calls the function again (CLHS
   2.1.4.4).
 - `*READ-SUPPRESS*` is true while the function runs for a form that `#+` or `#-` leaves out.
 - The function gets a stream of its own. SBCL gives the stream of READ.
+- The reader hands that function's read the labels of the form around the character, and how many
+  backquotes are open there. It takes the labels back when that read ends (`read_by_lisp`, issue #611).
+- So a `#n#` inside the function's read finds a `#n=` outside it, and a `#n#` outside finds a `#n=` inside
+  it. A comma inside answers a backquote outside.
+- `CLARA::%READING-FOR-MACRO` (lisp/boot.lisp, a `progv` binding) carries the stream, the labels and the
+  backquotes from `%reader-macro` to `%read`. One read of the stream carries them to the next.
+- The labels travel only when none of the form's own labels is still open (`r->open == 0`). Inside an open
+  `#n=`, such a function still starts a read that knows nothing of the form around it. This is a
+  documented sub-limitation of the deeper case.
+- `p_read_from_string` takes two more arguments, the seed labels and the seed backquotes (issue #611). It
+  gives the labels the read ends with as one more value.
 - GET-MACRO-CHARACTER gives a named function for the eight standard characters, such as `%READ-AS-QUOTE`.
 - SET-MACRO-CHARACTER of such a function writes `(#\' . NIL)`, so C does the work.
 - A program that calls such a function reads on as if the character was just read (`%READ-AS`).
@@ -1160,7 +1176,18 @@ lisp/pprint.lisp.
 - A vector without a comma is a form too, so each evaluation makes a new vector, as in SBCL.
 - `vector_in_backquote` in kernel/lisp/print.c and lisp/pprint.lisp write the short form back.
 - `` `#3(a ,b) `` reads as a call of `%vector-of-length`.
-- A structure or a multidimensional array with a comma stays refused.
+- A structure with a comma inside a backquote reads as a call of the primitive
+  `%STRUCTURE-FROM-PLIST` (`backquoted_structure` in kernel/lisp/read.c, issue #615). The backquote fills
+  the plist in when the form runs.
+- `%STRUCTURE-FROM-PLIST` (kernel/lisp/builtin.c) looks up the constructor under `%CONSTRUCTOR` and calls
+  it with the plist, so a later redefinition of the type still runs.
+- An array of several dimensions with a comma inside a backquote reads as a call of MAKE-ARRAY with
+  `:INITIAL-CONTENTS` (`backquoted_array`, issue #615). Its dimensions come from the shape as read.
+- A splice that changes a row's length makes MAKE-ARRAY refuse the contents when the form runs.
+- `structure_in_backquote` and `array_in_backquote`, in kernel/lisp/print.c and lisp/pprint.lisp, write
+  each form back as it was read.
+- The reader still refuses a `#S` of an undefined type, comma or not: `read_structure` checks the
+  constructor before it calls `backquoted_structure`.
 
 ### The base of the printer
 
@@ -1500,11 +1527,13 @@ lisp/pprint.lisp.
 - `(formatter "...")` is a function that hands its control string and arguments to lisp/format.lisp. It writes
   the text and gives back the arguments not used.
 - The function of lisp/format.lisp gives those unused arguments as a second value.
-- The control string is taken apart at every call.
-- A mistake in the control string is an error when the function is called, where SBCL has it when the macro is
-  expanded.
-- At expansion, only what is no string is refused.
-- Until lisp/format.lisp is loaded, such a function cannot take its control string apart and says so.
+- Once lisp/format.lisp is loaded, the macro takes the control string apart when it expands (issue #467).
+  The function it makes keeps the pieces and runs them at each call, and reads the string no more.
+- A mistake in the control string is then an error at the expansion, as SBCL has it, not at a call.
+- PIECES-OF of lisp/format.lisp holds the string to the letters OBEY knows, so an unknown directive is
+  refused at expansion too, wherever it stands.
+- Until lisp/format.lisp is loaded, such a function cannot take its control string apart and says so. At
+  expansion then only what is no string is refused.
 - The files loaded before lisp/format.lisp do not use FORMATTER.
 
 ### FORMAT and the pretty printer
@@ -1527,17 +1556,37 @@ kernel/lisp/symbol.c.
 - A character is a Unicode code point. Text in and out is UTF-8.
 - The character predicates are in C beside the case functions (kernel/lisp/builtin.c). They include
   BOTH-CASE-P, GRAPHIC-CHAR-P and STANDARD-CHAR-P.
-- UPPER-CASE-P, LOWER-CASE-P, BOTH-CASE-P, ALPHA-CHAR-P and ALPHANUMERICP ask the case functions `capital` and
-  `small`. They have no table of their own.
-- A letter is a letter of ASCII: `(alpha-char-p #\é)` is NIL where SBCL says T.
-- A digit is one of ASCII's ten, or a letter in a radix above ten. SBCL also takes digits of other scripts.
+- UPPER-CASE-P, LOWER-CASE-P and BOTH-CASE-P ask the case functions `capital` and `small`. A capital is a
+  character that `lower` changes, and a small letter one that `upper` changes.
+- `upper` and `lower` fold every character that has a case, not ASCII alone (issue #205). Beyond ASCII they
+  ask `case_delta`, a binary search of the runs and singletons of `kernel/lisp/characters.h`.
+- The tables hold 52 upcase runs and 615 singletons, and the same count for downcase. `tools/characters.py`
+  makes them from UnicodeData.txt.
+- A character has another case when its simple mapping goes there and back, SBCL's rule for BOTH-CASE-P. It
+  holds for every Lu and Ll character, the oddballs U+00DF, U+1E9E, U+0130 and U+0131 included.
+- Titlecase characters (category Lt) have no case either way. CHAR-UPCASE and CHAR-DOWNCASE leave them as
+  they are, and BOTH-CASE-P is NIL for them. This is the one documented limit of the case tables (issue
+  #205).
+- ALPHA-CHAR-P and ALPHANUMERICP ask `is_letter` (kernel/lisp/builtin.c), not `capital` and `small` (issue
+  #382). A letter need have no case: `(alpha-char-p #\é)` and `(alpha-char-p #\ß)` are both T, as SBCL also
+  answers, though `(both-case-p #\ß)` is NIL.
+- `is_letter` finds a character beyond ASCII among the 682 letter ranges of `kernel/lisp/characters.h`: the
+  general categories Lu, Ll, Lt, Lm and Lo.
+- A digit is one of ASCII's ten, or a letter in a radix above ten. A decimal digit of another script is a
+  digit too, for a radix up to 10 (`digit_value`, issue #382).
+- `digit_value` finds such a digit among 76 digit blocks of `kernel/lisp/characters.h`.
+- SBCL refuses `(digit-char-p (code-char #x0660))`, though U+0660 is an Nd zero. ClaraOS answers 0, which is
+  more correct.
+- The reader still takes only the ten digits of ASCII inside a number. You cannot write a number with a
+  digit of another script.
 - GRAPHIC-CHAR-P is SBCL's rule: codes 32 to 126 and every code from 160 on.
 - STANDARD-CHAR-P is true of the 95 graphic characters of ASCII and of the end of a line.
 - Twelve comparisons of characters, CHAR= to CHAR-NOT-LESSP, are C over one loop, `compare_characters`
   (kernel/lisp/builtin.c).
 - Each comparison takes one character or more. The error names the function, and every argument must be a
   character, as in SBCL.
-- The case is ASCII's: `(char-equal #\λ #\Λ)` is NIL here, and T in SBCL.
+- The case is of every letter that has one, not ASCII alone (issue #205): `(char-equal #\λ #\Λ)` is T, as
+  in SBCL.
 - CHARACTER takes a character, or a string or symbol of one character. Anything else is a TYPE-ERROR.
 - CHAR-INT is CHAR-CODE.
 - CHAR-NAME and NAME-CHAR use the reader's table `lisp_character_names` (kernel/lisp/read.c), which the
@@ -1563,7 +1612,8 @@ kernel/lisp/symbol.c.
 - The six case functions of strings are Lisp, with `&key` `:start` and `:end`.
 - A case call that names no part goes to the C functions `%string-upcase` and `%string-downcase`.
 - `%stringy` refuses a wrong argument in the name of the function.
-- A word is a run of ASCII letters and digits. The first character of the part begins a word, as in SBCL.
+- A word is a run of letters and digits, of any script that ALPHANUMERICP knows (issue #205). The first
+  character of the part begins a word, as in SBCL.
 - An NSTRING function takes only a string.
 - A part that the string lacks is a TYPE-ERROR from `%part-end`, as in SBCL.
 
@@ -2353,6 +2403,10 @@ Many functions on numbers are Lisp in lisp/boot.lisp, and random numbers are in 
 - `(make-random-state t)` takes 256 bits from the entropy device, which lisp/random.lisp announces with
   CLARA:PROVIDE-ENTROPY.
 - Otherwise a state begins from the time of day, the timer ticks and a count of states.
+- The first `*RANDOM-STATE*` begins from the clock this way, since lisp/boot.lisp makes it before the
+  entropy device is found. `clara.random:start` begins it anew from the device once found (issue #416).
+  It does this only while the state is still that first object, with the words it began with. A state
+  already drawn from or set goes on as it was.
 - The generator is xoshiro256\*\*, seeded by SplitMix64. SBCL has the Mersenne Twister.
 - A state is a structure of eight slots of half a word. The rule is in C (kernel/lisp/builtin.c).
 - RANDOM throws away biased draws, and never returns the limit of a float.
@@ -2395,7 +2449,7 @@ the debugger, with C in kernel/lisp/builtin.c.
   function.
 - Its names are COMMON-LISP symbols.
 - lisp/clos.lisp also loads in SBCL, and can name `cl::%make-condition` only at its top. So `wrong-program` is
-  the twenty-fourth function there.
+  the 25th function there, after `condition-type-slots` (issue #300) moved it one place down.
 - lisp/host/objects.lisp gives SBCL a PROGRAM-ERROR type with the same text.
 - The class of a name is the property `clara.clos::%class` of the symbol.
 - The key of a method combination is `clara.clos::%method-combination`.
@@ -2521,8 +2575,12 @@ the debugger, with C in kernel/lisp/builtin.c.
 - For a name without a class, `class-above` gives DEFCLASS a CLARA.MOP:FORWARD-REFERENCED-CLASS with the name
   and nothing else, as in SBCL.
 - The stand-in is only in the direct superclasses of the class that named it.
-- FIND-CLASS does not find the stand-in. So the name is not a type and not a method parameter, and has no
-  instances.
+- FIND-CLASS gives the stand-in back, as SBCL does, so a method can take it for a parameter (issue #621).
+  FIND-CLASS still signals its error for a name that no class waits for.
+- A class that waits still has no instances: `fresh` and `a-class` reject it.
+- SUBTYPEP answers for a class that waits, from the classes it is known to be a kind of: `T T` when a defined
+  class above it shows the other side, `NIL NIL` otherwise. It never errors and never finalizes the waiting
+  class (issue #621).
 - `finalize` calls `missing-above` first, at the first use of the class.
 - `missing-above` replaces each stand-in with the class of that name when there is one.
 - When a superclass is still not there, `refuse-waiting` makes the error from that name.
@@ -2534,9 +2592,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - A second definition can make a class wait. Its instances stay as they are.
 - ClaraOS updates such instances when the class can be used again, with the same count that updates each
   instance.
-- A class with `:metaclass` cannot wait.
-- Reason: CLARA.MOP:ENSURE-CLASS makes it from classes, not names, and VALIDATE-SUPERCLASS wants the two
-  classes.
+- A class with `:metaclass` can wait too (issue #621). The plain ENSURE-CLASS, CLARA.MOP:ENSURE-CLASS and the
+  SHARED-INITIALIZE that DEFCLASS runs all resolve superclasses through `class-above`, which gives a stand-in
+  in place of an error.
 
 ### Metaclasses
 
@@ -2547,9 +2605,31 @@ the debugger, with C in kernel/lisp/builtin.c.
 - It has SLOT-VALUE-USING-CLASS, its SETF, SLOT-BOUNDP-USING-CLASS, SLOT-MAKUNBOUND-USING-CLASS,
   CLASS-PROTOTYPE and CLASS-FINALIZED-P.
 - MAKE-INSTANCE and ALLOCATE-INSTANCE are generic functions.
-- Only classes are metaobjects of a program. Classes of slots, generic functions, methods and dependents are
-  not there.
+- Classes, slots and generic functions are metaobjects of a program, since issues #565 and #566. A class of
+  methods or of dependents is not there.
 - A class whose class is STANDARD-CLASS itself never goes through the protocol.
+- DIRECT-SLOT-DEFINITION-CLASS and EFFECTIVE-SLOT-DEFINITION-CLASS are generic functions too (issue #565). A
+  class of classes names a kind of slot with a method of one of them.
+- A slot of a program's kind is an instance of the class that DIRECT-SLOT-DEFINITION-CLASS or
+  EFFECTIVE-SLOT-DEFINITION-CLASS names, kept beside the structure SLOT, as CLASS-SELF is kept beside a class
+  (issue #565). A slot of a class whose class of classes names no kind of its own stays the structure it is,
+  and pays nothing more.
+- CLARA.MOP:STANDARD-INSTANCE-ACCESS reads a slot of an instance by its location, the number that
+  SLOT-DEFINITION-LOCATION gives. Its SETF writes the slot the same way (issue #565).
+- A program defines its own class of generic function with the metaclass
+  CLARA.MOP:FUNCALLABLE-STANDARD-CLASS, named from `:generic-function-class` of DEFGENERIC (issue #566). A
+  call of it goes through the function that CLARA.MOP:COMPUTE-DISCRIMINATING-FUNCTION makes, remade whenever
+  its methods change.
+- CLARA.MOP:SET-FUNCALLABLE-INSTANCE-FUNCTION sets that function by hand. CLASS-OF and SLOT-VALUE give the
+  program's class and its slots, through a SELF instance beside the structure, as #565 keeps a slot's own
+  fields beside it.
+- A method is still of one kind, STANDARD-METHOD. `:method-class` refuses any other class, because a method
+  is a structure with no slots of its own (issue #566).
+- The protocol also has CLARA.MOP:COMPUTE-APPLICABLE-METHODS-USING-CLASSES, COMPUTE-EFFECTIVE-METHOD and
+  MAKE-METHOD-LAMBDA, each a generic function with a default method (issue #566).
+- CLARA.MOP:READER-METHOD-CLASS and WRITER-METHOD-CLASS name the classes of a slot's reader and writer
+  methods, CLARA.MOP:STANDARD-READER-METHOD and STANDARD-WRITER-METHOD, below STANDARD-METHOD (issue #566).
+  DEFCLASS still makes each accessor method a STANDARD-METHOD, not an instance of either.
 - While MAKE-INSTANCE has only its two own methods, it does their work itself, with no generic dispatch.
 - A class keeps three more fields: `metaclass`, `self` (an instance with the slots of the metaclass) and
   `meta` (its instances are classes).
@@ -2559,7 +2639,16 @@ the debugger, with C in kernel/lisp/builtin.c.
 - FINALIZE-INHERITANCE runs more often than in SBCL, because a class is worked out again after any
   redefinition.
 - CLASS-FINALIZED-P is true of every class but a stand-in and a class that waits for a class above it.
-- ClaraOS refuses a redefinition with another `:metaclass`. SBCL uses CHANGE-CLASS.
+- A redefinition with another `:metaclass`, or CHANGE-CLASS of the class itself, gives it the other
+  metaclass, through CHANGE-METACLASS. The class stays the object that it is: its instances, its subclasses
+  and its methods go on with it (issue #567).
+- CHANGE-METACLASS carries a slot that both metaclasses have, and begins a slot that is new to the class from
+  the other metaclass's initform. It calls no UPDATE-INSTANCE-FOR-DIFFERENT-CLASS method (issue #567,
+  Decision 6): the class's instance beside it (`self`) is itself a class of a metaclass, and the default
+  method would call SHARED-INITIALIZE on it, which the class's own SHARED-INITIALIZE `:after` would take for
+  a class and fail on.
+- Keywords given to CHANGE-CLASS of a class are ignored: the other metaclass's slots are carried by name, not
+  run as MAKE-INSTANCE runs them (issue #567, Decision 7).
 - A redefinition cannot make instances into classes, or the reverse. SBCL lets it.
 - The system checks what COMPUTE-SLOTS, COMPUTE-CLASS-PRECEDENCE-LIST or COMPUTE-DEFAULT-INITARGS methods
   give, and refuses what the class cannot keep.
@@ -2568,13 +2657,37 @@ the debugger, with C in kernel/lisp/builtin.c.
 
 ### Readers of the metaobject protocol
 
-- 22 protocol readers are in the package CLARA.MOP, as SBCL has SB-MOP.
+- 29 protocol readers are in the package CLARA.MOP, as SBCL has SB-MOP.
 - They are not in CLARA.CLOS because six names there are cached class readers, such as
   `class-precedence-list`.
 - The CLARA.MOP readers ask the class as it is now. An EQL specializer is `(eql object)`.
+- CLASS-DIRECT-SLOTS, CLASS-SLOTS and the SLOT-DEFINITION-* readers look at a slot's structure or at the
+  instance beside it, whichever the slot is of (issue #565).
+- CLARA.MOP:INTERN-EQL-SPECIALIZER interns an EQL specializer as one object, the same one for EQL objects
+  (issue #566). CLARA.MOP:SPECIALIZER-DIRECT-METHODS takes that object, and CLARA.MOP:EQL-SPECIALIZER-OBJECT
+  reads it back.
 - One slot structure, `#<SLOT OWNER>`, serves direct and effective slots. Its `:type` is checked against
   nothing.
-- There is no `class-direct-subclasses` and no `specializer-direct-methods`.
+- `class-direct-subclasses`, `specializer-direct-methods` and `specializer-direct-generic-functions` scan the
+  classes and the generic functions that are there, at the time a program asks, instead of a kept list (issue
+  #300). A class still does not keep its subclasses: such a list would name a class that a package unload took
+  away, and keeping it right would cost every definition a look.
+- `generic-function-declarations` always gives NIL: the file keeps no declarations of a generic function, and
+  DEFGENERIC's `:declare` is ignored (issue #300, Decision 4).
+
+### Dependents (issue #568)
+
+- A class and a generic function each keep a list of dependents: a class in its own field, a generic function
+  in the structure that its function carries.
+- CLARA.MOP:ADD-DEPENDENT and CLARA.MOP:REMOVE-DEPENDENT add a dependent and take one off, by EQ.
+  ADD-DEPENDENT dedups with PUSHNEW. CLARA.MOP:MAP-DEPENDENTS calls a function with each dependent.
+- CLARA.MOP:UPDATE-DEPENDENT is a generic function with no method of its own. A program writes a method for
+  it, for its own class of classes or generic functions, or for any.
+- `define-anew` calls UPDATE-DEPENDENT with no initargs when a class is defined again. `define-method` calls
+  it with the symbol ADD-METHOD and the method when a generic function gets one.
+- The system calls UPDATE-DEPENDENT for those two changes only. SBCL also calls it on REMOVE-METHOD,
+  REINITIALIZE-INSTANCE of a class and `(setf class-name)`, which ClaraOS does not.
+- A class or a generic function with no dependent pays one look and no more.
 
 ### The generic function is a function
 
@@ -2691,6 +2804,9 @@ the debugger, with C in kernel/lisp/builtin.c.
 - An error with its cause in the world stays a plain error.
 - Examples of plain errors: a class that is not there, an impossible class sequence, a metaclass that does not
   accept the superclass.
+- A DEFMETHOD whose parameters do not agree with the generic function's `&rest`, `&key` or keywords
+  (`goes-with-p`) is a plain error too, a SIMPLE-ERROR, not a PROGRAM-ERROR (issue #298, Decision 1). The
+  ANSI suite asks only for any `error` there.
 - ClaraOS rejects `:allocation :nowhere`. SBCL makes the class, and the slot has no storage.
 - `missing` (lisp/clos.lisp) signals a CELL-ERROR for FIND-CLASS, an unknown type, a method combination and a
   waiting class.
@@ -2766,6 +2882,8 @@ the debugger, with C in kernel/lisp/builtin.c.
 - A range of SINGLE-FLOAT or DOUBLE-FLOAT takes a float of its kind or `*` for an end. Other ends are errors,
   as in SBCL.
 - TYPEP refuses a FUNCTION type with arguments, as the standard says.
+- TYPEP refuses a standalone `(values ...)` type too: it says what a form returns, not what an object is
+  (issue #761).
 
 ### Complex types
 
@@ -2898,6 +3016,9 @@ the debugger, with C in kernel/lisp/builtin.c.
   SBCL for each pair.
 - With `&rest` or `&key`, the answer is NIL and NIL. For five types the host tests permit NIL and NIL where
   SBCL knows more.
+- A standalone `(values ...)` type, apart from the values of a FUNCTION type, compares the same way: each
+  value type of the first must be a subtype of the same one of the second. A type that is no VALUES form
+  stands for its one value (issue #761).
 
 ### Kept answers of SUBTYPEP
 
@@ -3018,17 +3139,19 @@ the debugger, with C in kernel/lisp/builtin.c.
 ### HANDLER-CASE
 
 - A signal leaves for the innermost HANDLER-CASE clause of its type, as THROW leaves for CATCH.
-- A clause of HANDLER-CASE takes a type that C decides alone: the name of a condition type, T, NIL, and an OR,
-  an AND or a NOT of those.
+- A clause of HANDLER-CASE may be for any type that TYPEP knows, as SBCL allows (issue #464). C decides a
+  condition type, T, NIL, and an OR, an AND or a NOT of those itself. Any other type, such as SATISFIES,
+  MEMBER, EQL, a type name that is no condition, or a name that DEFTYPE gave, is TYPEP's to say.
 - Such a type nests to a depth of 16.
 - `clause_name` (kernel/lisp/eval.c) gives the name of a class in a clause of HANDLER-CASE.
-- No Lisp is called to find the clause, so a full stack or a full heap still finds its clause. A REPL's
-  own clause for it lives on that.
+- No Lisp is called to find a clause for a condition type, T, NIL, or an OR, an AND or a NOT of those. A
+  full stack or a full heap still finds such a clause. A REPL's own clause for it lives on that.
 - HANDLER-CASE is not a macro over HANDLER-BIND, as in SBCL, because that calls a function for every handler
   that is asked.
-- TYPEP is not called from C, because it is Lisp, and with SATISFIES it can be any function, in a search that
-  must end.
-- A type that only TYPEP can decide is refused where the form begins, in words that say what is taken.
+- TYPEP decides a clause that C cannot decide itself (`clause_typep`, kernel/lisp/eval.c), where Lisp can
+  run. With SATISFIES it can be any function.
+- A full stack or heap has no room for that call. A clause that only TYPEP can decide is passed over there.
+- A clause whose type is no type at all is refused where the form begins, in words that say what is taken.
 
 ### HANDLER-BIND and errors that C signals
 
@@ -3047,7 +3170,12 @@ the debugger, with C in kernel/lisp/builtin.c.
   which calls the handlers before it undoes anything.
 - The evaluator looks for such a condition where it leaves a call or a special operator. The machine looks
   only during an exit.
-- A full stack or heap is not shown to HANDLER-BIND functions. A HANDLER-CASE takes it.
+- A full stack reaches HANDLER-BIND functions once, through a reserve (issue #434). `take_reserve`
+  (kernel/lisp/eval.c) raises the stack's limit by STACK_RESERVE, 4096 words, and gives half of MARGIN of
+  C stack. That is enough for a function to leave or decline, not to go on. `drop_reserve` gives the
+  reserve back once the stack falls below the limit again (`attend`).
+- A second full stack before the reserve comes back gets the HANDLER-CASEs alone, as a full stack always
+  did. A full heap is unchanged: collection-freed room only, never a reserve.
 
 ### Restarts
 
@@ -3284,7 +3412,10 @@ the debugger, with C in kernel/lisp/builtin.c.
 - The watcher of a generic function carries its structure (`%set-function-structure`), so DEFMETHOD works on a
   traced one.
 - A DEFUN of a traced name keeps the trace, on the new function, as SBCL does.
-- A function of the system is refused, because the watcher writes with such functions.
+- TRACE no longer refuses every function of the system (issue #576). It refuses two kinds of function.
+  One is an instruction of the machine, such as CAR, which the compiler writes in line. The other is a
+  function the watcher itself calls, such as PRIN1. Every other function, MAPCAR and the functions of
+  the CLARA packages among them, can be traced.
 - A name without a function is an UNDEFINED-FUNCTION. SBCL warns.
 - While a line is written, a traced function runs without trace (`%trace-writing`).
 - The lines are those of SBCL: two blanks for each level, the level, a colon, the call, and `name returned`
@@ -3585,8 +3716,9 @@ kernel/lisp/print.c.
 - WARN writes to `*ERROR-OUTPUT*`. A thread that fails says so on `*ERROR-OUTPUT*`.
 - The debugger, and `%give-up` where no debugger stops, use `*DEBUG-IO*`. TIME writes to `*TRACE-OUTPUT*`.
 - DRIBBLE stands in for `*ERROR-OUTPUT*` too, besides `*STANDARD-OUTPUT*` and `*STANDARD-INPUT*`, for as
-  long as its record is open, so a WARN goes into the file (lisp/boot.lisp, issue #619). The debugger's
-  lines still reach the terminal by another path, so they stay out of the file.
+  long as its record is open, so a WARN goes into the file (lisp/boot.lisp, issue #619). It now stands in
+  for `*DEBUG-IO*` as well, so the debugger's prompt and its lines go into the file too (issue #758). What
+  reaches the terminal another way still stays out of the file.
 - As a stream designator, T names `*TERMINAL-IO*` and NIL the standard stream.
 - FORMAT keeps its own rule: T is `*STANDARD-OUTPUT*` and NIL a string.
 
@@ -3869,8 +4001,14 @@ kernel/lisp/print.c.
 
 - The launcher's two remove functions also remove the form. Other undo forms are not written.
 - `(fmakunbound 'name)` removes from /home/defined.lisp the DEFUN or DEFMACRO, the DEFGENERIC and each
-  DEFMETHOD of the name.
-- Accessors of a DEFCLASS stay in the text.
+  DEFMETHOD of the name. The name is held as a symbol (`defined-by`, `taken-p`, issue #308). A name of
+  another package than the one that defined it is a different symbol, and finds nothing. A name that
+  is worked out, as in `(fmakunbound (car names))`, is no symbol at the time it is written, and finds
+  nothing either.
+- A DEFCLASS stays in the text, as it must, when `(fmakunbound 'name)` takes out the reader, writer or
+  accessor that one of its slots made. The FMAKUNBOUND itself goes into the file after the class
+  (`accessor-fmakunbound-p`, `provides-accessor-p`, issue #308). A world made again runs it, and has
+  no such function either.
 - The kept text tells methods apart by qualifiers and specializers. Else a world made again keeps only the
   last method.
 - A MAKUNBOUND at a prompt takes the DEFVAR out of /home/defined.lisp (`taken-back` in lisp/system.lisp).
@@ -3890,6 +4028,13 @@ kernel/lisp/print.c.
 - A mark beside the text is not used: it changes a file that every later system reads and that its owner
   changes by hand.
 - An `(in-package #.(...))` ends what the system knows of the file there, as a package that is not there does.
+- `(ed 'name)` opens the file at the form that defined a function named by a prompt (`place-of-name`,
+  `ed-target`, issue #618). The name is held as a symbol, as FMAKUNBOUND holds it, so one of another
+  package finds its own form.
+- When a function kept no form but a lambda expression, `ed-target` gives that text with no file, and
+  `ed` opens it in Emma (issue #618).
+- A function that kept neither, such as one the kernel compiled with no form to keep, is refused by
+  `ed`, in words that say so.
 
 ### The load of the text in /home
 
@@ -4721,9 +4866,14 @@ fonts, Charter and Twemoji.
   font.
 - A console cell is 8 by 16. An outline cell is a line high and as wide as the widest advance from the space
   to the tilde.
-- A character stands in the middle of its cell and is cut at its edges. Nothing is drawn outside a cell.
-- The reason: a window redraws single cells, and overlap would darken neighbours.
-  Mono italic loses a pale column of pixels.
+- A character stands in the middle of its cell. A row of a font that leans, such as Mono italic, draws as
+  one run. A letter reaches into the cell beside it, and only the run's two ends are cut, not each cell
+  (issue #178).
+- The reason: a window that redraws one cell of a leaning font redraws the cell before and after it too,
+  clipped to the changed cell, in its ink. Nothing darkens, and Mono italic keeps every pixel of its lean.
+- `clara.type:leans-p` says whether a font leans. It asks whether any printable glyph, from the space to
+  the tilde, reaches past the left or right edge of its cell. The console's letters and an upright font
+  that fits do not lean. The answer is cached per font, in `kept-leans`.
 - Any font is accepted. A proportional font gets cells as wide as its widest letter.
 - A terminal has one font. `clara.terminal:with-style` sets a per-cell style, bold, italic, underline or
   strike, for what a program writes next. `styled-font` gives a cached variant of the font for the style.
@@ -4824,17 +4974,22 @@ are the windows of text and their parts.
   with no screen, Delete removes the last character, as before.
 - Ctrl-V types what was copied last (issue #163, `paste`). lisp/windows.lisp hands the console the clipboard
   with `provide-clipboard`, for a world that had the window manager and left it.
-- The console draws a line in the one ink, with no parenthesis colours (issue #150), because a scan of the
-  line at each key would slow the GC stress boot that types through this console.
+- The console colours a keyboard line's parentheses as a REPL window does, through `console-echo`
+  (issue #150). Each pair has its level's colour. A block marks the opening one while the cursor stands
+  right behind its closing one. A serial line stays in the one ink, since a scan at every key would slow
+  the GC stress boot that types through this console.
 - The console keeps the rows that leave the top of its screen, in a ring of page frames (issue #147). Page
   Up and Page Down show the rows before and after the screen, as a REPL window does. The grid of the cells
   and the ring are page frames, not the Lisp heap, so they do not grow the saved world. `show` keeps a cell
   with one store, and `scroll` keeps a row that leaves with one `copy-memory`, so the GC stress boot does
   not feel it. What the substrate drew before Lisp ran is not kept, and shows as blanks once it leaves the
   top. A line that reflows past the top still loses those rows of it.
-- The first prompt keeps no history (issue #167). A line that goes on inside a form begins where the
-  convention has it when the keyboard typed the form, and keeps the serial port's own blanks otherwise
-  (issue #531). The serial port stays byte for byte as it was for each of these.
+- The first prompt keeps history now, with the lines of the REPL windows (issue #167). The arrows up and
+  down bring a line back there, as they do in a window. Only a line the keyboard types is kept. A serial
+  line and a program's read are not, since the gate is `clara.repl:*begun*` being a string and
+  `*form-from-keyboard*` being set. A line that goes on inside a form begins where the convention has it
+  when the keyboard typed the form, and keeps the serial port's own blanks otherwise (issue #531). The
+  serial port stays byte for byte as it was for each of these.
 - The console and the terminal put a line together with one `read-edited-line`, and share the one copy of
   `alike`, `word-character-p`, `word-start` and `word-end`, which the console has since it loads first
   (issue #756). `leftwards`, `rightwards` and `cut-out` differ between them and stay apart.
@@ -4880,6 +5035,10 @@ are the windows of text and their parts.
   as a pointer drag does. A window whose program gives it no other size does not see the key.
 - Alt+Up and Alt+Down belong to the window manager, and no application uses them. Alt+Left and Alt+Right stay
   the terminal's and Ares's.
+- Alt and Shift with an arrow move the focused window by a step, through `move-step` (issue #762). A
+  step is `+SIZE-STEP+` (32) pixels in that direction, and `place` keeps the window on the screen, as it
+  does for a drag by the title. The plain Alt arrows already belong to the window manager and to the
+  terminal and Ares, so the move keys take Shift as well.
 - Input comes to the window manager as calls in the device thread (lisp/input.lisp).
 - The keyboard driver calls a function for every character, the pointer driver one for every change, in the
   device's order.
@@ -5195,8 +5354,10 @@ are the windows of text and their parts.
   with Ctrl-C never stops a form, so Ctrl-C alone always stops a computation (issue #159).
 - The keyboard driver says Shift first for Ctrl with a letter, with `+shift+` added to the control
   character. So Shift-Ctrl-C and Shift-Ctrl-V have codes of their own (issue #159).
-- A key that types no character carries `+shift+` while Shift is held. Emma alone highlights with it. The
-  terminal, Jaid, Parker, Settings, Ares and the launcher's list take the Shift off (issue #157).
+- A key that types no character carries `+shift+` while Shift is held. Emma highlights with it. The
+  terminal takes the Shift off, except for a REPL window's own line, where a movement key keeps it for a
+  keyboard highlight (issue #760). Jaid, Parker, Settings, Ares and the launcher's list take the Shift off
+  (issue #157).
 - A terminal's highlight is two places in rows counted from the first row. It stays through scrolls and Page
   Up.
 - The thread of the mouse draws the rows, with the writers' lock. One function says what each cell stands on.
@@ -5230,8 +5391,13 @@ are the windows of text and their parts.
   break that diff. Building a 4000-character line this way costs 2.4 ms against 0.03 ms for a buffer
   with room, about 30 times less than the 69.3 ms that going on from the character before already saves
   (issue #164).
-- Known limit: a REPL window has no keyboard highlight, since the console line editor gives Shift no
-  meaning (issue #157). Emma highlights with Shift and an arrow, Home, End, Page Up or Page Down.
+- A REPL window's line has a keyboard highlight (issue #760). Shift with an arrow, Home or End extends a
+  selection from where Shift first went down (`terminal-mark`). So does Shift with Ctrl-A, Ctrl-E, or Ctrl
+  or Alt with an arrow for a word.
+- The arrows up and down stay the history, not a selection. A plain movement key, or any other edit, drops
+  the anchor (`keyed`). Ctrl-C and Ctrl-X copy and cut the highlight, and typing replaces it.
+- The first prompt keeps Shift with an arrow as a plain move, with no highlight. `read-edited-line` strips
+  the Shift bit before it dispatches there (issue #760).
 - The first prompt has no pointer, so it highlights and copies nothing, but Ctrl-V types what was copied last
   (issue #163, `clara.console::paste`), for a world that had the window manager and left it with
   `(clara.windows:stop)`. lisp/windows.lisp hands the console the clipboard with `provide-clipboard`.
@@ -5253,9 +5419,18 @@ are the windows of text and their parts.
   on such a parenthesis.
 - The hint shows only where the window shows its parenthesis.
 - lisp/syntax.lisp, the package CLARA.SYNTAX, reads a text one character at a time as kernel/lisp/read.c does,
-  and builds nothing.
+  and builds nothing. It goes by the standard readtable. In a REPL window `*live*` is T, and `scan` asks
+  `*READTABLE*` for the work of each character, through `work-of` (issue #612).
 - Parentheses in a string, comment, bars, after a backslash or in `#\(` do not count. CLARA.SYNTAX never
   fails.
+- A character that does the work of `(`, `)`, `"`, `;`, `|`, `\` or `#` under `*READTABLE*` counts as that
+  one. So a program's own `{` and `}`, given that work with `set-syntax-from-char`, colour and indent as
+  parentheses in a REPL window (issue #612).
+- A macro character of the program's own, from `set-macro-character`, reads what only its function knows.
+  `scan` leaves it unknown: it counts as no parenthesis, and the parentheses around it still count.
+- Emma and the first prompt keep the standard readtable, since `*live*` stays NIL for them, its default.
+  The first prompt now colours a keyboard line's parentheses by that readtable too (issue #150). Its
+  indentation still goes by the standard readtable, through the same `scan` and `things`.
 - The state at a place is an immutable value: context, what the previous character began, and the open
   parentheses.
 - Emma keeps the state at the end of each line above the cursor. It knows unchanged lines by shared conses,
@@ -5265,6 +5440,9 @@ are the windows of text and their parts.
   scans from the start for any other change.
 - Reason: a full re-scan at every character grows with the square of the line's length. Going on from the
   character before stays flat: 72.6 ms fell to 3.3 ms at 4000 characters, measured outside the kernel.
+- The console does the same for a keyboard line at the first prompt (`line-colours`, issue #150). It keeps
+  `*scanned*` and `*scanned-at*`, its own end-state, and goes on from there for one character added at the
+  end.
 - `clara.repl:*begun*` says what the line being read continues from. Only the REPL knows what became
   of earlier lines.
 - The terminal records where it drew each character of read lines, with rows counted from the first row.
@@ -5272,9 +5450,9 @@ are the windows of text and their parts.
 - The colours are `clara.syntax:*colors*`, `*stray*` and `*hint*`, each red, green and blue. NIL turns one
   off.
 - Five of the six colours have a contrast of 7 to 1 or more against the paper. The purple has 6.96 to 1.
-- The first prompt and the serial port show none of this (issue #150). The first prompt now echoes its line
-  for itself (issue #318), but in the one ink: a scan of the line at each key would slow the GC stress boot
-  that types through this console.
+- A keyboard line at the first prompt shows these colours too (issue #150). The console already echoes
+  such a line for itself (issue #318), and now scans it as it grows. The serial port shows none of this: a
+  scan at every key there would slow the GC stress boot that types through this console.
 
 ### Indentation of a form
 
@@ -5401,7 +5579,8 @@ are the windows of text and their parts.
 - The file can grow past `clara.terminal:*lines-kept*` in one world. The next start trims it and writes it
   again.
 - The terminal keeps the history (lisp/terminal.lisp). The REPL knows nothing of it.
-- The first prompt and the serial port keep no history.
+- The first prompt now keeps history too, for a line the keyboard types (issue #167). The serial port
+  still keeps none.
 - Only lines read while `clara.repl:*begun*` is set are kept. A program's lines are not kept.
 - `clara.console:read-edited-line` asks an optional function about keys that type no character. A line it
   returns replaces the current one.
@@ -5475,13 +5654,22 @@ are the windows of text and their parts.
   it whole.
 - The terminal keeps what joins a cell, the joiner and `U+FE0F`, in a note beside the cell's colour. A
   copy from the terminal gives back the text as it was written. A flag copies as its two letters, and a
-  heart with `U+FE0F` keeps it. The display stays as it was. Only the terminal's copy is faithful.
-  `clara.draw:in-cells` and `from-cells` do not keep a join.
+  heart with `U+FE0F` keeps it. `clara.draw:in-cells` and `from-cells` do not keep a join.
+- The terminal's display now draws such a run as one picture too (issue #763). This holds for program
+  output and for a typed or pasted flag or skin-tone pair (`joins-of`, `draw-cell`, `draw-row`). `put`
+  redraws the run when a typed run's last cell arrives. Only a sequence joined by a silent character
+  alone (the U+200D family, `U+FE0F`), typed or pasted a character at a time, still shows one cell at a
+  time. Its value and a copy of it stay faithful all the same.
 - Jaid, Parker and Settings draw it the same way, with `fit` (and Settings' `fit-text`) cutting a row
   between two characters and never inside an emoji. Emma draws the same picture, across two cells, with
   `clara.draw:in-cells` (issue #249). The emoji's text is unchanged in the line, one character, as before.
   A place in the line and the cell it stands in are joined by the width of the characters before the place.
   So the cursor, a click and a highlight all count an emoji as two cells. The console before the window
+  manager has no emoji.
+- At the window's last column, Emma keeps the two cells of an emoji together (`row-text`, issue #765).
+  When the cursor is not there, the last cell is blank, not a box, and the emoji waits for a scroll.
+- The horizontal scroll of a long line (`go-near`) rounds to a place, never to the middle of an emoji's
+  two cells (issue #765). So the emoji at the cursor always shows whole.
   manager has no emoji.
 - Emoji, the seventh application, shows the pictures that stand by themselves in a grid. Enter or a click
   copies the pick, and Ctrl-V types it in any window (issue #251).
@@ -6046,6 +6234,10 @@ runs the suite. The CI workflows are in .github/workflows.
   has 300 s, or 450 s on x86_64 (`TIMEOUT=` in the Makefile), and CI is slower than the Mac.
 - tools/stress.txt tests CONTINUE through a handler of KEYBOARD-INTERRUPT, because a debugger under a
   collection at every safe point is too slow for a boot.
+- Its first form sets `clara.repl:*record*` and `clara.terminal::*keeper*` to NIL. A write to
+  /home/defined.lisp or to /home/history.txt under a collection at every safe point is too slow for a
+  boot. Without it, the line `(+ 40 2)` that the keyboard types there goes into /home/history.txt at
+  Enter (issue #167), and that one write took 107 s.
 - It defines `quick-stress-sum` (code for the processor) before `(cl::%collect-every 1)`. One form runs it,
   the handler makes a list of 5 lists, and the answer is `(T 5)`. It ran the machine's `stress-sum` as well
   until issue #750: one form in place of two makes the boot shorter, and the evaluator's half of the boot

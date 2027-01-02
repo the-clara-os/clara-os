@@ -250,6 +250,12 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
   20,000,000-call loop timed VM returns at 240 ms (HVF) and 3847 ms (emulated), against 237 ms and 4083 ms
   on main, within noise. Code for the processor returns through its own epilogue, with no such place, so
   `out` shows no values there.
+- **A per-return check for a step-out value costs about 7% of a small plain call (issue #759).** 300
+  million calls of `(defun f (x) x)` in a tight loop, aarch64 under HVF: main runs at 710 ms min. A check
+  at the native return epilogue runs at 760 ms, +7.0% min to min. The load of `step_out` and the compare
+  cost about 0.17 ns on a ~2.37 ns call, over the issue's 1% limit. `out` on such a frame still shows the
+  caller alone, with no values. A design with no plain-call cost needs return-address patching in
+  arch/*/entry.S.
 
 ## `struct lisp_machine` and where the code lies
 
@@ -606,6 +612,17 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
   `lisp_fail_as("UNBOUND-VARIABLE", "NAME", x, "...")` makes one of a type that `lisp/boot.lisp` defines.
   Give a slot, or NULL for none.
 - **A full stack or heap is a STORAGE-CONDITION.** No handler for errors takes it.
+- **A HANDLER-CASE clause may be for any type that TYPEP knows (issue #464).** C decides a condition
+  type, T, NIL, and an OR, AND or NOT of those itself (`clause_well_formed`, `covers`, eval.c). Any other
+  type, such as SATISFIES, MEMBER, EQL, a non-condition type name or a DEFTYPE name, is `clause_typep`'s
+  to ask, where Lisp can run. A full stack or a full heap has no room for that call, and passes such a
+  clause over (`clause_for`, mode FRAMES).
+- **A full value stack gives a HANDLER-BIND function a reserve, once (issue #434).** `take_reserve`
+  (eval.c) raises `lisp_machine.stack_end` by STACK_RESERVE, 4096 words, and lowers `g_c_limit` by half of
+  MARGIN. That is enough for a function to leave or decline, not to go on. `drop_reserve` (`attend`) gives
+  it back once the stack falls below the limit again. A second full stack before that gets the
+  HANDLER-CASEs alone, as a full stack always did. A full heap keeps its old behaviour: collection-freed
+  room only, never a reserve.
 - **Make a TYPE-ERROR with `lisp_type_error`, never with `lisp_fail_as` (issue #476).** Write
   `lisp_type_error(x, lisp_type("INTEGER"), "...", ...)`. The condition needs both the given value and
   the wanted type.

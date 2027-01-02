@@ -217,6 +217,10 @@ def"
 "the cat The Cat The cat THE CAT"
 > (format nil "~:(~a~)" "o'neill's 3rd try-out")
 "O'Neill'S 3rd Try-Out"
+> (format nil "~(~a~) ~:(~a~) ~@(~a~) ~:@(~a~)" "éÀ bÇ" "éÀ bÇ" "éÀ bÇ" "éÀ bÇ")
+"éà bç Éà Bç Éà bç ÉÀ BÇ"
+> (format nil "~:(~a~)" "a—b π2x")
+"A—B Π2x"
 > (format nil "~@(~a~)" "  ...and THEN")
 "  ...And then"
 > (format nil "~(~a ~:(~a~) ~a~)" 'one 'two 'three)

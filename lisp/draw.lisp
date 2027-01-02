@@ -32,7 +32,7 @@
   (:export "START" "SCREEN" "COLOR"
            "ALLOCATE-SURFACE" "FREE-SURFACE" "SURFACE-P" "SURFACE-WIDTH" "SURFACE-HEIGHT" "PIXEL"
            "FILL-RECTANGLE" "DRAW-RECTANGLE" "COPY-RECTANGLE" "DRAW-BITMAP" "DRAW-SHADES" "DRAW-TEXT" "TEXT-WIDTH"
-           "DRAW-CELLS" "CELL-WIDTH" "CELL-HEIGHT" "PROVIDE-FONTS"
+           "DRAW-CELLS" "CELL-RUN" "CELL-WIDTH" "CELL-HEIGHT" "PROVIDE-FONTS"
            "EMOJI-P" "+TAKEN+" "IN-CELLS" "FROM-CELLS"
            "WITH-CLIP" "DAMAGE" "ADD-DAMAGE" "TAKE-DAMAGE" "SHOW"))
 (in-package "CLARA.DRAW")
@@ -325,8 +325,8 @@
 ;; The last three are for a text in the console's letters that has emoji in
 ;; it, whose pictures are a font's: how wide it is, the text drawn, and the
 ;; text drawn a character to the cell.
-(defun provide-fonts (width draw cell-width cell-height cells &optional letters-width letters letter-cells)
-  (setq *fonts* (list width draw cell-width cell-height cells letters-width letters letter-cells))
+(defun provide-fonts (width draw cell-width cell-height cells &optional letters-width letters letter-cells cell-run)
+  (setq *fonts* (list width draw cell-width cell-height cells letters-width letters letter-cells cell-run))
   t)
 
 (defun fonts ()
@@ -545,13 +545,24 @@
 ;; one that has not is a character that the font has no glyph for, like any
 ;; other. The glyphs are drawn in COLOR, and the cells are filled with
 ;; BACKGROUND first, or left as they are without one.
-(defun draw-cells (surface x y string color &optional background font)
+(defun draw-cells (surface x y string color &optional background font joins)
   (cond (font
-         (funcall (nth 4 (fonts)) surface x y string color background font))
+         (funcall (nth 4 (fonts)) surface x y string color background font joins))
         ((or (null (nth 7 *fonts*)) (plain-p string))
          (draw-letters surface x y string color background))
         (t
-         (funcall (nth 7 *fonts*) surface x y string color background))))
+         (funcall (nth 7 *fonts*) surface x y string color background joins))))
+
+;; The run of cells that COLUMN is in, when it is drawn as a picture of
+;; several cells: a flag, a hand in a colour, or a sequence joined by U+200D
+;; (issue #763). (start . cells), or NIL for a cell that stands by itself.
+;; JOINS is a vector as long as STRING with the characters each cell keeps
+;; for a copy (issue #252), or NIL. FONT is one of CLARA.TYPE's, or NIL for
+;; the console's letters. A cell that is redrawn by itself, under a highlight
+;; or a colour, finds its run this way, so the picture stays whole.
+(defun cell-run (string column &optional joins font)
+  (and *fonts* (nth 8 *fonts*) (not (plain-p string))
+       (funcall (nth 8 *fonts*) string joins column font)))
 
 ;; STRING in the console's letters, a character to the cell: its letter, or
 ;; the box that stands for a character without one, and nothing for +TAKEN+.

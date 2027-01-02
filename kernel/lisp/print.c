@@ -1610,11 +1610,71 @@ static int vector_in_backquote(lisp x, lisp *list)
            (lisp_is_cons(*list) || *list == LISP_NIL);
 }
 
+/* Whether x is (UNQUOTE (%STRUCTURE-FROM-PLIST (QUOTE name) (QUASIQUOTE plist))),
+ * which is what the reader makes of a #S with a comma in it inside a
+ * backquote (backquoted_structure, read.c), and the name and the plist. */
+static int structure_in_backquote(lisp x, lisp *name, lisp *plist)
+{
+    lisp cl = lisp_roots.common_lisp, call, rest;
+
+    if (!list_of_two(x, lisp_roots.unquote, &call) || !lisp_is_cons(call) ||
+        lisp_as_cons(call)->car != lisp_symbol_in(cl, "%STRUCTURE-FROM-PLIST", 0))
+        return 0;
+    rest = lisp_as_cons(call)->cdr; /* ((quote name) (quasiquote plist)) */
+    return lisp_is_cons(rest) && list_of_two(lisp_as_cons(rest)->car, lisp_roots.quote, name) && lisp_is_symbol(*name) &&
+           lisp_is_cons(lisp_as_cons(rest)->cdr) && lisp_as_cons(lisp_as_cons(rest)->cdr)->cdr == LISP_NIL &&
+           list_of_two(lisp_as_cons(lisp_as_cons(rest)->cdr)->car, lisp_roots.quasiquote, plist) &&
+           (lisp_is_cons(*plist) || *plist == LISP_NIL);
+}
+
+/* Whether x is (UNQUOTE (MAKE-ARRAY (QUOTE dims) :INITIAL-CONTENTS
+ * (QUASIQUOTE contents))), which is what the reader makes of a #nA with a
+ * comma in it inside a backquote (backquoted_array, read.c). It gives the
+ * rank, the count of dimensions, and the contents. */
+static int array_in_backquote(lisp x, int64_t *rank, lisp *contents)
+{
+    lisp cl = lisp_roots.common_lisp, call, rest, dims;
+
+    if (!list_of_two(x, lisp_roots.unquote, &call) || !lisp_is_cons(call) ||
+        lisp_as_cons(call)->car != lisp_symbol_in(cl, "MAKE-ARRAY", 1))
+        return 0;
+    rest = lisp_as_cons(call)->cdr; /* ((quote dims) :initial-contents (quasiquote contents)) */
+    if (!lisp_is_cons(rest) || !list_of_two(lisp_as_cons(rest)->car, lisp_roots.quote, &dims) ||
+        (!lisp_is_cons(dims) && dims != LISP_NIL))
+        return 0;
+    rest = lisp_as_cons(rest)->cdr;
+    if (!lisp_is_cons(rest) || lisp_as_cons(rest)->car != lisp_symbol_in(lisp_roots.keyword, "INITIAL-CONTENTS", 1) ||
+        !lisp_is_cons(lisp_as_cons(rest)->cdr) || lisp_as_cons(lisp_as_cons(rest)->cdr)->cdr != LISP_NIL ||
+        !list_of_two(lisp_as_cons(lisp_as_cons(rest)->cdr)->car, lisp_roots.quasiquote, contents))
+        return 0;
+    for (*rank = 0; lisp_is_cons(dims); dims = lisp_as_cons(dims)->cdr)
+        ++*rank;
+    return 1;
+}
+
 static void print_list(struct printer *p, lisp x)
 {
     const struct lisp_cons *c = lisp_as_cons(x);
-    lisp items;
+    lisp items, name, plist;
+    int64_t rank;
 
+    if (structure_in_backquote(x, &name, &plist)) {
+        put_text(p, "#S("); /* `#S(point :x ,n), as it was written */
+        print_object(p, name);
+        for (lisp e = plist; lisp_is_cons(e); e = lisp_as_cons(e)->cdr) {
+            put_char(p, ' ');
+            print_nested(p, lisp_as_cons(e)->car);
+        }
+        put_char(p, ')');
+        return;
+    }
+    if (array_in_backquote(x, &rank, &items)) {
+        put_char(p, '#'); /* `#2A((1 ,n) (3 4)), as it was written */
+        put_number(p, (uint64_t)rank, 10);
+        put_char(p, 'A');
+        print_nested(p, items);
+        return;
+    }
     if (vector_in_backquote(x, &items)) {
         put_char(p, '#'); /* `#(a ,b), as it was written */
         if (items == LISP_NIL) {

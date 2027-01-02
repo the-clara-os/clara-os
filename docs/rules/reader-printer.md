@@ -95,8 +95,9 @@ Issue #507 is about this part since 0.0.215. `DESIGN.md` has the decisions, "Mac
 - **Keep C able to take a readtable of one slot.** A world of an older kernel has one.
 - **In read.c, ask `meaning_of`, `blank`, `escapes` or `ends_token` what a character is.** Each place does.
   A new comparison with `'('` or `';'` there is a mistake.
-- **The reader calls `%READER-MACRO` for a Lisp function.** It takes back `(place)` or `(place value)`. Any
-  other answer is for a text that stops short.
+- **The reader calls `%READER-MACRO` for a Lisp function.** It takes back `(place labels)` or
+  `(place labels value)`, the labels of the read that the function started (issue #611). Any other answer
+  is for a text that stops short.
 - **Nothing in lisp/boot.lisp keeps a closure that a DEFVAR made at load time.** The file loads two times, and
   the first time it is walked. `new_world` panics over a walked function that is left. This is why the eight
   standard macro characters have named functions (`%standard-macros`).
@@ -199,6 +200,9 @@ Issue #204 is about this part, and `DESIGN.md` has the decisions.
 - **A directive that takes a control string from its arguments takes a function there too.**
 - **A condition's control string cannot be a function (#469).** `condition_of` in C refuses a function for
   ERROR, SIGNAL and WARN. `%said` in lisp/boot.lisp has nothing to say for one.
+- **FORMATTER pieces are reusable across calls.** `run` and `obey` read the directive structures and never
+  mutate them, and `settle` makes a fresh list at each call. So one parse can feed every call of a
+  FORMATTER function (issue #467).
 
 ## The tests of FORMAT
 

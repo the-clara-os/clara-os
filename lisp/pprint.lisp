@@ -923,6 +923,39 @@
                      (listp (cadr filled))
                      (values t (cadr filled))))))))
 
+;; Whether a form is (UNQUOTE (%STRUCTURE-FROM-PLIST (QUOTE name) (QUASIQUOTE
+;; plist))), what the reader makes of a #S with a comma in it inside a
+;; backquote (kernel/lisp/read.c). The name and the plist come back as two
+;; more values, so the form is written back as the #S it was read from
+;; (kernel/lisp/print.c).
+(defun structure-in-backquote (form)
+  (and (eq (car form) 'cl::unquote) (consp (cdr form)) (null (cddr form))
+       (let ((call (cadr form)))
+         (and (consp call) (eq (car call) 'cl::%structure-from-plist)
+              (consp (cdr call)) (consp (cddr call)) (null (cdddr call))
+              (let ((quoted (cadr call)) (filled (caddr call)))
+                (and (consp quoted) (eq (car quoted) 'quote) (consp (cdr quoted)) (null (cddr quoted))
+                     (symbolp (cadr quoted))
+                     (consp filled) (eq (car filled) 'cl::quasiquote) (consp (cdr filled)) (null (cddr filled))
+                     (listp (cadr filled))
+                     (values t (cadr quoted) (cadr filled))))))))
+
+;; Whether a form is (UNQUOTE (MAKE-ARRAY (QUOTE dims) :INITIAL-CONTENTS
+;; (QUASIQUOTE contents))), what the reader makes of a #nA with a comma in it
+;; inside a backquote (kernel/lisp/read.c). The rank and the contents come
+;; back as two more values.
+(defun array-in-backquote (form)
+  (and (eq (car form) 'cl::unquote) (consp (cdr form)) (null (cddr form))
+       (let ((call (cadr form)))
+         (and (consp call) (eq (car call) 'make-array)
+              (consp (cdr call)) (consp (cddr call)) (consp (cdddr call)) (null (cddddr call))
+              (let ((quoted (cadr call)) (key (caddr call)) (filled (cadddr call)))
+                (and (consp quoted) (eq (car quoted) 'quote) (consp (cdr quoted)) (null (cddr quoted))
+                     (listp (cadr quoted))
+                     (eq key :initial-contents)
+                     (consp filled) (eq (car filled) 'cl::quasiquote) (consp (cdr filled)) (null (cddr filled))
+                     (values t (length (cadr quoted)) (cadr filled))))))))
+
 ;; Does a method of PRINT-OBJECT write OBJECT? The printer asks the same
 ;; of a structure and of a condition (written_by_lisp, kernel/lisp/print.c):
 ;; the name of its type has CL::%PRINTED on its property list, or the name
@@ -970,15 +1003,25 @@
            (unless (met object stream)
              (let ((mark (shorthand object)) (*met* object))
                (multiple-value-bind (vector items) (vector-in-backquote object)
-                 (cond (vector
-                        (write-string "#" stream)
-                        (if items
-                            (pprint-fill stream items)
-                            (write-string "()" stream)))
-                       (mark
-                        (write-string mark stream)
-                        (write-parts (cadr object) stream))
-                       (t (pprint-fill stream object)))))))
+                 (multiple-value-bind (struct name plist) (structure-in-backquote object)
+                   (multiple-value-bind (array rank contents) (array-in-backquote object)
+                     (cond (struct
+                            (write-string "#S" stream)
+                            (pprint-fill stream (cons name plist)))
+                           (array
+                            (write-string "#" stream)
+                            (prin1 rank stream)
+                            (write-string "A" stream)
+                            (pprint-fill stream contents))
+                           (vector
+                            (write-string "#" stream)
+                            (if items
+                                (pprint-fill stream items)
+                                (write-string "()" stream)))
+                           (mark
+                            (write-string mark stream)
+                            (write-parts (cadr object) stream))
+                           (t (pprint-fill stream object)))))))))
           ((and (vectorp object) (not (stringp object)) (not (bit-vector-p object))
                 *print-array* (not *print-readably*))
            (unless (met object stream)

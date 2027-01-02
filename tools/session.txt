@@ -83,6 +83,8 @@ error: division by zero
 (1.4142135 2.7182817 3.0 1.4142135 0.8414709848078965d0 -1.2246467991473532d-16 4)
 > (let ((*random-state* (make-random-state t))) (list (< -1 (random 10) 10) (< (random 1.0) 1) (type-of *random-state*)))
 (T T RANDOM-STATE)
+> (flet ((after (state init-state init-words) (let ((cl::%entropy (lambda () (list 9 9 9 9 9 9 9 9))) (cl::%initial-random-state init-state) (cl::%initial-random-words init-words) (*random-state* state)) (cl::%seed-random-from-device) (cl::%random-state-words *random-state*)))) (let ((first (cl::%random-state (list 1 2 3 4 5 6 7 8))) (drawn (cl::%random-state (list 1 2 3 4 5 6 7 0))) (other (cl::%random-state (list 1 2 3 4 5 6 7 8)))) (list (after first first (list 1 2 3 4 5 6 7 8)) (after drawn drawn (list 1 2 3 4 5 6 7 8)) (after other first (list 1 2 3 4 5 6 7 8)))))   ; CLARA.RANDOM:START begins the first state anew from the device, but only while nobody drew from it or set it (issue #416)
+((9 9 9 9 9 9 9 9) (1 2 3 4 5 6 7 0) (1 2 3 4 5 6 7 8))
 > (defvar *third* (/ 1 3.0d0))
 *THIRD*
 > (progn (defvar *tally* (make-hash-table :test 'equal)) (defvar *marks* (make-hash-table))
@@ -118,6 +120,10 @@ error: a ratio whose denominator is zero, at line 1, column 50
 FOREVER
 > (forever 1)
 error: the stack is full: the forms are nested too deep, or a function calls itself without end
+> (handler-bind ((storage-condition (lambda (c) (throw 'refilled 'called)))) (catch 'refilled (forever 1))) ; a full stack now reaches HANDLER-BIND, in a reserve
+CALLED
+> (handler-case (handler-bind ((storage-condition (lambda (c) c))) (forever 1)) (storage-condition () 'outer-took)) ; a function that declines lets the HANDLER-CASE take it
+OUTER-TOOK
 > (define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)))
 LOW-FUEL
 > (progn (defun plain-reader (x) x)                                        ; a reader of a condition is a method, and
@@ -277,6 +283,8 @@ and from a function
 THIS is one
 2 and 3
 (4)
+> (functionp (formatter "~Q"))                                           ; a mistake in the control string is an error at the expansion now, not at a call (issue #467)
+error: FORMAT does not know the directive #\Q in "~Q"
 > (format nil "~,2e|~,2,,0e|~,2,,-1e|~,2g|~10,2,1,,'*e|~6e" 9.996 9.992084e17 9.996 9.996e9 9.996e-10 9.9996)
 "1.00e+1|0.10e+19|0.01e+3|1.00e+10|   1.00e-9|1.0e+1"
 > (format nil "~@? tr~:@P, ~:*~A and ~A" (formatter "~D") 1 2)
@@ -704,6 +712,14 @@ Backtrace for: #<THREAD "REPL">
 0: (SPIN)
 ^A top
 0] top
+> (let* ((out (make-string-output-stream)) (*trace-output* out)) (trace mapcar) (mapcar #'1+ '(1 2)) (prog1 (not (null (search "MAPCAR" (get-output-stream-string out)))) (untrace mapcar)))   ; a function of the system that is neither an instruction nor one a trace calls can be traced now, and a call of it is shown (issue #576)
+T
+> (trace car)                                                            ; an instruction is refused: the compiler writes its calls in line
+error: CAR is an instruction of the machine, and a trace would miss each call that the compiler wrote in line
+> (trace prin1)                                                          ; and so is a function that the trace itself calls
+error: PRIN1 is a function that a trace itself calls, and a trace of it would have no end
+> (prog1 (equal (trace clara:copy-file) '(clara:copy-file)) (untrace clara:copy-file))   ; the functions of the CLARA packages can be traced too
+T
 > (multiple-value-bind (x y) (clara.input:pointer)
     (loop (clara:wait-event (clara.input:pointer-changed))
           (multiple-value-bind (x1 y1 buttons) (clara.input:pointer)
@@ -1433,6 +1449,8 @@ AGAIN
 ("> (list 1 (+ 1 1))" "(1 2)" "> (format t \"said~%\")" "said" "NIL" "> (progn (princ \"no new line\")" "         (values))" "no new line" "> (dribble)" "> 'again" "AGAIN" "> (dribble)")
 > (list (dribble) cl::%dribbles (delete-file "/deep/er/talk.txt"))                ; no record is open, and ending none is nothing
 (NIL NIL T)
+> (let ((*debug-io* (make-two-way-stream (make-string-input-stream "the answer") (make-string-output-stream)))) (dribble "/deep/er/talk.txt") (format *debug-io* "Q: ") (let ((a (read-line *debug-io*))) (dribble) (list a (prog1 (with-open-file (in "/deep/er/talk.txt") (read-line in)) (delete-file "/deep/er/talk.txt")))))   ; the record stands in for *DEBUG-IO* too, so the debugger's prompt and its answer go into it (issue #758)
+("the answer" "Q: the answer")
 > (defstruct pin-586 x y)
 PIN-586
 > (defvar *seen* (list 1 "two" (make-pin-586 :x 3 :y 4)))
@@ -1470,8 +1488,8 @@ A number looks at that part, U goes back up, S sets a part (S 1 'new), Q ends.
 inspect> q
 > (list *seen* (makunbound '*seen*))
 ((1 "two" #S(PIN-586 :X 3 :Y 42)) *SEEN*)
-> (ed 'car)                                                                ; ED opens files, and no function has one
-error: ED opens a file, and nothing kept the text that defined CAR
+> (ed 'car)                                                                ; a function that kept no form and no lambda expression (issue #618)
+error: ED opens the text that defines a function, and nothing kept the text that defined CAR
 > (ed 5)
 error: ED takes the name of a file or of a function, or nothing, and 5 is none
 > (setq *print-circle* t)                                                  ; what an object holds twice is written once,
@@ -1713,6 +1731,10 @@ abcdef
 (T 2 1)
 > (list (eql clara.console::*key-left* clara.input:+left+) (eql clara.console::*key-up* clara.input:+up+) (and clara.console::*clipboard* t) (multiple-value-list (clara.console::line-recall clara.input:+left+ "abc" 3)) (multiple-value-list (clara.console::line-recall clara.input:+end+ "abc" 0)))
 (T T T ("abc" 2) ("abc" 3))
+> (let ((clara.console::*history-get* (lambda () '("(b)" "(a)"))) (clara.console::*asked* nil) (clara.console::*asked-at* -1) (clara.console::*asked-left* nil)) (list (clara.console::line-recall clara.input:+up+ "" 0) (clara.console::line-recall clara.input:+up+ "(b)" 3) (clara.console::line-recall clara.input:+up+ "(a)" 3) (clara.console::line-recall clara.input:+down+ "(a)" 3) (clara.console::line-recall clara.input:+down+ "(b)" 3))) ; the arrows up and down bring back the lines a REPL read, at the first prompt too (#167)
+("(b)" "(a)" NIL "(b)" "")
+> (let ((clara.repl:*begun* "") (clara.console::*echoed* "") (clara.console::*scanned* nil) (clara.console::*scanned-at* -1)) (multiple-value-bind (inks open open-ink) (clara.console::line-colours "(a)" 0 3) (list (equal inks (list (cons 0 (clara.syntax:color 0)) (cons 2 (clara.syntax:color 0)))) open (eql open-ink (clara.syntax:color 0))))) ; a line the keyboard types is coloured by its parentheses, as a window's is (#150)
+(T 0 T)
 > (progn (setf (clara.windows:clipboard) "xy") (let ((clara.console::*reading* t)) (clara.console:key-typed 22)) (prog1 (copy-list clara.console::*keys*) (clara:with-lock-held (clara.console::*keys-lock*) (setq clara.console::*keys* nil)) (setf (clara.windows:clipboard) "")))
 (120 121)
 > (let ((cols clara.console::*columns*) (rows clara.console::*rows*)) (clara:with-lock-held (clara.console::*lock*) (setq clara.console::*kept-count* 0 clara.console::*kept-first* 0 clara.console::*view* 0 clara.console::*row* 0 clara.console::*column* 0) (clara.unsafe:fill-memory-32 clara.console::*grid* (* rows cols) 32) (dotimes (i (+ 2 rows)) (clara.console::show (char-code (digit-char (mod i 10)))) (clara.console::show 10))) (clara.console:key-typed clara.input:+page-up+) (let ((up (plusp clara.console::*view*)) (digit (and (digit-char-p (code-char (clara.console::view-cell 0 0))) t))) (clara.console:key-typed clara.input:+page-down+) (list (plusp clara.console::*kept-count*) up digit (zerop clara.console::*view*))))
@@ -1981,13 +2003,13 @@ OK
         (shows 22 "(1 K) "))                                             ; and the form is read with the blanks in it
 ^T (k))
 (T OK T T)
-> (clara.terminal:history)                                               ; what was read in a window, the newest line first
-("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)")
+> (clara.terminal:history)                                               ; what was read, the newest first: the windows' lines,
+("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)" "\"Key\"" "(+ 40 2)")
 > (let ((lines (with-open-file (in "/home/history.txt") (loop for line = (read-line in nil) while line collect line))))
     (list (length lines) (char (first (last lines)) 0)                   ; and as /home/history.txt has it, the oldest first:
           (equal (reverse (clara.terminal:history))                      ; the line that went on with a form has a tab
                  (mapcar (lambda (line) (string-left-trim '(#\Tab) line)) lines))))
-(14 #\Tab T)
+(16 #\Tab T)
 > (defun bar-in (column row)                                            ; is the cursor of the window on top under that
     (= (clara.draw:pixel (clara.windows:window-surface (clara.windows:focused-window)) (* 8 column) (+ 15 (* 16 row)))
        (clara.draw:color 232 227 244)))                                  ; cell? The keys of a line at a kernel (#706):
@@ -2596,6 +2618,11 @@ OK
   (unsigned-byte 8)) '(complex ratio)) (sub '(complex single-float) '(complex double-float)) (sub '(complex (and
   integer (satisfies oddp))) '(complex single-float)) (upgraded-complex-part-type '(signed-byte 16))))
 ((NIL T) (NIL T) (T T) (T T) T (T T) (NIL T) (NIL NIL) RATIONAL)
+> (flet ((sub (a b) (multiple-value-list (subtypep a b)))) (list (sub '(values integer) '(values integer)) (sub
+  '(values integer) '(values number)) (sub '(values number) '(values integer)) (sub '(values integer integer)
+  '(values integer)) (sub '(values) '(values)) (sub '(values) '(values integer)) (handler-case (typep 5 '(values
+  integer)) (error (c) (princ-to-string c)))))
+((T T) (T T) (NIL T) (T T) (T T) (NIL T) "TYPEP cannot ask an object about a VALUES type: it says what a form returns, not what an object is")
 > (let ((c (make-condition '(and simple-error type-error) :datum 5 :expected-type 'symbol :format-control
   "~A is lost" :format-arguments '(it)))) (list (type-of (make-condition '(or program-error type-error))) (typep
   c '(and simple-error type-error)) (type-error-datum c) (princ-to-string c) (symbol-name (type-of c)) (eq

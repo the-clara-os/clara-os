@@ -642,6 +642,9 @@ struct lisp_reader {
     unsigned passed;      /* how many forms a dry reader has passed in the form that Lisp would have run for */
     lisp given;           /* a cons of whoever comes back with a text when more of it is there, or NIL (again, read.c) */
     lisp again;           /* what is left in it from the read before this one */
+    /* For a macro character whose function reads with the form around it (read_by_lisp, %READ; issue #611): */
+    lisp seed_labels;     /* the labels of that form, which this read begins with, or NIL: set after lisp_reader_init */
+    unsigned seed_backquotes; /* and how many backquotes were open around the character: set then too */
     /* For a readtable that says something of single characters (SET-MACRO-CHARACTER and the rest, read.c): */
     lisp table;           /* its table, or NIL for the standard meaning of every character: asked at the start of every lisp_read */
     lisp source;          /* the Lisp string that the text is the bytes of, or NIL: set after lisp_reader_init */

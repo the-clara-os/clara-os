@@ -28,12 +28,15 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   `wrong_parts`. With the test for SIGNALLING in it, its frame was 0x70 bytes for 0x60 on AArch64. A function
   then recursed 3108 deep where it had 3455. The boot report's line shows the depth, and `objdump -d` of
   eval.o shows the frame.
-- **C alone decides the type of a HANDLER-CASE clause.** The deciders are `condition_type` and `covers`
-  (eval.c). A type is the name of a condition type, T, NIL, or an OR, AND or NOT of those, 16 deep. The
-  evaluator and the machine ask `clause_type` where the form begins. lisp/host/vm.lisp has the same question
-  (`condition-type-p`). No Lisp runs to find a clause, so a clause can take a full stack or a full heap. A
-  REPL's own clause for SERIOUS-CONDITION depends on that. A type that only TYPEP knows stays refused
-  there (#464): HANDLER-BIND takes it, through `%handler` in lisp/boot.lisp.
+- **C decides a HANDLER-CASE clause for a condition type itself, and asks TYPEP about the rest (issue
+  #464).** The deciders are `clause_well_formed`, which refuses a malformed type, and `covers`, tri-state
+  for whether C decides a well-formed one itself (eval.c). A type that C decides alone is the name of a
+  condition type, T, NIL, or an OR, AND or NOT of those, 16 deep. The evaluator and the machine ask
+  `clause_type` where the form begins. lisp/host/vm.lisp asks the same well-formedness question
+  (`condition-type-p`). No Lisp runs to find a clause that C decides alone, so such a clause still takes a
+  full stack or a full heap. A REPL's own clause for SERIOUS-CONDITION depends on that. TYPEP now decides
+  any other type that it knows (`clause_typep`), where Lisp can run. A full stack or heap has no room for
+  that call, and passes such a clause over.
 - **C reads `%*HANDLERS*`, `%*RESTARTS*` and the structure RESTART.** They are Lisp's (lisp/boot.lisp).
   `offer` in eval.c goes through the clusters of `%*HANDLERS*`. `debugger_wanted` asks whether `%*RESTARTS*`
   is empty. The printer knows the first two slots of a restart by their positions (print.c). If you change the
@@ -235,14 +238,16 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   file calls, would be a symbol of CLARA.CLOS that nothing defines. The tests say so. The script site/build.py
   also reads the export list for the manual's lists of names. The rest of the file is the subset, as in any
   file of the world. Its own names are internal to CLARA.CLOS.
-- **The seventeen kernel functions of lisp/clos.lisp are in its `#+clara` block, at its top.** Only there does the file name a symbol of lisp/boot.lisp or the substrate: `cl::%type-of`,
+- **The 27 kernel functions of lisp/clos.lisp are in its `#+clara` block, at its top (issue #300).** Only
+  there does the file name a symbol of lisp/boot.lisp or the substrate: `cl::%type-of`,
   `cl::%function-structure`, `cl::%set-function-structure`, `cl::%structure`, `cl::%condition`,
   `cl::%setf-name`, `cl::%printed`, `cl::%address` and `cl::%plain`. For a structure that is made empty and
   filled: `cl::%make-structure`, `cl::%structure-ref` and `cl::%structure-set`. For ETYPECASE and CTYPECASE,
   since 0.0.218: `cl::%no-clause`, `cl::%no-clause-for` and `cl::%place`. For the PROGRAM-ERROR of an
   incorrect definition, from 0.0.233: `cl::%make-condition`. For a condition's report, run when `plain-text`
-  writes the condition for a person: `cl::%condition-text` (issue #302). Under SBCL lisp/host/objects.lisp
-  defines the seventeen from what SBCL knows.
+  writes the condition for a person: `cl::%condition-text` (issue #302). `condition-type-slots`, for
+  CLASS-SLOTS of a type of condition, is the 27th. Under SBCL lisp/host/objects.lisp defines the 27 from
+  what SBCL knows.
 - **A `cl::%` name elsewhere in lisp/clos.lisp stops SBCL's reader.** SBCL may not intern a symbol in
   COMMON-LISP. Only `make host-test` shows it, because no boot reads the file under SBCL. Run `make host-test`
   after each change to lisp/clos.lisp. Run it also after a change to a lisp/boot.lisp function that
@@ -258,11 +263,12 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
   text in tools/objects.txt.
 - **A class can come before its superclass (issue #600).** Until the superclass is there, a stand-in has its
   position in the direct superclasses. The stand-in comes from `class-above`: a
-  CLARA.MOP:FORWARD-REFERENCED-CLASS that FIND-CLASS does not find. The class waits: `finalize` calls
-  `missing-above` first. That function replaces each stand-in with its class when the class is there. It does
-  the DEFCLASS checks for the subclass (`check-above`), and names a class that is not there.
+  CLARA.MOP:FORWARD-REFERENCED-CLASS that FIND-CLASS gives back too, and that DEFMETHOD takes for a parameter
+  (issue #621). FIND-CLASS still signals its error for a name that no class waits for. The class waits:
+  `finalize` calls `missing-above` first. That function replaces each stand-in with its class when the class
+  is there. It does the DEFCLASS checks for the subclass (`check-above`), and names a class that is not there.
 - **Functions that calculate a class reject a waiting class.** `fresh` and `a-class` reject it. The readers of
-  the data of a definition use `any-class`, which does not. A class with `:metaclass` cannot wait (issue
+  the data of a definition use `any-class`, which does not. A class with `:metaclass` can wait too (issue
   #621).
 - **A DEFGENERIC keeps its `:method` methods in the slot `own` (issue #268, 0.0.313).** The next DEFGENERIC of the name removes them before it examines the parameters, as SBCL does. So a transcript can have such a
   form.
@@ -417,6 +423,30 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 - **What only a kernel can say of a generic function is in tools/resumed.txt.** That is: it comes back as it
   was from a saved world, the text of a substrate error, and the function as `plain-text` writes it. The
   substrate's part is in the self-test (`evaluations`, kernel/lisp/lisp.c).
+- **A funcallable instance needs no kernel change, because the carrying function is one already (issue
+  #566).** A generic function of a program's own class holds a `discriminator` box, made from
+  `compute-discriminating-function`. The carrying function it already has calls that box. `class-of` reaches
+  the program's class through one `class-of-kind` clause, keyed on the `standard-generic-function` kind,
+  which any other argument skips. The slots live in a `self` standard-object beside the structure, reached on
+  `holder`'s third clause, which a standard object never falls to. So the hot path of a standard call,
+  `make-instance` and `slot-value` stays untouched.
+
+## Call cost of the Metaobject Protocol (issues #565 and #566)
+
+- **The hot path of the object system is not the MOP readers.** A call of a generic function goes through
+  `dispatch`, `applicable` and `effective`. `make-instance` goes through a class's layout, and `slot-value`
+  goes through a slot's location. `class-slots`, `class-direct-slots` and the `slot-definition-*` readers are
+  off that path. So neither #565's slot instances nor #566's generic-function protocol add anything to a
+  call. Measured on aarch64 under HVF: 193 ns a generic call, 93 ns a `slot-value`, and 1593 ns a
+  `make-instance`, each within the base's load noise.
+- **Measure object-call cost on aarch64, not x86_64, on an Apple Silicon Mac.** aarch64 runs under HVF at
+  near-native speed. x86_64 runs under QEMU TCG emulation, about 16 times slower, so it is not the regime a
+  call-cost limit names. Boot the two trees back to back and take the minima. The first of such a pair pays
+  about 2% more for the Mac's own load.
+- **A timing session has `> ` lines with no expected output, so `boottest.sh` reports it FAILED.** That
+  failure is only the transcript comparison, and the kernel still ran and halted. Read the "N milliseconds"
+  lines from `build/boot-<name>.log` instead. Other sessions that time object or generic-function calls report
+  the same way.
 
 ## Addresses (Julio's issue #65)
 
@@ -537,8 +567,13 @@ section "Objects, types and conditions" of `DESIGN.md` has the decisions.
 ## CHANGE-CLASS and redefined classes (Julio's issue #69)
 
 - **`change` and `bring-up`.** `change` (lisp/clos.lisp) is CHANGE-CLASS for an instance and a class of
-  DEFCLASS's. `bring-up` is what a look at an instance does after its class was defined again, or made
-  obsolete. Each ends in a generic function call for a program's methods: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS
+  DEFCLASS's. For a class, `change` delegates to `change-metaclass`, which gives a class of a program's
+  another metaclass and keeps the class the object that it is (issue #567). `defclass`/`ensure-class` with
+  another `:metaclass` goes the same way, through `refuse-other-class`. `change-metaclass` calls no
+  UPDATE-INSTANCE-FOR-DIFFERENT-CLASS method: the class's own instance beside it is a class of a metaclass,
+  and the default method would call SHARED-INITIALIZE on it and fail. `bring-up` is what a look at an
+  instance does after its class was defined again, or made obsolete. For an instance, `change` and
+  `bring-up` each end in a generic function call for a program's methods: UPDATE-INSTANCE-FOR-DIFFERENT-CLASS
   and UPDATE-INSTANCE-FOR-REDEFINED-CLASS.
 - **An UNWIND-PROTECT restores the instance when that call does not return.** An instance has its new class or
   its new slots only after those methods completed. Until then the changed copy keeps the old class, the old

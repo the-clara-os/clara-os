@@ -4827,6 +4827,13 @@
 (defun %random-state (words)
   (apply #'%make-structure '(random-state a b c d e f g h) words))
 
+;; The eight words of STATE as a list, to compare one state with another
+;; (issue #416).
+(defun %random-state-words (state)
+  (let ((words nil))
+    (dotimes (i 8 (nreverse words))
+      (push (%structure-ref state 'random-state i) words))))
+
 ;; The printer writes a state as #S(RANDOM-STATE :A ... :H ...), and the
 ;; reader makes a state of that text again (CLHS 22.1.3.10, issue #656):
 ;; #S calls the function that it finds under %CONSTRUCTOR, which takes
@@ -4859,6 +4866,26 @@
                         "~S is not a random state, T or NIL, which is what a new random state is made of" state))))
 
 (defvar *random-state* (make-random-state t))
+
+;; The first *RANDOM-STATE* begins from the clock, because lisp/boot.lisp
+;; loads before the machine's entropy device is found (lisp/random.lisp).
+;; These two keep that first state and a copy of its words, so that
+;; CLARA.RANDOM:START can begin the state anew from the device, but only
+;; while it is still the first state: the same object, so that nobody set
+;; the variable, with the words it began with, so that nobody drew from it.
+;; A saved world that drew or set goes on as it was. RANDOM writes nothing
+;; of this at a call (issue #416): the one comparison is here, once a
+;; machine starts.
+(defvar %initial-random-state *random-state*)
+(defvar %initial-random-words (%random-state-words *random-state*))
+
+(defun %seed-random-from-device ()
+  (when (and %entropy
+             (eq *random-state* %initial-random-state)
+             (equal (%random-state-words *random-state*) %initial-random-words))
+    (let ((words (ignore-errors (funcall %entropy))))
+      (when words
+        (setq *random-state* (%random-state words))))))
 
 (defun random (limit &optional (state *random-state*))
   (%random limit state 'random-state))
@@ -5193,7 +5220,10 @@
   object)
 
 (defvar %formatter nil) ; the function that lisp/format.lisp handed over, once it is loaded
+(defvar %format-parser nil) ; the function of lisp/format.lisp that takes a control string apart for FORMATTER (issue #467)
+(defvar %format-runner nil) ; the function of lisp/format.lisp that runs the pieces FORMATTER keeps (issue #467)
 (defvar %bell nil)      ; the function that lisp/sound.lisp handed over, to call for attention before YES-OR-NO-P (issue #392)
+(defvar %before-save nil) ; thunks a later file handed over, run before the heap is imaged (issue #767): the fonts let their glyphs go
 
 ;; T is *STANDARD-OUTPUT* here, which it is nowhere else, and NIL is no
 ;; stream at all: the string itself.
@@ -5244,15 +5274,37 @@
 ;; its stream what FORMAT would write, and gives back the arguments that
 ;; the control string did not come to, which is what a ~@? and a ~{~} go
 ;; on from when they are handed a function (lisp/format.lisp). The control
-;; string is taken apart at every call, as FORMAT's is, and by that file
-;; whatever it has in it, since only there is it known how far it came:
-;; until the file is loaded there is nothing to call.
+;; string is taken apart once, here, as the macro is expanded, by that file
+;; whatever it has in it, since only there is it known how far it came
+;; (issue #467): the pieces are kept in the function, which runs them and
+;; takes nothing apart at a call, and a mistake in the string is an error
+;; now, as SBCL has it. Until the file is loaded there is nothing to take
+;; the string apart with, so the function reads it at each call, as before.
 (defmacro formatter (control)
   (unless (stringp control)
     (error "FORMATTER wants a control string, and ~S is not one" control))
-  `(lambda (stream &rest rest)
-     (%format-left stream ,control rest)))
+  (if %format-parser
+      (let ((pieces (funcall %format-parser control)))
+        `(lambda (stream &rest rest)
+           (%format-pieces-left stream ',pieces ,control rest)))
+      `(lambda (stream &rest rest)
+         (%format-left stream ,control rest))))
 
+;; The function FORMATTER makes while lisp/format.lisp can take a control
+;; string apart: it runs the PIECES it was given, and writes the text to
+;; the stream, as %FORMAT-LEFT does with a string it reads at the call.
+(defun %format-pieces-left (stream pieces control arguments)
+  (unless %format-runner
+    (error "FORMATTER has nothing to run ~S with until lisp/format.lisp is loaded" control))
+  (let ((stream (%output stream)))
+    (multiple-value-bind (text left)
+        (funcall %format-runner pieces control arguments (%stream-fresh stream) (if %pretty (car (assoc stream %pretty)))
+                 (lambda () (%stream-column stream)))
+      (write-string text stream)
+      left)))
+
+;; The function FORMATTER makes before lisp/format.lisp is loaded: it reads
+;; the control string at each call, as FORMAT's own function does.
 (defun %format-left (stream control arguments)
   (unless %formatter
     (error "FORMATTER has nothing to take ~S apart with until lisp/format.lisp is loaded" control))
@@ -5792,14 +5844,19 @@
 ;;; it, as the terminal does, and FRESH-LINE adds none.
 ;;;
 ;;; The two take the place of the others where the caller has them: for
-;;; the prompt of a window, which binds both, in that window alone. What
-;;; reaches the terminal another way is not in the record: the lines of
-;;; the debugger and a warning.
+;;; the prompt of a window, which binds both, in that window alone. A third
+;;; stream takes the place of *DEBUG-IO*, which the debugger reads and
+;;; writes, so the debugger's prompt and its lines go into the record too
+;;; (issue #758). What reaches the terminal another way is not in the
+;;; record.
 ;;;
-;;; %DRIBBLES has, for every record that is open, the two streams, the
-;;; file, and the three streams that were there before: *STANDARD-OUTPUT*,
-;;; *STANDARD-INPUT* and *ERROR-OUTPUT*. A stream of the record stands in
-;;; for *ERROR-OUTPUT* too (issue #619), so a warning goes into the file.
+;;; %DRIBBLES has, for every record that is open, the stream that stands in
+;;; for *STANDARD-OUTPUT*, the one that stands in for *STANDARD-INPUT*, the
+;;; file, the three streams that were there before (*STANDARD-OUTPUT*,
+;;; *STANDARD-INPUT* and *ERROR-OUTPUT*), the stream that stands in for
+;;; *ERROR-OUTPUT* (issue #619), so a warning goes into the file, the
+;;; stream that was there before for *DEBUG-IO*, and the one that stands in
+;;; for it (issue #758), so the debugger's lines go into the file as well.
 (defvar %dribbles nil)
 
 (defun dribble (&optional pathname &key (if-exists :append))
@@ -5808,6 +5865,7 @@
       (setq *standard-output* (nth 3 record)
             *standard-input* (nth 4 record)
             *error-output* (nth 5 record)
+            *debug-io* (nth 7 record)
             %dribbles (remove record %dribbles))
       (close (nth 2 record)))
     (when pathname
@@ -5815,6 +5873,7 @@
              (output *standard-output*)
              (input *standard-input*)
              (errors *error-output*)
+             (debug *debug-io*)
              (both (make-%stream :write (lambda (string)
                                           (write-string string output)
                                           (write-string string file))))
@@ -5828,11 +5887,29 @@
                                               (write-line line file)
                                               (setf (%stream-fresh both) t)
                                               (setf (%stream-written both) 0))
-                                            line)))))
-        (setq %dribbles (cons (list both typed file output input errors warnings) %dribbles)
+                                            line))))
+             ;; *DEBUG-IO* is read from and written to in one stream, so TALK
+             ;; both writes what it is given, to the stream that was there
+             ;; and to the file, and reads a line from that stream and writes
+             ;; it to the file. Its line after a read is fresh, as TYPED
+             ;; makes BOTH's, since the read line ended with a new line.
+             (talk (make-%stream :text ""
+                                 :write (lambda (string)
+                                          (write-string string debug)
+                                          (write-string string file)))))
+        (setf (%stream-read talk)
+              (lambda ()
+                (let ((line (read-line debug nil)))
+                  (when line
+                    (write-line line file)
+                    (setf (%stream-fresh talk) t)
+                    (setf (%stream-written talk) 0))
+                  line)))
+        (setq %dribbles (cons (list both typed file output input errors warnings debug talk) %dribbles)
               *standard-output* both
               *standard-input* typed
-              *error-output* warnings)))
+              *error-output* warnings
+              *debug-io* talk)))
     (values)))
 
 ;;; What a stream says of itself
@@ -8794,6 +8871,22 @@
                                %traced))
   (mapcar #'car %traced))
 
+;; A trace cannot show two kinds of function (issue #576). The machine has
+;; an instruction for some, the commonest ones (lisp/compiler.lisp names
+;; them, under the property `instruction`): the compiler writes their calls
+;; in line, so a watcher in the name would see only the calls that were not
+;; compiled. And the watcher of a trace calls a few functions itself: a
+;; trace of one of those would call itself without end. MAPCAR and the
+;; functions of the system that are neither can be traced.
+(defvar %trace-watcher-functions '(apply values-list fresh-line write-string write-char terpri prin1))
+
+(defun %trace-instruction-p (name)
+  (and (symbolp name)
+       (let ((package (find-package "CLARA.COMPILER")))
+         (and package
+              (let ((indicator (find-symbol "INSTRUCTION" package)))
+                (and indicator (get name indicator) t))))))
+
 (defun %trace (name)
   (let ((symbol (and name (%function-symbol name))))
     (cond ((null symbol)
@@ -8802,8 +8895,10 @@
           ;; FDEFINITION says so when the name has no function.
           ((not (functionp (fdefinition name)))
            (error "TRACE shows the calls of a function, and ~S is a macro or a special operator" name))
-          ((%system-name-p name)
-           (error "~S is a function of the system's, and TRACE shows the calls of a program's own" name))
+          ((%trace-instruction-p name)
+           (error "~S is an instruction of the machine, and a trace would miss each call that the compiler wrote in line" name))
+          ((member name %trace-watcher-functions)
+           (error "~S is a function that a trace itself calls, and a trace of it would have no end" name))
           (t (let* ((function (fdefinition name)) (watcher (%watcher name function)))
                (%set-fdefinition name watcher)
                (setq %traced (append %traced (list (list name function watcher)))))))
@@ -8999,39 +9094,55 @@
 ;; (CLHS 2.1.4.4). The stream is one of this function's making, and not the
 ;; one that READ was called with: that one has the same characters to
 ;; give, and is moved on when the form is read.
-(defun %reader-macro (function char string from at end suppress sub number)
-  (let ((stream (make-string-input-stream string from end)))
+;; LABELS and BACKQUOTES come from the reader around the character (issue
+;; #611). They stand in CLARA::%READING-FOR-MACRO, a list (stream labels
+;; backquotes) for this read, which %READ finds by the stream and carries
+;; from one read of the stream to the next, naming in it the labels that it
+;; reads. The answer gives those labels back (read_by_lisp).
+(defun %reader-macro (function char string from at end suppress sub number labels backquotes)
+  (let* ((stream (make-string-input-stream string from end))
+         (context (list stream labels backquotes)))
     (setf (%stream-at stream) at)
-    (block nil
-      (handler-bind ((end-of-file (lambda (condition)
-                                    (if (eq (stream-error-stream condition) stream)
-                                        (return :short)))))
-        (let* ((*read-suppress* suppress)
-               (values (multiple-value-list (if sub
-                                                (funcall function stream sub number)
-                                                (funcall function stream char)))))
-          (cons (%stream-at stream) (if values (list (car values)))))))))
+    (progv '(clara::%reading-for-macro) (list context)
+      (block nil
+        (handler-bind ((end-of-file (lambda (condition)
+                                      (if (eq (stream-error-stream condition) stream)
+                                          (return :short)))))
+          (let* ((*read-suppress* suppress)
+                 (values (multiple-value-list (if sub
+                                                  (funcall function stream sub number)
+                                                  (funcall function stream char)))))
+            (list* (%stream-at stream) (second context) (if values (list (car values))))))))))
 
 ;; PRESERVE leaves the blank behind the form to be read, which READ takes
 ;; along. PREFIX is for the function of a standard macro character that a
 ;; program calls itself (%READ-AS): the characters that were read from the
 ;; stream already, which the form begins with.
 (defun %read (stream eof-error-p eof-value preserve &optional prefix)
-  (let ((stream (%input stream)) (size 512))
+  ;; When this stream is the one a macro character's function reads on
+  ;; (%READER-MACRO), CONTEXT carries the labels and the backquotes of the
+  ;; form around the character to each read, and keeps the labels that the
+  ;; read names (issue #611). Any other read finds no context for its stream.
+  (let* ((stream (%input stream)) (size 512)
+         (context (and (boundp 'clara::%reading-for-macro)
+                       (let ((c (symbol-value 'clara::%reading-for-macro)))
+                         (and (consp c) (eq (car c) stream) c)))))
     (loop
       (%whole-line stream)
       (let ((text (%stream-text stream)) (at (%stream-at stream)) (end (%text-end stream)))
         (if (= at end)
             (unless (%more-lines stream)
               (return (%at-end stream eof-error-p eof-value)))
-            (let ((to (%text-part-end text at end size)))
-              (multiple-value-bind (form position)
+            (let* ((to (%text-part-end text at end size))
+                   (chunk (if prefix (%string-append prefix (subseq text at to)) (subseq text at to))))
+              (multiple-value-bind (form position labels)
                   (handler-bind ((error (lambda (condition)
                                           (declare (ignore condition))
                                           (unless prefix
                                             (%pass-over stream)))))
-                    (%read-from-string (if prefix (%string-append prefix (subseq text at to)) (subseq text at to))
-                                       0 nil nil nil :short stream))
+                    (if context
+                        (%read-from-string chunk 0 nil nil nil :short stream (second context) (third context))
+                        (%read-from-string chunk 0 nil nil nil :short stream)))
                 (if (and prefix (integerp position))
                     (setq position (- position (length prefix))))
                 (cond ((eq position :short)
@@ -9044,6 +9155,7 @@
                       ((and (= (+ at position) to) (< to end))
                        (setq size (* 2 (- to at))))
                       (t
+                       (when context (rplaca (cdr context) labels))
                        (let ((behind (+ at position)))
                          (%read-to stream
                                    (if (and (not preserve) (< behind end) (%whitespace-p (char text behind)))
@@ -10391,9 +10503,13 @@
 ;; arguments, and is told as a third argument whether that text begins a
 ;; line. From then on it is what FORMAT asks for every control string with
 ;; more in it than the five directives that the substrate does. Without a
-;; function those five are all that there is again.
-(defun provide-format (&optional function)
+;; function those five are all that there is again. PARSER takes a control
+;; string apart into pieces and RUNNER runs the pieces, which is how
+;; FORMATTER keeps a string it took apart one time (issue #467).
+(defun provide-format (&optional function parser runner)
   (setq cl::%formatter function)
+  (setq cl::%format-parser parser)
+  (setq cl::%format-runner runner)
   nil)
 
 ;; The sound driver says how to beep for attention (lisp/sound.lisp):
@@ -10444,6 +10560,11 @@
              (if cl::%files
                  "the file system that is here reads files, and writes none"
                  "no disk has a file system that is known here")))
+    ;; A later file can say what a save does first (issue #767): the fonts
+    ;; let go of their glyphs, which the next start would drop in any case,
+    ;; so the collection in HEAP-IMAGE keeps them out of the file.
+    (dolist (thunk cl::%before-save)
+      (funcall thunk))
     (multiple-value-bind (memory bytes pages) (clara.unsafe:heap-image)
       (unwind-protect (funcall store name memory bytes)
         (clara.unsafe:free-memory memory pages))))

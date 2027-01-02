@@ -13,6 +13,14 @@ error: the machine is not shut down: the window "Emma" has text that is not save
 ("Emma" T)
 > (defvar *wanted* 'to-start-again)
 *WANTED*
+> (defvar *face* (clara.type:font "Mono" 30))
+*FACE*
+> (progn (dotimes (i 94) (clara.type::glyph *face* (+ 33 i))) (list (and (member #'clara.type::shed cl::%before-save) t) (> clara.type::*cells* 0)))   ; SHED is the thunk SAVE-IMAGE runs first, and the fonts hold their glyphs now
+(T T)
+> (defvar *in-use* (progn (cl::%collect) (multiple-value-bind (size free) (cl::%room) (- size free))))
+*IN-USE*
+> (progn (dolist (thunk cl::%before-save) (funcall thunk)) (cl::%collect) (list (null clara.type::*made*) (zerop clara.type::*cells*) (< (multiple-value-bind (size free) (cl::%room) (- size free)) *in-use*)))   ; SAVE-IMAGE runs these thunks before CLARA.UNSAFE:HEAP-IMAGE collects (issue #767): the fonts let their glyphs go, so a collection drops the heap in use and the file of the world carries none of them
+(T T T)
 > (defun take-room (name bytes) (let* ((pages (max 1 (floor (+ bytes 4095) 4096))) (memory (clara.unsafe:allocate-memory pages))) (unwind-protect (clara.fat:write-file name memory bytes) (clara.unsafe:free-memory memory pages))))
 TAKE-ROOM
 > (defun world-bytes () (clara.fat:entry-size (find-if (lambda (entry) (string-equal (clara.fat:entry-name entry) "clara.image")) (clara.fat:entries "/clara/"))))

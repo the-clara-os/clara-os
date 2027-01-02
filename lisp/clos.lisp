@@ -84,7 +84,21 @@
            "FINALIZE-INHERITANCE" "CLASS-FINALIZED-P" "CLASS-PROTOTYPE" "FORWARD-REFERENCED-CLASS"
            "COMPUTE-CLASS-PRECEDENCE-LIST" "COMPUTE-SLOTS" "COMPUTE-EFFECTIVE-SLOT-DEFINITION"
            "COMPUTE-DEFAULT-INITARGS"
-           "SLOT-VALUE-USING-CLASS" "SLOT-BOUNDP-USING-CLASS" "SLOT-MAKUNBOUND-USING-CLASS"))
+           "SLOT-VALUE-USING-CLASS" "SLOT-BOUNDP-USING-CLASS" "SLOT-MAKUNBOUND-USING-CLASS"
+           "ADD-DEPENDENT" "REMOVE-DEPENDENT" "MAP-DEPENDENTS" "UPDATE-DEPENDENT"
+           "CLASS-DIRECT-SUBCLASSES" "SPECIALIZER-DIRECT-METHODS" "SPECIALIZER-DIRECT-GENERIC-FUNCTIONS"
+           "SLOT-DEFINITION-LOCATION" "METHOD-FUNCTION" "GENERIC-FUNCTION-METHOD-CLASS"
+           "GENERIC-FUNCTION-DECLARATIONS"
+           ;; classes of slots (issue #565)
+           "SLOT-DEFINITION" "DIRECT-SLOT-DEFINITION" "EFFECTIVE-SLOT-DEFINITION" "STANDARD-SLOT-DEFINITION"
+           "STANDARD-DIRECT-SLOT-DEFINITION" "STANDARD-EFFECTIVE-SLOT-DEFINITION"
+           "DIRECT-SLOT-DEFINITION-CLASS" "EFFECTIVE-SLOT-DEFINITION-CLASS" "STANDARD-INSTANCE-ACCESS"
+           ;; classes of generic functions and of methods (issue #566)
+           "ENSURE-GENERIC-FUNCTION-USING-CLASS" "EQL-SPECIALIZER" "INTERN-EQL-SPECIALIZER"
+           "EQL-SPECIALIZER-OBJECT" "STANDARD-READER-METHOD" "STANDARD-WRITER-METHOD"
+           "READER-METHOD-CLASS" "WRITER-METHOD-CLASS" "COMPUTE-APPLICABLE-METHODS-USING-CLASSES"
+           "COMPUTE-EFFECTIVE-METHOD" "COMPUTE-DISCRIMINATING-FUNCTION" "MAKE-METHOD-LAMBDA"
+           "FUNCALLABLE-STANDARD-CLASS" "FUNCALLABLE-STANDARD-OBJECT" "SET-FUNCALLABLE-INSTANCE-FUNCTION"))
 
 ;;; What the substrate knows, and SBCL in its place: the host tests define
 ;;; these seventeen themselves, from what SBCL knows, before they read on
@@ -159,6 +173,11 @@
   ;; condition holds for one of them, with whether it holds anything.
   (defun condition-slot-names (object)
     (mapcar #'car (cl::%slots (cl::%condition-type object))))
+
+  ;; The slots of a type of condition by its name, its own and the ones of
+  ;; the types above it, the most recent first, for CLASS-SLOTS (issue #300).
+  (defun condition-type-slots (name)
+    (mapcar #'car (cl::%slots name)))
 
   (defun condition-slot (object name)
     (let ((found (cl::%supplied (cl::%condition-slots object) name)))
@@ -297,9 +316,11 @@
   (settled 0)                ; the count at which its instances last got the slots that they have
   prototype                  ; an instance of it that nothing filled, once one was asked for
   documentation              ; the text that its definition wrote about it, or NIL
-  former)                    ; (layout . shared) for each vector of names that its instances had before this one, with
+  former                     ; (layout . shared) for each vector of names that its instances had before this one, with
                              ; the slots that they had between them then: an instance that is brought up keeps the
                              ; value of such a slot when it has the slot for itself now (issue #273)
+  dependents)                ; the objects that CLARA.MOP:ADD-DEPENDENT put on it, each told with UPDATE-DEPENDENT when
+                             ; the class is defined again (issue #568)
 
 (defstruct slot
   name
@@ -311,7 +332,13 @@
   (type t)                   ; what :TYPE said of it, which no value is held against
   readers                    ; of a slot as a class's own definition has it: the names of the functions that read it,
   writers                    ; and of the ones that write it
-  documentation)             ; the text that the definition wrote about it, or NIL
+  documentation              ; the text that the definition wrote about it, or NIL
+  location                   ; of a slot that an instance has: where its value is, the place among the instance's own
+                             ; slots for an :INSTANCE slot and the shared cons for a :CLASS one, worked out by SETTLE (issue #300)
+  extra                      ; (keyword value) in turn for each slot option of a program's own, which a class of a slot of
+                             ; a program's kind keeps for its instances (issue #565)
+  self)                      ; an instance of the class that a slot of a program's kind is of, which holds the slot as that
+                             ; class keeps it, made when a program asks for the slot and kept here (issue #565, as CLASS-SELF)
 
 (defstruct standard-generic-function
   name
@@ -331,7 +358,15 @@
   documentation              ; the text that DEFGENERIC wrote about it, or NIL
   unsaid                     ; true while nobody has said its parameters: ENSURE-GENERIC-FUNCTION made it without a
                              ; lambda list, and its first method says them
-  own)                       ; the methods that its DEFGENERIC made with :METHOD, which go when the form is evaluated again
+  own                        ; the methods that its DEFGENERIC made with :METHOD, which go when the form is evaluated again
+  dependents                 ; the objects that CLARA.MOP:ADD-DEPENDENT put on it, each told with UPDATE-DEPENDENT when
+                             ; a method is added or removed (issue #568)
+  program-class              ; of a generic function of a program's own class (a kind of STANDARD-GENERIC-FUNCTION with
+                             ; the metaclass FUNCALLABLE-STANDARD-CLASS): that class; NIL for a standard one (issue #566)
+  self                       ; an instance of PROGRAM-CLASS that holds its slots, beside the structure, as CLASS-SELF is
+                             ; beside a class (issue #566)
+  discriminator)             ; the function that a call of a generic function of a program's class comes to, which
+                             ; COMPUTE-DISCRIMINATING-FUNCTION makes and SET-FUNCALLABLE-INSTANCE-FUNCTION sets (issue #566)
 
 (defstruct standard-method
   generic-function           ; the one that it was last a method of: METHOD-HOME says whether it still is
@@ -472,11 +507,18 @@
 (defun merged-slot (directs)
   (let ((own (copy-slot (car directs))))
     (setf (slot-readers own) nil
-          (slot-writers own) nil)
+          (slot-writers own) nil
+          ;; the effective slot makes its own instance when a program asks (issue #565)
+          (slot-self own) nil)
     (dolist (direct (cdr directs))
       (dolist (initarg (slot-initargs direct))
         (unless (member initarg (slot-initargs own))
           (setf (slot-initargs own) (append (slot-initargs own) (list initarg)))))
+      ;; A slot option of a program's own takes the most specific class's value,
+      ;; which is the first direct slot's: the others fill in what it leaves (issue #565).
+      (do ((rest (slot-extra direct) (cddr rest))) ((null rest))
+        (unless (member (car rest) (slot-extra own))
+          (setf (slot-extra own) (append (slot-extra own) (list (car rest) (cadr rest))))))
       (unless (slot-initfunction own)
         (setf (slot-initfunction own) (slot-initfunction direct)
               (slot-initform own) (slot-initform direct)))
@@ -507,8 +549,12 @@
       (setq obsolete (max obsolete (class-obsolete above))))
     (dolist (slot slots)
       (if (eq (slot-allocation slot) :class)
-          (setq shared (cons (cons (slot-name slot) (slot-cell slot)) shared))
-          (setq names (append names (list (slot-name slot)))))
+          (progn
+            (setf (slot-location slot) (slot-cell slot))
+            (setq shared (cons (cons (slot-name slot) (slot-cell slot)) shared)))
+          (progn
+            (setf (slot-location slot) (length names))
+            (setq names (append names (list (slot-name slot))))))
       (dolist (initarg (slot-initargs slot))
         (unless (member initarg initargs)
           (setq initargs (cons initarg initargs)))))
@@ -540,16 +586,27 @@
   (eq (class-kind class) 'clara.mop:forward-referenced-class))
 
 ;; The class of a name that a definition says its class is a kind of, or
-;; a stand-in for a name that has no class yet.
+;; a stand-in for a name that has no class yet. The stand-in is kept under
+;; the name, so FIND-CLASS gives it and DEFMETHOD takes it for a parameter
+;; (issue #621): a name that no class waits for has none, and FIND-CLASS
+;; still signals its error for that name. A class itself is taken as it is.
 (defun class-above (name)
-  (or (find-class name nil)
-      (if (and name (symbolp name))
-          (make-class :proper-name name :kind 'clara.mop:forward-referenced-class)
-          (find-class name))))
+  (cond ((class-p name) name)
+        ((find-class name nil))
+        ((and name (symbolp name))
+         (setf (get name '%class)
+               (make-class :proper-name name :kind 'clara.mop:forward-referenced-class)))
+        (t (find-class name))))
 
 ;; Whether NEW can be defined as a kind of SUPER.
 (defun check-above (new super)
-  (unless (eq (class-kind super) 'standard-class)
+  (unless (or (eq (class-kind super) 'standard-class)
+              ;; A funcallable class of a program's own is a kind of STANDARD-GENERIC-FUNCTION or
+              ;; FUNCALLABLE-STANDARD-OBJECT, which DEFCLASS did not define (issue #566).
+              (and (funcallable-metaclass-p (class-of new))
+                   (member super (list (find-class 'standard-generic-function)
+                                       (find-class 'clara.mop:funcallable-standard-object)
+                                       (find-class 'generic-function) (find-class 'function)))))
     (error "~S cannot be defined as a kind of ~S: only a class that DEFCLASS defined can have a class below it"
            (class-proper-name new) (class-proper-name super)))
   (when (or (class-metaclass new) (class-metaclass super))
@@ -576,7 +633,7 @@
                (do ((rest list (cdr rest))) ((null rest))
                  (when (stand-in-p (car rest))
                    (let ((found (find-class (class-proper-name (car rest)) nil)))
-                     (unless found
+                     (when (or (null found) (stand-in-p found))
                        (return-from missing-above (class-proper-name (car rest))))
                      (check-above below found)
                      (setf (car rest) found)))
@@ -663,10 +720,16 @@
 
 ;; The third argument is an environment, what a macro gets after
 ;; &ENVIRONMENT: a class has its name in every one, so nothing looks at it.
+;; A stand-in that a class waits for is given back too (issue #621), but a
+;; structure's type or a type of condition that the name later gets takes
+;; the stand-in's place, so a stand-in never hides one of those.
 (defun find-class (name &optional (errorp t) environment)
   (declare (ignore environment))
   (or (and (symbolp name)
-           (or (get name '%class) (implied-class name)))
+           (let ((known (get name '%class)))
+             (if (and known (not (stand-in-p known)))
+                 known
+                 (or (implied-class name) known))))
       (if errorp
           (missing name "there is no class named ~S" name))))
 
@@ -698,6 +761,14 @@
                ((eq object (get 'structure-object '%class)) (find-class 'structure-class))
                (t (find-class (class-kind object)))))
         ((eq kind 'integer) (get 'fixnum '%class))
+        ;; A generic function of a program's own class is a function that carries the structure; its class is
+        ;; the one the structure keeps, not STANDARD-GENERIC-FUNCTION (issue #566). A standard one, and anything
+        ;; that is no such function, falls through and pays nothing.
+        ((eq kind 'standard-generic-function)
+         (let ((kept (carried object)))
+           (if (and kept (standard-generic-function-p kept) (standard-generic-function-program-class kept))
+               (fresh (standard-generic-function-program-class kept))
+               (get 'standard-generic-function '%class))))
         ;; A stream says which of the classes below STREAM it is of, when it is of one (lisp/boot.lisp).
         #+clara ((eq kind 'cl::%stream) (get (or (cl::%stream-kind object) 'stream) '%class))
         ;; A pathname with a host is a logical pathname (lisp/boot.lisp).
@@ -1065,6 +1136,10 @@
     (function (if arguments
                   (list 'function-of arguments)
                   (list 'class (find-class 'function))))
+    ;; A standalone (VALUES ...) type, apart from the values of a FUNCTION
+    ;; type. TYPEP refuses it, and SUBTYPEP compares two of them by their
+    ;; values (issue #761). The form keeps the parts that VALUES-TYPES made.
+    (values (list 'values (values-types (cons 'values arguments))))
     (t (let ((expander (get name 'deftype)))
          (cond (expander (canonical (apply expander arguments)))
                (arguments (missing name "TYPEP does not know the type ~S yet" (cons name arguments)))
@@ -1092,6 +1167,8 @@
              (function-of
               (error "TYPEP cannot ask an object about ~S: a function does not say which arguments it takes"
                      (cons 'function (cadr form))))
+             (values
+              (error "TYPEP cannot ask an object about a VALUES type: it says what a form returns, not what an object is"))
              (cons (and (consp object) (holds-p (car object) (cadr form)) (holds-p (cdr object) (caddr form))))
              (array (let ((shape (cadddr form)))
                       (and (arrayp object)
@@ -2109,11 +2186,68 @@
            (values nil t))
           (t (values nil nil)))))
 
+;; The class that TYPE names if that class waits -- it is a stand-in, or a
+;; stand-in is among the classes above it -- or NIL. A class that waits is
+;; not worked out, so SUBTYPEP cannot finalize it (issue #621). A class
+;; that is worked out (its precedence list is there) does not wait.
+(defun waiting-class (type)
+  (let ((class (cond ((class-p type) type)
+                     ((and type (symbolp type)) (find-class type nil)))))
+    (when (class-p class)
+      (cond ((stand-in-p class) class)
+            ((class-precedence-list class) nil)
+            ((missing-above class (class-direct-superclasses class)) class)))))
+
+;; The class that a type names, a class itself or by its name, or NIL.
+(defun named-class (type)
+  (cond ((class-p type) type)
+        ((and type (symbolp type)) (find-class type nil))))
+
+;; The classes that a class that waits is known to be a kind of: itself,
+;; each class it is defined as a kind of (a stand-in among them is a leaf,
+;; for what is above a stand-in is not known), and the same of each of
+;; those that is defined.
+(defun known-above (class)
+  (let ((seen nil))
+    (labels ((walk (one)
+               (unless (member one seen)
+                 (setq seen (cons one seen))
+                 (unless (stand-in-p one)
+                   (dolist (super (class-direct-superclasses one))
+                     (walk super))))))
+      (walk class))
+    seen))
+
+;; SUBTYPEP where a class on one side or the other waits. It is T T when
+;; the known classes above the waiting one show the other side, and NIL NIL
+;; when only a class that is not defined could show it (issue #621).
+(defun subtypep-waiting (type other type-waits other-waits)
+  (let ((inside (if type-waits
+                    (let ((goal (named-class other)))
+                      (and goal (member goal (known-above type-waits)) t))
+                    (let ((this (named-class type)))
+                      (and this (eq this other-waits) t)))))
+    (values inside inside)))
+
 (defun subtypep (type other &optional environment)
   (declare (ignore environment))
   (setq type (expanded type) other (expanded other))
   (when (and (complex-part type) (complex-part other))
     (return-from subtypep (complex-inside (cadr type) (cadr other))))
+  ;; a class that waits for a class above it cannot be worked out, so it is
+  ;; answered by the classes that are known, before the set machinery that
+  ;; would finalize it (issue #621)
+  (let ((type-waits (waiting-class type)) (other-waits (waiting-class other)))
+    (when (or type-waits other-waits)
+      (return-from subtypep (subtypep-waiting type other type-waits other-waits))))
+  ;; A standalone (VALUES ...) type, on either side, is compared by its
+  ;; values, the way the values of a FUNCTION type are (issue #761). A type
+  ;; that is no VALUES form stands for its one value. SBCL takes only two
+  ;; VALUES forms that are EQUAL and refuses the rest; these forms are in
+  ;; tools/session.txt, which only a kernel answers.
+  (when (or (and (consp type) (eq (car type) 'values))
+            (and (consp other) (eq (car other) 'values)))
+    (return-from subtypep (values-inside (values-types type) (values-types other))))
   (let* ((closed (and (closed-type-p type) (closed-type-p other)))
          (known (if closed (gethash (cons type other) *answers*))))
     (when known
@@ -2532,7 +2666,20 @@
 ;; class gave it. Anything else has no slots, and gives NIL.
 (defun holder (object)
   (cond ((standard-object-p object) (current object) object)
-        ((and (class-p object) (class-self object)) (class-now object) (class-self object))))
+        ((and (class-p object) (class-self object)) (class-now object) (class-self object))
+        ;; a generic function of a program's own class keeps its slots in the instance beside it (issue #566)
+        ((funcallable-self object))))
+
+;; The instance that holds the slots of a generic function of a program's own class, brought up to its
+;; class as it is now, or NIL for anything else (issue #566).
+(defun funcallable-self (object)
+  (let ((kept (and (functionp object) (carried object))))
+    (when (and kept (standard-generic-function-p kept) (standard-generic-function-self kept))
+      (let ((self (standard-generic-function-self kept))
+            (class (fresh (standard-generic-function-program-class kept))))
+        (unless (eq (standard-object-layout self) (class-layout class))
+          (bring-up self class))
+        self))))
 
 ;; A structure and a condition have slots too, which are no part of the
 ;; protocol (issue #592, since 0.0.256). A slot of a structure is the place
@@ -2805,14 +2952,18 @@
         (wrong-program "~S is a function of the system's, and cannot be made a generic function" name)
         (wrong-program "~S is an ordinary function or a macro: FMAKUNBOUND takes it away first" name))))
 
-(defun ensure-generic (name lambda-list maker explicit)
+(defun ensure-generic (name lambda-list maker explicit &optional program-class)
   (let ((generic (generic-named name)) (counts (parameter-counts lambda-list)))
     (cond ((null generic)
            (refuse-function name)
            (setq generic (make-standard-generic-function
                           :name name :lambda-list (if explicit lambda-list (implied-parameters lambda-list))
                           :required (car counts) :optional (cadr counts)))
-           (setf (standard-generic-function-function generic) (carry (funcall maker generic) generic))
+           ;; A generic function of a program's own class is a function that carries the structure and comes
+           ;; to the function in its box; a standard one comes to DISPATCH, what MAKER makes (issue #566).
+           (if program-class
+               (make-funcallable-generic generic program-class)
+               (setf (standard-generic-function-function generic) (carry (funcall maker generic) generic)))
            (install-function name (standard-generic-function-function generic)))
           (explicit
            (when (and (standard-generic-function-methods generic)
@@ -2844,6 +2995,11 @@
           (standard-generic-function-particular generic) particular
           (standard-generic-function-cache generic) nil
           (standard-generic-function-combined generic) nil)
+    ;; A generic function of a program's own class makes the function of a call again when its methods
+    ;; change, through COMPUTE-DISCRIMINATING-FUNCTION; a standard one pays nothing here (issue #566).
+    (when (standard-generic-function-program-class generic)
+      (let ((function (standard-generic-function-function generic)))
+        (clara.mop:set-funcallable-instance-function function (clara.mop:compute-discriminating-function function))))
     generic))
 
 (defun specializer-of (specializer)
@@ -2935,12 +3091,17 @@
                                         :specializers (mapcar #'specializer-of specializers)
                                         :lambda-list lambda-list :function function :next next
                                         :keys (parameter-keys lambda-list) :documentation documentation)))
-      (cond ((program-method-p 'add-method)
-             (add-method (standard-generic-function-function generic) method)
-             method)
-            (t
-             (replace-method generic method)
-             (install-method generic method))))))
+      (prog1
+          (cond ((program-method-p 'add-method)
+                 (add-method (standard-generic-function-function generic) method)
+                 method)
+                (t
+                 (replace-method generic method)
+                 (install-method generic method)))
+        ;; Each dependent of the generic function is told that it got a method
+        ;; (issue #568). One with no dependent pays one look.
+        (dolist (dep (standard-generic-function-dependents generic))
+          (clara.mop:update-dependent (standard-generic-function-function generic) dep 'add-method method))))))
 
 ;; The classes whose objects the printer asks PRINT-OBJECT for, once a
 ;; method is written for one: a structure's type, a type of condition,
@@ -3086,9 +3247,12 @@
 ;; the types of structures and of conditions, a type that DEFTYPE
 ;; defined, or a method combination. The loader of /home asks it of a
 ;; form that it passed over (lisp/system.lisp).
+;; A stand-in that a class waits for is not there: the name has no class,
+;; type or method combination of its own yet (issue #621).
 (defun there-p (name)
   (and (symbolp name)
-       (or (find-class name nil) (get name 'deftype) (get name '%method-combination))
+       (or (let ((class (find-class name nil))) (and class (not (stand-in-p class))))
+           (get name 'deftype) (get name '%method-combination))
        t))
 
 ;; What stands before the parameters of a method, as an error says it.
@@ -3634,11 +3798,50 @@
 ;; go: no call that one of them fits could get past it. The methods that
 ;; the DEFGENERIC before made go first, and thus they do not stop new
 ;; parameters.
-(defun define-generic (name lambda-list maker combination order &optional documentation)
-  (let ((places (precedence-places name lambda-list order)))
+;;; Classes of generic functions of a program's own (issue #566)
+;;;
+;;; FUNCALLABLE-STANDARD-CLASS is the metaclass of a class whose instances are functions that carry their
+;;; own slots. A program defines a kind of STANDARD-GENERIC-FUNCTION with this metaclass, names it from
+;;; :GENERIC-FUNCTION-CLASS, and every call of such a generic function goes through the function that its
+;;; COMPUTE-DISCRIMINATING-FUNCTION makes. FUNCALLABLE-STANDARD-OBJECT is the class that such an instance is
+;;; of, a function and an object at once. A standard generic function is untouched and pays nothing.
+(define-class 'clara.mop:funcallable-standard-object 'built-in-class (list (find-class 'standard-object) (find-class 'function)))
+(define-class 'clara.mop:funcallable-standard-class 'built-in-class (list (find-class 'standard-class)))
+
+;; FUNCALLABLE-STANDARD-CLASS is a metaclass: an instance of it is a class, the way an instance of
+;; STANDARD-CLASS is (the class above). Its kind is set to STANDARD-CLASS and it is worked out again, so that
+;; SETTLE marks it as a kind of STANDARD-CLASS (CLASS-META) and METACLASS-NAMED keeps it (issue #566).
+(let ((class (find-class 'clara.mop:funcallable-standard-class)))
+  (setf (class-kind class) 'standard-class)
+  (finalize class))
+
+(defun funcallable-metaclass-p (class)
+  (and (class-p class) (subclass-p class (find-class 'clara.mop:funcallable-standard-class))))
+
+(defun funcallable-program-class-p (class)
+  ;; A program's own class of generic function: a kind of STANDARD-GENERIC-FUNCTION whose own class is a kind
+  ;; of FUNCALLABLE-STANDARD-CLASS (issue #566).
+  (and (class-p class)
+       (funcallable-metaclass-p (class-of class))
+       (subclass-p class (find-class 'standard-generic-function))))
+
+(defun the-generic-function-class (class name)
+  ;; CLASS is a name, a class, or NIL. NIL and STANDARD-GENERIC-FUNCTION give NIL, the standard path; a
+  ;; program's own funcallable class gives the class; any other is refused (issue #566).
+  (if (null class)
+      nil
+      (let ((object (if (class-p class) class (find-class class nil))))
+        (cond ((or (eq class 'standard-generic-function) (eq object (find-class 'standard-generic-function))) nil)
+              ((and object (funcallable-program-class-p object)) object)
+              (t (wrong-program "~S cannot be the :GENERIC-FUNCTION-CLASS of ~S: a generic function is a STANDARD-GENERIC-FUNCTION, or a kind of it with the metaclass CLARA.MOP:FUNCALLABLE-STANDARD-CLASS"
+                                class name))))))
+
+(defun define-generic (name lambda-list maker combination order &optional documentation generic-function-class)
+  (let ((places (precedence-places name lambda-list order))
+        (program-class (the-generic-function-class generic-function-class name)))
     (check-combination name combination)
     (forget-own-methods name)
-    (let ((generic (ensure-generic name lambda-list maker t))
+    (let ((generic (ensure-generic name lambda-list maker t program-class))
           (known (find-combination (car combination))))
       (setf (standard-generic-function-combination generic) (car combination)
             (standard-generic-function-options generic) (cdr combination)
@@ -3650,7 +3853,7 @@
       (tune generic))))
 
 (defmacro defgeneric (name lambda-list &rest options)
-  (let ((methods nil) (combination nil) (order nil) (documentation nil))
+  (let ((methods nil) (combination nil) (order nil) (documentation nil) (classes nil) (said nil) (gfclass nil))
     (dolist (option options)
       (cond ((and (consp option) (eq (car option) :method))
              (setq methods (append methods (list `(own-method ',name (defmethod ,name ,@(cdr option)))))))
@@ -3667,9 +3870,23 @@
              (if (eq (car option) :method-combination)
                  (setq combination (cdr option))
                  (setq order (cdr option))))
+            ;; The class of the generic function and the class of its methods (issue #566). A generic function
+            ;; is a STANDARD-GENERIC-FUNCTION, or a kind of it with the metaclass FUNCALLABLE-STANDARD-CLASS,
+            ;; whose call goes through its own COMPUTE-DISCRIMINATING-FUNCTION; DEFINE-GENERIC looks at the
+            ;; name and refuses another. Every method is a STANDARD-METHOD, so another :METHOD-CLASS is refused.
+            ((and (consp option) (member (car option) '(:generic-function-class :method-class)))
+             (unless (and (consp (cdr option)) (symbolp (cadr option)) (null (cddr option)))
+               (wrong-program "DEFGENERIC of ~S: the name of one class comes after ~S" name (car option)))
+             (when (member (car option) said)
+               (wrong-program "DEFGENERIC of ~S with ~S twice" name (car option)))
+             (setq said (cons (car option) said))
+             (if (eq (car option) :generic-function-class)
+                 (setq gfclass (cadr option))
+                 (push `(method-class-ok ',(cadr option) ',name) classes)))
             (t (wrong-program "DEFGENERIC with ~S, which is not here yet" option))))
     `(progn
-       (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order ,documentation)
+       ,@(reverse classes)
+       (define-generic ',name ',lambda-list ,(maker-form name) ',(or combination '(standard)) ',order ,documentation ',gfclass)
        ,@methods
        (function-named ',name))))
 
@@ -3849,9 +4066,14 @@
 ;; form that makes what is kept of it, and the forms for the functions
 ;; that read it and write it. An option that says one thing of the slot is
 ;; written once: of two, nothing would say which one counts.
-(defun slot-form (slot)
+;; ALLOW-MORE is true when the class is of a program's class, which can
+;; take a slot option that the standard does not name (issue #565): such an
+;; option and its value go into the tenth element, a plist, which SLOT-KEYS
+;; puts among the keywords of the slot. For a class of STANDARD-CLASS such
+;; an option is refused, as before.
+(defun slot-form (slot &optional allow-more)
   (let ((name (if (consp slot) (car slot) slot)) (initargs nil) (initform nil) (function nil) (allocation :instance)
-        (type t) (readers nil) (writers nil) (documentation nil) (said nil))
+        (type t) (readers nil) (writers nil) (documentation nil) (said nil) (more nil))
     (do ((options (if (consp slot) (cdr slot)) (cddr options))) ((null options))
       (when (null (cdr options))
         (wrong-program "DEFCLASS: the slot ~S with ~S and nothing after it" name (car options)))
@@ -3874,8 +4096,11 @@
                          writers (append writers (list (list 'setf (cadr options))))))
         (:documentation
          (setq documentation (a-text (cadr options) "DEFCLASS: the slot" name)))
-        (t (wrong-program "DEFCLASS with the slot option ~S, which is not here yet" (car options)))))
-    `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers ,documentation)))
+        (t (if allow-more
+               (setq more (append more (list `',(car options) `',(cadr options))))
+               (wrong-program "DEFCLASS with the slot option ~S, which is not here yet" (car options))))))
+    `(list ',name ',initargs ,function ,allocation ',initform ',type ',readers ',writers ,documentation
+           (list ,@more))))
 
 (defun accessor-forms (slot)
   (let ((forms nil) (object (gensym)) (value (gensym)))
@@ -3899,7 +4124,9 @@
   (append (list :name (car slot) :initargs (cadr slot) :allocation (cadddr slot) :type (nth 5 slot)
                 :readers (nth 6 slot) :writers (nth 7 slot))
           (if (caddr slot) (list :initform (nth 4 slot) :initfunction (caddr slot)))
-          (if (nth 8 slot) (list :documentation (nth 8 slot)))))
+          (if (nth 8 slot) (list :documentation (nth 8 slot)))
+          ;; the slot options of a program's own, which the class of the class takes (issue #565)
+          (nth 9 slot)))
 
 ;; (:METACLASS name) says which class the class is of, a kind of
 ;; STANDARD-CLASS that a program defined. Such a class is made through the
@@ -3936,7 +4163,7 @@
             (t (setq more (append more (list (car option) (cdr option)))))))
     (cond ((not (eq metaclass 'standard-class))
            `(clara.mop:ensure-class ',name :metaclass ',metaclass :direct-superclasses ',superclasses
-                                    :direct-slots (mapcar #'slot-keys (list ,@(mapcar #'slot-form slots)))
+                                    :direct-slots (mapcar #'slot-keys (list ,@(mapcar (lambda (s) (slot-form s t)) slots)))
                                     :direct-default-initargs (list ,@defaults)
                                     ,@(mapcar (lambda (one) `',one) (append documentation more))))
           (more
@@ -3959,14 +4186,17 @@
       (tune generic)))
   (setf (class-accessors class) nil))
 
-;; A class that is there cannot be defined again as one of another class.
+;; A class that is there and is no class of DEFCLASS's cannot be defined
+;; again. A class of a program's that is defined again as one of another
+;; metaclass is given it, and stays the object that it is (issue #567): the
+;; metaclass of a class that DEFCLASS defines is always a metaclass, so the
+;; change is always one that CHANGE-METACLASS allows.
 (defun refuse-other-class (class name metaclass)
   (when (or (not (eq (class-kind class) 'standard-class))
             (member class (list (get 'standard-class '%class) (get 'standard-object '%class))))
     (error "~S is a class already, and not one that DEFCLASS defined: it cannot be defined again" name))
   (unless (eq (class-of class) metaclass)
-    (error "~S is a class already, of the class ~S: it cannot be defined again as one of ~S"
-           name (class-proper-name (class-of class)) (class-proper-name metaclass))))
+    (change-metaclass class metaclass nil)))
 
 ;; A class gets what a definition says of it: the classes that it is a
 ;; kind of, its slots, each (name initargs function allocation initform
@@ -4002,7 +4232,9 @@
                         (setf (car cell) (funcall (caddr slot))))
                       (make-slot :name (car slot) :initargs (cadr slot) :initfunction (caddr slot)
                                  :allocation (cadddr slot) :cell cell :initform (nth 4 slot) :type (nth 5 slot)
-                                 :readers (nth 6 slot) :writers (nth 7 slot) :documentation (nth 8 slot))))
+                                 :readers (nth 6 slot) :writers (nth 7 slot) :documentation (nth 8 slot)
+                                 ;; the slot options of a program's own (issue #565)
+                                 :extra (nth 9 slot))))
                   slots)
           (class-direct-default-initargs new) defaults)
     ;; a class that waits for a class above it is worked out when that one is there (FRESH)
@@ -4010,6 +4242,11 @@
           (t (finalize new)
              (when (eq (class-kind new) 'standard-class)
                (begin-shared new))))
+    ;; Each dependent is told that the class was defined again (issue #568). A
+    ;; class with none pays one look. The first definition reaches here with
+    ;; none, because a dependent is added to a class that is there already.
+    (dolist (dep (class-dependents new))
+      (clara.mop:update-dependent new dep))
     new))
 
 ;; The methods that read and write the slots of a class, once the class
@@ -4035,8 +4272,11 @@
 
 ;; What DEFCLASS comes to for a class of STANDARD-CLASS.
 (defun ensure-class (name superclasses slots defaults accessors &optional (documentation nil documented))
-  (let ((class (proper-class name))
-        (above (mapcar #'class-above (or superclasses '(standard-object)))))
+  (let* ((existing (proper-class name))
+         ;; a stand-in that a class waited for is not a definition: the name
+         ;; now gets its class, which takes the stand-in's place (issue #621)
+         (class (if (and existing (stand-in-p existing)) nil existing))
+         (above (mapcar #'class-above (or superclasses '(standard-object)))))
     (unless (and name (symbolp name))
       (error "~S cannot be the name of a class" name))
     (no-declaration name 'defclass)
@@ -4288,6 +4528,47 @@
                     from)
     (apply #'shared-initialize instance added initargs)))
 
+;; CHANGE-CLASS of a class itself, to another metaclass (issue #567). The
+;; class stays the object that it is: its instances, the classes below it
+;; and the methods for it all hold that same object, so they go on with it.
+;; What changes is the class of the class. The instance beside the class,
+;; which holds the slots that the metaclass gives a class of its own, is
+;; made anew for the other metaclass, and a slot that both metaclasses have
+;; keeps its value. A class of STANDARD-CLASS has no such instance. The
+;; other class has to be a metaclass, since an instance of it is a class,
+;; as the class is one; this keeps the two refusals of #299 (the instances
+;; of a class do not become classes, and do not stop being classes). It
+;; does not call UPDATE-INSTANCE-FOR-DIFFERENT-CLASS: a class's instance
+;; beside it is itself a class of a metaclass, and the default method would
+;; call SHARED-INITIALIZE on it, which the class's own SHARED-INITIALIZE
+;; :AFTER would take for a class and fail on (a decision for the report).
+(defun change-metaclass (class to initargs)
+  (declare (ignore initargs))
+  (let ((to (fresh to)))
+    (unless (eq (class-of class) to)
+      (unless (class-meta to)
+        (error "CHANGE-CLASS cannot make ~S a class of ~S: an instance of ~S is no class, and ~S is one"
+               (class-proper-name class) (class-proper-name to) (class-proper-name to) (class-proper-name class)))
+      (let* ((old-self (class-self class))
+             (old-layout (if old-self (standard-object-layout old-self) #()))
+             (old-values (if old-self (standard-object-slots old-self) #()))
+             (plain (eq to (get 'standard-class '%class)))
+             (layout (if plain #() (class-layout to)))
+             (slots (make-array (length layout) :initial-element *unbound*))
+             (effective (if plain nil (class-slots to))))
+        ;; a slot that both metaclasses have keeps its value; a slot that is
+        ;; new to the class begins as the other metaclass says one begins
+        (dotimes (index (length layout))
+          (let* ((name (svref layout index)) (place (index-of old-layout name)))
+            (if place
+                (setf (svref slots index) (svref old-values place))
+                (let ((slot (find name effective :key #'slot-name)))
+                  (when (and slot (slot-initfunction slot))
+                    (setf (svref slots index) (funcall (slot-initfunction slot))))))))
+        (setf (class-metaclass class) (if plain nil to)
+              (class-self class) (if plain nil (make-standard-object :class to :layout layout :slots slots)))))
+    class))
+
 ;; CHANGE-CLASS for an instance of a class that DEFCLASS defined and such
 ;; a class. The instance gets the slots that the class gives its
 ;; instances for themselves: one that it had under that name keeps its
@@ -4297,10 +4578,11 @@
 ;; with the instance as it was and as it is, and the instance has its
 ;; class when that call comes back: when it is left in another way, by an
 ;; error for one, a keyword that nothing takes among them, the instance
-;; is put back as it was.
+;; is put back as it was. A class of a program's gets another metaclass a
+;; way of its own (CHANGE-METACLASS, issue #567).
 (defun change (instance class initargs)
   (when (class-p instance)
-    (error "CHANGE-CLASS cannot give a class another class: ~S stays one of ~S" instance (class-proper-name (class-of instance))))
+    (return-from change (change-metaclass instance class initargs)))
   (unless (standard-object-p instance)
     (error "CHANGE-CLASS gives another class to an instance of a class that DEFCLASS defined, and ~S is not one"
            instance))
@@ -4423,28 +4705,41 @@
   (or (eq superclass (find-class 't))
       (eq (class-of class) (class-of superclass))))
 
+;; A funcallable class of a program's own may be a kind of STANDARD-GENERIC-FUNCTION or
+;; FUNCALLABLE-STANDARD-OBJECT, and of another funcallable class (issue #566).
+(defmethod clara.mop:validate-superclass ((class clara.mop:funcallable-standard-class) (superclass class))
+  t)
+
 ;; A slot as the protocol writes it, as the list that DEFINE-ANEW takes. A
-;; slot that a class keeps is taken as well, for what it says.
-(defun slot-as-list (slot)
+;; slot that a class keeps is taken as well, for what it says. EXTRA-OK is
+;; the keywords that a slot of a program's kind takes besides the standard
+;; ones, the initargs of the class of such a slot (issue #565): any other
+;; keyword is refused, as before.
+(defun slot-as-list (slot &optional extra-ok)
   (cond ((slot-p slot)
          (list (slot-name slot) (slot-initargs slot) (slot-initfunction slot) (slot-allocation slot)
                (slot-initform slot) (slot-type slot) (slot-readers slot) (slot-writers slot)
-               (slot-documentation slot)))
+               (slot-documentation slot) (slot-extra slot)))
         (t
          (unless (and (listp slot) (evenp (length slot)) (getf slot :name) (symbolp (getf slot :name)))
            (error "~S is no slot of a class: keywords and values in turn are, :NAME and the name of the slot among them" slot))
-         (do ((rest slot (cddr rest))) ((null rest))
-           (unless (member (car rest) '(:name :initargs :initform :initfunction :allocation :type :readers :writers
-                                        :documentation))
-             (error "a slot of a class with ~S, which is not here yet" (car rest))))
-         (let ((allocation (getf slot :allocation :instance)) (function (getf slot :initfunction)))
-           (unless (member allocation '(:instance :class))
-             (error "a slot is kept by each :INSTANCE or by the :CLASS, and not by ~S" allocation))
-           (unless (or (null function) (functionp function))
-             (error "the :INITFUNCTION of the slot ~S is ~S, which is no function" (getf slot :name) function))
-           (list (getf slot :name) (getf slot :initargs) function allocation
-                 (getf slot :initform) (getf slot :type t) (getf slot :readers) (getf slot :writers)
-                 (a-text (getf slot :documentation) "the slot" (getf slot :name)))))))
+         (let ((extra nil))
+           (do ((rest slot (cddr rest))) ((null rest))
+             (unless (member (car rest) '(:name :initargs :initform :initfunction :allocation :type :readers :writers
+                                          :documentation))
+               ;; A slot option of a program's own goes to the slot as a keyword, for a slot of a
+               ;; program's kind whose class takes it; any other is refused (issue #565).
+               (if (member (car rest) extra-ok)
+                   (setq extra (append extra (list (car rest) (cadr rest))))
+                   (error "a slot of a class with ~S, which is not here yet" (car rest)))))
+           (let ((allocation (getf slot :allocation :instance)) (function (getf slot :initfunction)))
+             (unless (member allocation '(:instance :class))
+               (error "a slot is kept by each :INSTANCE or by the :CLASS, and not by ~S" allocation))
+             (unless (or (null function) (functionp function))
+               (error "the :INITFUNCTION of the slot ~S is ~S, which is no function" (getf slot :name) function))
+             (list (getf slot :name) (getf slot :initargs) function allocation
+                   (getf slot :initform) (getf slot :type t) (getf slot :readers) (getf slot :writers)
+                   (a-text (getf slot :documentation) "the slot" (getf slot :name)) extra))))))
 
 (defun a-default (default)
   (unless (and (consp default) (consp (cdr default)) (functionp (caddr default)))
@@ -4488,10 +4783,14 @@
       (setf (class-proper-name class) name))
     (when (or (not again) above-p slots-p defaults-p)
       (let* ((above (or (if (or above-p (not again))
-                            (mapcar #'class-named direct-superclasses)
+                            ;; a superclass with no definition yet gets a stand-in, so a
+                            ;; class with :METACLASS can wait too (issue #621)
+                            (mapcar #'class-above direct-superclasses)
                             (class-direct-superclasses class))
                         (list (find-class 'standard-object))))
-             (slots (mapcar #'slot-as-list (if (or slots-p (not again)) direct-slots (class-direct-slots class))))
+             (slots (let ((extra-ok (slot-option-keys class)))
+                      (mapcar (lambda (one) (slot-as-list one extra-ok))
+                              (if (or slots-p (not again)) direct-slots (class-direct-slots class)))))
              (defaults (if (or defaults-p (not again))
                            (mapcar #'a-default direct-default-initargs)
                            (class-direct-default-initargs class)))
@@ -4534,7 +4833,11 @@
 (defun clara.mop:ensure-class (name &rest keys)
   (unless (and name (symbolp name))
     (error "~S cannot be the name of a class" name))
-  (apply #'clara.mop:ensure-class-using-class (proper-class name) name keys))
+  ;; a stand-in that a class waited for is not the class of the name: the
+  ;; name gets a new class, which takes the stand-in's place (issue #621)
+  (let ((existing (proper-class name)))
+    (apply #'clara.mop:ensure-class-using-class
+           (if (and existing (stand-in-p existing)) nil existing) name keys)))
 
 ;; What a class keeps is worked out: FINALIZE comes here for a class of a
 ;; class of a program's, and a program can come here for any class. The
@@ -4633,6 +4936,122 @@
   (let ((class (a-class class)))
     (or (class-prototype class)
         (setf (class-prototype class) (allocate-instance class)))))
+
+;;; Classes of slots (issue #565)
+;;;
+;;; A slot is of a kind too, as a class is. A slot of the standard's kind
+;;; is the structure SLOT of this file, and costs what it costs: the class
+;;; table has SLOT of no class, and a program never makes one. A program
+;;; that wants slots of its own kind defines a kind of
+;;; STANDARD-DIRECT-SLOT-DEFINITION or STANDARD-EFFECTIVE-SLOT-DEFINITION,
+;;; with slots of its own, and names it from a method of
+;;; DIRECT-SLOT-DEFINITION-CLASS or EFFECTIVE-SLOT-DEFINITION-CLASS for its
+;;; class of classes. A slot option that the standard does not name then
+;;; goes to such a slot as a keyword (SLOT-AS-LIST), and the slot gets an
+;;; instance of that class beside it (SLOT-SELF), which holds the slot as
+;;; the program's class keeps it, made when a program first asks for the
+;;; slot. The readers look at both: the structure for the standard's kind,
+;;; the instance for a program's (SLOT-FIELD).
+;;;
+;;; The classes are as the book has them, but with the slots of
+;;; STANDARD-SLOT-DEFINITION on both subclasses, and not split between the
+;;; direct and the effective.
+(defclass clara.mop:slot-definition () ())
+(defclass clara.mop:standard-slot-definition (clara.mop:slot-definition)
+  ((name :initarg :name :initform nil)
+   (initargs :initarg :initargs :initform nil)
+   (initform :initarg :initform :initform nil)
+   (initfunction :initarg :initfunction :initform nil)
+   (allocation :initarg :allocation :initform :instance)
+   (type :initarg :type :initform t)
+   (readers :initarg :readers :initform nil)
+   (writers :initarg :writers :initform nil)
+   (documentation :initarg :documentation :initform nil)
+   (location :initform nil)))
+(defclass clara.mop:direct-slot-definition (clara.mop:slot-definition) ())
+(defclass clara.mop:effective-slot-definition (clara.mop:slot-definition) ())
+(defclass clara.mop:standard-direct-slot-definition
+    (clara.mop:standard-slot-definition clara.mop:direct-slot-definition) ())
+(defclass clara.mop:standard-effective-slot-definition
+    (clara.mop:standard-slot-definition clara.mop:effective-slot-definition) ())
+
+;; The class that a direct slot of an instance of CLASS is of, and the one
+;; that an effective slot is of: STANDARD-DIRECT-SLOT-DEFINITION and
+;; STANDARD-EFFECTIVE-SLOT-DEFINITION, unless a method for the class of
+;; classes says another.
+(defgeneric clara.mop:direct-slot-definition-class (class &rest initargs))
+
+(defmethod clara.mop:direct-slot-definition-class ((class standard-class) &rest initargs)
+  (declare (ignore initargs))
+  (find-class 'clara.mop:standard-direct-slot-definition))
+
+(defgeneric clara.mop:effective-slot-definition-class (class &rest initargs))
+
+(defmethod clara.mop:effective-slot-definition-class ((class standard-class) &rest initargs)
+  (declare (ignore initargs))
+  (find-class 'clara.mop:standard-effective-slot-definition))
+
+;; The keywords that a slot of CLASS takes besides the standard ones, the
+;; initargs of the class that DIRECT-SLOT-DEFINITION-CLASS gives. A class
+;; whose slots are of the standard's kind takes none, and a slot of it that
+;; names a keyword of a program's own is refused as before (issue #565).
+(defun slot-option-keys (class)
+  (let ((slotd (clara.mop:direct-slot-definition-class class)))
+    (unless (eq slotd (find-class 'clara.mop:standard-direct-slot-definition))
+      (class-initargs (fresh slotd)))))
+
+;; The slot as a program's class keeps it, an instance of that class made
+;; from the slot and kept in it. A slot of the standard's kind, and a slot
+;; of a class whose class of classes names the standard's kind, has none
+;; and is the structure it is (issue #565).
+(defun make-slot-definition (slotd slot)
+  (let ((instance (apply #'make-instance slotd
+                         :name (slot-name slot) :initargs (copy-list (slot-initargs slot))
+                         :allocation (slot-allocation slot) :type (slot-type slot)
+                         :readers (copy-list (slot-readers slot)) :writers (copy-list (slot-writers slot))
+                         (append
+                          (if (slot-initfunction slot)
+                              (list :initform (slot-initform slot) :initfunction (slot-initfunction slot)))
+                          (if (slot-documentation slot) (list :documentation (slot-documentation slot)))
+                          (slot-extra slot)))))
+    ;; the place that SETTLE worked out, which an effective slot has and a direct one does not
+    (setf (slot-value instance 'location) (slot-location slot))
+    (setf (slot-self slot) instance)))
+
+(defun slot-definition-of (class slot direct-p)
+  (or (slot-self slot)
+      (if (null (class-metaclass class))
+          slot
+          (let ((slotd (if direct-p
+                           (clara.mop:direct-slot-definition-class class)
+                           (clara.mop:effective-slot-definition-class class))))
+            (if (eq slotd (find-class (if direct-p 'clara.mop:standard-direct-slot-definition
+                                          'clara.mop:standard-effective-slot-definition)))
+                slot
+                (make-slot-definition slotd slot))))))
+
+;; A slot of a class, whichever kind it is of, for a reader to look at:
+;; the structure SLOT, or an instance of a program's class of slots.
+(defun slot-definition-instance-p (object)
+  (and (standard-object-p object)
+       (subclass-p (standard-object-class object) (find-class 'clara.mop:slot-definition))))
+
+;; A field of a slot, read from the structure for a slot of the standard's
+;; kind, and from the instance's own slot for a slot of a program's kind
+;; (issue #565).
+(defun slot-field (slot reader instance-slot)
+  (let ((s (a-slot slot)))
+    (if (slot-p s) (funcall reader s) (slot-value s instance-slot))))
+
+;; STANDARD-INSTANCE-ACCESS reads the value of a slot of an instance by its
+;; place, the one that SLOT-DEFINITION-LOCATION gives for an :INSTANCE slot.
+;; It is the fast, low way: it does not bring the instance up to its class,
+;; and it gives back the marker of a slot with no value as it is.
+(defun clara.mop:standard-instance-access (instance location)
+  (svref (standard-object-slots instance) location))
+
+(defun (setf clara.mop:standard-instance-access) (value instance location)
+  (setf (svref (standard-object-slots instance) location) value))
 
 ;;; Texts
 ;;;
@@ -4777,10 +5196,13 @@
       object
       (error "~S is not a class" object)))
 
+;; A slot of a class, whichever kind it is of: the structure SLOT of a
+;; slot of the standard's kind, or an instance of a program's class of
+;; slots (issue #565).
 (defun a-slot (object)
-  (if (slot-p object)
-      object
-      (error "~S is not a slot of a class" object)))
+  (cond ((slot-p object) object)
+        ((slot-definition-instance-p object) object)
+        (t (error "~S is not a slot of a class" object))))
 
 (defun a-method (object)
   (if (standard-method-p object)
@@ -4793,11 +5215,54 @@
 (defun clara.mop:class-precedence-list (class)
   (copy-list (class-precedence-list (a-class class))))
 
+;; A structure's type and a type of condition keep no slot objects: they
+;; are made when a program asks (issue #300). The slots of an instance are
+;; the type's own and the ones of the types above it; the ones that the
+;; type names itself are those that no type above it already has. Each made
+;; slot carries its name, the allocation :INSTANCE, and (for an effective
+;; one) its place among the instance's slots.
+(defun plain-effective-names (class)
+  (let ((name (class-proper-name class)))
+    (if (eq (plain-kind class) 'structure)
+        (cdr (structure-slots name))
+        (condition-type-slots name))))
+
+(defun plain-above-names (class)
+  (let ((name (class-proper-name class)))
+    (if (eq (plain-kind class) 'structure)
+        (let ((parent (structure-parent name)))
+          (if parent (cdr (structure-slots parent))))
+        (let ((names nil))
+          (dolist (parent (condition-parents name) names)
+            (setq names (append names (condition-type-slots parent))))))))
+
+(defun plain-slots (class)
+  (let ((index -1))
+    (mapcar (lambda (name) (make-slot :name name :allocation :instance :location (incf index)))
+            (plain-effective-names class))))
+
+(defun plain-direct-slots (class)
+  (let ((above (plain-above-names class)))
+    (mapcan (lambda (name)
+              (if (member name above) nil (list (make-slot :name name :allocation :instance))))
+            (plain-effective-names class))))
+
+;; The slots of a class, each as the class's kind of slot keeps it: the
+;; structure for the standard's kind, an instance for a program's (issue
+;; #565). A class whose class of classes names no kind of its own gives
+;; the structures, as before.
 (defun clara.mop:class-direct-slots (class)
-  (copy-list (class-direct-slots (any-class class))))
+  (let ((class (any-class class)))
+    (if (plain-kind class)
+        (plain-direct-slots class)
+        (mapcar (lambda (slot) (slot-definition-of class slot t)) (class-direct-slots class)))))
 
 (defun clara.mop:class-slots (class)
-  (copy-list (class-slots (a-class class))))
+  (let ((class (any-class class)))
+    (if (plain-kind class)
+        (plain-slots class)
+        (let ((class (fresh class)))
+          (mapcar (lambda (slot) (slot-definition-of class slot nil)) (class-slots class))))))
 
 ;; The default of a keyword is (keyword form function): the form as it was
 ;; written, and a function of no arguments that evaluates it.
@@ -4808,28 +5273,35 @@
   (mapcar #'copy-list (class-default-initargs (a-class class))))
 
 (defun clara.mop:slot-definition-name (slot)
-  (slot-name (a-slot slot)))
+  (slot-field slot #'slot-name 'name))
 
 (defun clara.mop:slot-definition-initargs (slot)
-  (copy-list (slot-initargs (a-slot slot))))
+  (copy-list (slot-field slot #'slot-initargs 'initargs)))
 
 (defun clara.mop:slot-definition-initform (slot)
-  (slot-initform (a-slot slot)))
+  (slot-field slot #'slot-initform 'initform))
 
 (defun clara.mop:slot-definition-initfunction (slot)
-  (slot-initfunction (a-slot slot)))
+  (slot-field slot #'slot-initfunction 'initfunction))
 
 (defun clara.mop:slot-definition-allocation (slot)
-  (slot-allocation (a-slot slot)))
+  (slot-field slot #'slot-allocation 'allocation))
 
 (defun clara.mop:slot-definition-type (slot)
-  (slot-type (a-slot slot)))
+  (slot-field slot #'slot-type 'type))
 
 (defun clara.mop:slot-definition-readers (slot)
-  (copy-list (slot-readers (a-slot slot))))
+  (copy-list (slot-field slot #'slot-readers 'readers)))
 
 (defun clara.mop:slot-definition-writers (slot)
-  (copy-list (slot-writers (a-slot slot))))
+  (copy-list (slot-field slot #'slot-writers 'writers)))
+
+;; Where the value of a slot that an instance has is kept: a place among
+;; the instance's own slots for an :INSTANCE one, counted from zero, and
+;; the shared cons for a :CLASS one. A slot of a class's own definition
+;; (CLASS-DIRECT-SLOTS) has no place, so this is NIL for it (issue #300).
+(defun clara.mop:slot-definition-location (slot)
+  (slot-field slot #'slot-location 'location))
 
 (defun clara.mop:generic-function-name (generic)
   (standard-generic-function-name (kept-by generic)))
@@ -4865,6 +5337,141 @@
 
 (defun clara.mop:method-lambda-list (method)
   (copy-list (standard-method-lambda-list (a-method method))))
+
+;; The function that holds the body of the method, the one that the
+;; combined effective function calls (issue #300).
+(defun clara.mop:method-function (method)
+  (standard-method-function (a-method method)))
+
+;; The class that every method of a generic function is of, STANDARD-METHOD
+;; here, and the declarations that DEFGENERIC wrote (issue #300). This file
+;; keeps no declarations of a generic function, so they are none.
+(defun clara.mop:generic-function-method-class (generic)
+  (kept-by generic)
+  (find-class 'standard-method))
+
+(defun clara.mop:generic-function-declarations (generic)
+  (kept-by generic)
+  nil)
+
+;;; Looking over the classes and the generic functions (issue #300)
+;;;
+;;; A class keeps no list of the classes below it, and no list of the
+;;; methods that are for it (DESIGN.md, "A class does not know its
+;;; subclasses"): such a list would say a class is there that a package
+;;; unloaded took away, and keeping it right would cost every definition a
+;;; look at classes that no one asks about. So the readers that want them
+;;; look over the classes and the generic functions that are there now,
+;;; every symbol that names one. A program that asks pays the look; one
+;;; that does not pays nothing.
+
+;; The classes that name CLASS among the classes they are a kind of.
+(defun clara.mop:class-direct-subclasses (class)
+  (let ((class (any-class class)) (result nil))
+    (do-all-symbols (symbol)
+      (let ((other (get symbol '%class)))
+        (when (and other (class-p other)
+                   (member class (class-direct-superclasses other) :test #'eq))
+          (pushnew other result :test #'eq))))
+    result))
+
+;; Every generic function that is there, by the names that have one as
+;; their function: both SYMBOL and (SETF SYMBOL) of every symbol.
+(defun all-generic-functions ()
+  (let ((result nil))
+    (do-all-symbols (symbol)
+      (dolist (name (list symbol (list 'setf symbol)))
+        (let ((function (and (ignore-errors (fboundp name)) (ignore-errors (fdefinition name)))))
+          (when function
+            (let ((generic (generic-of function)))
+              (when generic (pushnew generic result :test #'eq)))))))
+    result))
+
+;; Whether SPECIALIZER, a class or an EQL specializer object (issue #566),
+;; is one of METHOD's. A method keeps (EQL object) for one particular
+;; object, and the object that INTERN-EQL-SPECIALIZER gives stands for it.
+(defun method-for-p (method specializer)
+  (if (an-eql-specializer specializer)
+      (let ((object (clara.mop:eql-specializer-object specializer)))
+        (if (find-if (lambda (s) (and (consp s) (eq (car s) 'eql) (eql (cadr s) object)))
+                     (standard-method-specializers method))
+            t))
+      (if (member specializer (standard-method-specializers method) :test #'eq) t)))
+
+;; Whether a method of GENERIC is for SPECIALIZER.
+(defun generic-for-p (generic specializer)
+  (dolist (method (standard-generic-function-methods generic))
+    (when (method-for-p method specializer)
+      (return t))))
+
+(defun a-specializer (specializer)
+  (if (an-eql-specializer specializer) specializer (any-class specializer)))
+
+;; The methods that are for SPECIALIZER, a class or an EQL specializer
+;; object (issue #566), and the generic functions that have such a method.
+(defun clara.mop:specializer-direct-methods (specializer)
+  (let ((specializer (a-specializer specializer)) (result nil))
+    (dolist (generic (all-generic-functions))
+      (dolist (method (standard-generic-function-methods generic))
+        (when (method-for-p method specializer)
+          (pushnew method result :test #'eq))))
+    result))
+
+(defun clara.mop:specializer-direct-generic-functions (specializer)
+  (let ((specializer (a-specializer specializer)) (result nil))
+    (dolist (generic (all-generic-functions))
+      (when (generic-for-p generic specializer)
+        (pushnew (standard-generic-function-function generic) result :test #'eq)))
+    result))
+
+;;; Dependents (issue #568)
+;;;
+;;; A program keeps something of its own in step with a class or a generic
+;;; function -- a cache, a window, a table of the instances' slots -- by
+;;; making it a dependent. CLARA.MOP:ADD-DEPENDENT puts the dependent on the
+;;; list that the class or the generic function keeps, and REMOVE-DEPENDENT
+;;; takes it off. MAP-DEPENDENTS calls a function with each. The system calls
+;;; the generic function CLARA.MOP:UPDATE-DEPENDENT with each dependent when
+;;; the class is defined again (DEFINE-ANEW) or the generic function gets a
+;;; method (DEFINE-METHOD), and a program writes a method for it. A class or
+;;; a generic function with no dependent pays one look and no more.
+
+;; The object that keeps the dependents: a class keeps its own, and a generic
+;; function keeps them in the structure that its function carries.
+(defun dependent-holder (metaobject)
+  (cond ((class-p metaobject) metaobject)
+        ((generic-of metaobject))
+        (t (error "~S is no class and no generic function, and keeps no dependents" metaobject))))
+
+(defun holder-dependents (holder)
+  (if (class-p holder)
+      (class-dependents holder)
+      (standard-generic-function-dependents holder)))
+
+(defun (setf holder-dependents) (value holder)
+  (if (class-p holder)
+      (setf (class-dependents holder) value)
+      (setf (standard-generic-function-dependents holder) value)))
+
+(defun clara.mop:add-dependent (metaobject dependent)
+  (let ((holder (dependent-holder metaobject)))
+    (pushnew dependent (holder-dependents holder) :test #'eq))
+  dependent)
+
+(defun clara.mop:remove-dependent (metaobject dependent)
+  (let ((holder (dependent-holder metaobject)))
+    (setf (holder-dependents holder) (remove dependent (holder-dependents holder) :test #'eq)))
+  dependent)
+
+(defun clara.mop:map-dependents (metaobject function)
+  (dolist (dependent (holder-dependents (dependent-holder metaobject)))
+    (funcall function dependent)))
+
+;; A program writes a method for this. The system calls it with no initargs
+;; when a class is defined again, and with ADD-METHOD and the method when a
+;; generic function gets one. It has no method of its own, so a dependent
+;; without a method for it is a mistake of the program's, as in SBCL.
+(defgeneric clara.mop:update-dependent (metaobject dependent &rest initargs))
 
 ;;; Printing
 ;;;
@@ -5103,7 +5710,8 @@
   (declare (ignore declarations environment))
   (unless (function-name-p name)
     (error "ENSURE-GENERIC-FUNCTION of ~S, which cannot be the name of a function" name))
-  (only-class generic-function-class 'standard-generic-function :generic-function-class name)
+  ;; A generic function of a program's own funcallable class is allowed; any other class but the standard
+  ;; one is refused by THE-GENERIC-FUNCTION-CLASS (issue #566).
   (only-class method-class 'standard-method :method-class name)
   (when documented
     (a-text documentation "ENSURE-GENERIC-FUNCTION of" name))
@@ -5111,9 +5719,10 @@
     (error "ENSURE-GENERIC-FUNCTION of ~S with the :METHOD-COMBINATION ~S, which is no method combination: CLARA.MOP:GENERIC-FUNCTION-METHOD-COMBINATION gives one"
            name method-combination))
   (let ((generic (generic-named name))
+        (program-class (the-generic-function-class generic-function-class name))
         (maker (lambda (generic) (funcall (eval (maker-form name)) generic))))
     (cond ((null generic)
-           (setq generic (ensure-generic name lambda-list maker said))
+           (setq generic (ensure-generic name lambda-list maker said program-class))
            (setf (standard-generic-function-unsaid generic) (not said)))
           (said
            (ensure-generic name lambda-list maker t)
@@ -5133,6 +5742,175 @@
       (setf (standard-generic-function-documentation generic) documentation))
     (tune generic)
     (standard-generic-function-function generic)))
+
+;;; Classes of generic functions and of methods (issue #566)
+;;;
+;;; A generic function is of a kind, and so is a method, as a class is
+;;; since 0.0.183 (#299). Every generic function here is a
+;;; STANDARD-GENERIC-FUNCTION and every method a STANDARD-METHOD, and a
+;;; call of a standard one pays nothing for the protocol. The protocol is
+;;; here for a program to call and to specialize: the function that the
+;;; methods of a call come to (COMPUTE-DISCRIMINATING-FUNCTION, which makes
+;;; the discriminating function, COMPUTE-EFFECTIVE-METHOD, and
+;;; COMPUTE-APPLICABLE-METHODS-USING-CLASSES), the form of a method's
+;;; function (MAKE-METHOD-LAMBDA), EQL specializers as objects
+;;; (INTERN-EQL-SPECIALIZER), and the classes of reader and writer methods.
+;;; A program's own class of generic function (a kind of
+;;; STANDARD-GENERIC-FUNCTION with the metaclass FUNCALLABLE-STANDARD-CLASS,
+;;; above) is a function that carries the structure and comes to the
+;;; function in its box; SET-FUNCALLABLE-INSTANCE-FUNCTION sets the box, and
+;;; COMPUTE-DISCRIMINATING-FUNCTION makes it.
+
+;; ENSURE-GENERIC-FUNCTION-USING-CLASS is given the generic function of a
+;; name, or NIL, and does the work that ENSURE-GENERIC-FUNCTION does.
+(defgeneric clara.mop:ensure-generic-function-using-class (generic name &rest keys &key &allow-other-keys))
+
+(defmethod clara.mop:ensure-generic-function-using-class (generic name &rest keys)
+  (declare (ignore generic))
+  (apply #'ensure-generic-function name keys))
+
+;; The class of the methods of a generic function, which DEFGENERIC and
+;; ENSURE-GENERIC-FUNCTION take. Every method is a STANDARD-METHOD here, so
+;; this refuses any other class (a program's own method class is in the
+;; report, under Left). The class of the generic function itself is
+;; THE-GENERIC-FUNCTION-CLASS, which allows a funcallable one.
+(defun method-class-ok (class name)
+  (unless (or (eq class 'standard-method) (eq class (find-class 'standard-method)))
+    (wrong-program "DEFGENERIC of ~S with the :METHOD-CLASS ~S: every method is a STANDARD-METHOD here"
+                   name class))
+  nil)
+
+;; A generic function of a program's own class: the function that a call
+;; comes to carries the structure and applies the function in the box
+;; (DISCRIMINATOR), and the instance beside the structure (SELF) holds the
+;; program's slots. SET-FUNCALLABLE-INSTANCE-FUNCTION sets the box. The
+;; first box is what COMPUTE-DISCRIMINATING-FUNCTION gives; TUNE makes it
+;; again when the methods change (issue #566).
+(defun make-funcallable-generic (generic class)
+  (let* ((class (fresh class))
+         (self (allocate class)))
+    (dolist (slot (class-slots class))
+      (when (and (eq (slot-allocation slot) :instance) (slot-initfunction slot))
+        (setf (svref (standard-object-slots self) (slot-location slot)) (funcall (slot-initfunction slot)))))
+    (setf (standard-generic-function-program-class generic) class
+          (standard-generic-function-self generic) self
+          (standard-generic-function-function generic)
+          (carry (lambda (&rest arguments) (apply (standard-generic-function-discriminator generic) arguments))
+                 generic))
+    (setf (standard-generic-function-discriminator generic)
+          (clara.mop:compute-discriminating-function (standard-generic-function-function generic)))
+    generic))
+
+;; SET-FUNCALLABLE-INSTANCE-FUNCTION sets the function that a call of a
+;; funcallable instance comes to (issue #566).
+(defun clara.mop:set-funcallable-instance-function (generic function)
+  (setf (standard-generic-function-discriminator (kept-by generic)) function)
+  generic)
+
+;; EQL specializers as objects. A method for one particular object keeps
+;; (EQL object) as its specializer here, as before. INTERN-EQL-SPECIALIZER
+;; gives an object that stands for that specializer, the same one for EQL
+;; objects, which a program hands about and asks SPECIALIZER-DIRECT-METHODS.
+(defclass clara.mop:eql-specializer () ((object :initarg :object)))
+
+(defvar *eql-specializers* (make-hash-table :test 'eql))
+
+(defun an-eql-specializer (object)
+  (and (standard-object-p object)
+       (subclass-p (standard-object-class object) (find-class 'clara.mop:eql-specializer))))
+
+(defun clara.mop:intern-eql-specializer (object)
+  (or (gethash object *eql-specializers*)
+      (setf (gethash object *eql-specializers*)
+            (make-instance 'clara.mop:eql-specializer :object object))))
+
+(defun clara.mop:eql-specializer-object (specializer)
+  (unless (an-eql-specializer specializer)
+    (error "~S is not an EQL specializer" specializer))
+  (slot-value specializer 'object))
+
+;; The classes of reader and writer methods. The methods that DEFCLASS
+;; makes for the readers and the writers of a slot are STANDARD-METHODs
+;; here; these give the classes that the standard names for them, which a
+;; method can name another of.
+(define-class 'clara.mop:standard-reader-method 'built-in-class (list (find-class 'standard-method)))
+(define-class 'clara.mop:standard-writer-method 'built-in-class (list (find-class 'standard-method)))
+
+(defgeneric clara.mop:reader-method-class (class direct-slot &rest initargs))
+
+(defmethod clara.mop:reader-method-class ((class standard-class) direct-slot &rest initargs)
+  (declare (ignore direct-slot initargs))
+  (find-class 'clara.mop:standard-reader-method))
+
+(defgeneric clara.mop:writer-method-class (class direct-slot &rest initargs))
+
+(defmethod clara.mop:writer-method-class ((class standard-class) direct-slot &rest initargs)
+  (declare (ignore direct-slot initargs))
+  (find-class 'clara.mop:standard-writer-method))
+
+;; The methods of a generic function that fit arguments of the given
+;; classes, the most specific first, and whether the answer is sure. It is
+;; not sure when a method of the generic function is for one particular
+;; object (EQL), because an instance of the class could be that object.
+(defgeneric clara.mop:compute-applicable-methods-using-classes (generic classes))
+
+(defmethod clara.mop:compute-applicable-methods-using-classes (generic classes)
+  (let* ((kept (kept-by generic))
+         (order (standard-generic-function-order kept))
+         (lists (mapcar (lambda (class) (class-precedence-list (fresh class))) classes))
+         (sure t)
+         (fitting (copy-list
+                   (remove-if-not (lambda (method)
+                                    (do ((specializers (standard-method-specializers method) (cdr specializers))
+                                         (rest lists (cdr rest)))
+                                        ((null specializers) t)
+                                      (cond ((consp (car specializers)) (setq sure nil) (return nil))
+                                            ((not (member (car specializers) (car rest))) (return nil)))))
+                                  (standard-generic-function-methods kept))))
+         (arranged-lists (arranged lists order)))
+    (values (sort fitting
+                  (lambda (one other)
+                    (more-specific-p (arranged (standard-method-specializers one) order)
+                                     (arranged (standard-method-specializers other) order)
+                                     arranged-lists)))
+            sure)))
+
+;; The function that the methods of a call come to, under the method
+;; combination of the generic function. It is a function of the arguments
+;; in a list, as the one that DISPATCH calls, and not a form: the standard
+;; combination is closures here, and another combination a form that EVAL
+;; compiles once (COMBINED).
+(defgeneric clara.mop:compute-effective-method (generic combination methods))
+
+(defmethod clara.mop:compute-effective-method (generic combination methods)
+  (declare (ignore combination))
+  (let ((kept (kept-by generic)))
+    (if (eq (standard-generic-function-combination kept) 'standard)
+        (standard-effective kept methods)
+        (combined kept methods))))
+
+;; The function that a generic function is, the one that hands the
+;; arguments on to the methods that fit. For a STANDARD-GENERIC-FUNCTION it
+;; is DISPATCH, what the generic function already is. A program specializes
+;; this for its own class of generic function.
+(defgeneric clara.mop:compute-discriminating-function (generic))
+
+(defmethod clara.mop:compute-discriminating-function (generic)
+  (let ((kept (kept-by generic)))
+    (lambda (&rest arguments) (dispatch kept arguments))))
+
+;; The form of a method's function, from a lambda expression, the way
+;; DEFMETHOD makes it (METHOD-LAMBDA). It gives the form and the initargs
+;; of the method, none here. A program specializes this for its own class
+;; of generic function to wrap the body of each of its methods.
+(defgeneric clara.mop:make-method-lambda (generic method lambda-expression environment))
+
+(defmethod clara.mop:make-method-lambda (generic method lambda-expression environment)
+  (declare (ignore method environment))
+  (unless (and (consp lambda-expression) (eq (car lambda-expression) 'lambda))
+    (error "MAKE-METHOD-LAMBDA takes a lambda expression, and ~S is none" lambda-expression))
+  (values (method-lambda (clara.mop:generic-function-name generic) (cadr lambda-expression) (cddr lambda-expression))
+          nil))
 
 ;;; Forms that make an object again
 ;;;
@@ -5533,23 +6311,39 @@
 ;;; launcher starts it (CLARA.WINDOWS:LAUNCH): the prompt is back at once,
 ;;; with the thread, which closes the window when it is stopped. The
 ;;; windows are another file's, loaded after this one, so LAUNCH is found
-;;; by its name when ED is called. The definition of a function has no
-;;; text that the system kept, and ED says so for the name of one.
+;;; by its name when ED is called.
+;;;
+;;; (ed 'name), the name of a function, opens /home/defined.lisp at the
+;;; form that defined the name, when a prompt defined it; or an Emma with
+;;; no file that holds the text the printer writes of its
+;;; FUNCTION-LAMBDA-EXPRESSION, for a function that kept no form there; or
+;;; a refusal that says so, for a function that kept neither, as one the
+;;; kernel holds (issue #618). The system tells ED which of the three it
+;;; is (CLARA.SYSTEM:ED-TARGET), found by its name, as LAUNCH is.
 (defun ed (&optional thing)
   (let* ((windows (find-package "CLARA.WINDOWS"))
-         (launch (and windows (find-symbol "LAUNCH" windows))))
+         (launch (and windows (find-symbol "LAUNCH" windows)))
+         (system (find-package "CLARA.SYSTEM"))
+         (target (and system (find-symbol "ED-TARGET" system))))
     (cond ((not (or (null thing) (stringp thing) (pathnamep thing) (symbolp thing)
                     (and (consp thing) (eq (car thing) 'setf) (consp (cdr thing)) (symbolp (cadr thing))
                          (null (cddr thing)))))
            (error 'simple-type-error :datum thing :expected-type '(or null string pathname symbol cons)
                   :format-control "ED takes the name of a file or of a function, or nothing, and ~S is none"
                   :format-arguments (list thing)))
-          ((not (or (null thing) (stringp thing) (pathnamep thing)))
-           (error "ED opens a file, and nothing kept the text that defined ~S" thing))
           ((not (and launch (fboundp launch)))
            (error "ED opens Emma, the editor, in a window, and this system has no windows"))
           ((null thing) (funcall launch "Emma"))
-          (t (funcall launch "Emma" (namestring thing))))))
+          ((or (stringp thing) (pathnamep thing)) (funcall launch "Emma" (namestring thing)))
+          ;; The name of a function: Emma opens the form that defined it, or
+          ;; the text of its lambda expression, or ED says neither was kept.
+          (t (let ((target (and target (fboundp target) (funcall target thing))))
+               (cond ((eq (car target) :file)
+                      (funcall launch "Emma" (cadr target) :place (caddr target)))
+                     ((eq (car target) :text)
+                      (funcall launch "Emma" nil :text (cadr target)))
+                     (t (error "ED opens the text that defines a function, and nothing kept the text that defined ~S"
+                               thing))))))))
 
 #+clara
 (defun cl::%object-text (object)

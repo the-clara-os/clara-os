@@ -247,6 +247,9 @@ section "Streams and files" of `DESIGN.md` has the decisions.
   2,411 s of the 2,700 that it had on CI. It took 2,126 s on main the same day. The limit is 4,500 since #506.
   The boot costs the collections times the heap that `lisp/boot.lisp` leaves. The heap grows with every
   definition in the file.
+- **Set a two-way custom `%stream`'s read lambda after `make-%stream` makes it.** Its read lambda can
+  refer to the stream itself, to mark its own line fresh, so set it with `(setf (%stream-read stream)
+  ...)` afterward. DRIBBLE's `talk` stream does this for `*DEBUG-IO*` (issue #758).
 
 ## The files of the world: `world` in `lisp.c`
 

@@ -24,8 +24,9 @@ stands.
   applications. The arrows move through it, Enter starts the lit line and
   Escape closes it. Alt and the arrow up maximize a window. Alt and the
   arrow down give it its size again, or minimize it. Alt and `+` make the
-  window larger by a step, and Alt and `-` make it smaller. Ctrl-D closes a
-  REPL window. The functions of
+  window larger by a step, and Alt and `-` make it smaller. Alt and Shift
+  with an arrow move the window by a step, and it stays on the screen.
+  Ctrl-D closes a REPL window. The functions of
   `clara.windows` do from a prompt what the pointer does:
   `(clara.windows:launch "Emma" "/notes.txt")` opens an application.
 - **You can make the letters larger.** The text windows use each of the
@@ -46,8 +47,9 @@ stands.
   - You take hold of a window by its title with the pointer.
   - You highlight text with the pointer only ([#157][157]).
   - Alt with `+` and Alt with `-` change the size of the focused window by
-    a step. For any other size you use the pointer or a function at a
-    prompt, and no key moves a window.
+    a step, and Alt and Shift with an arrow move it by a step ([#762][762]).
+    For any other size or place you use the pointer or a function at a
+    prompt.
 - There is no magnifier, and Settings has nothing for colours or contrast
   ([#214][214]).
 
@@ -60,4 +62,5 @@ other bug.
 
 [157]: https://github.com/the-clara-os/clara-os/issues/157
 [214]: https://github.com/the-clara-os/clara-os/issues/214
+[762]: https://github.com/the-clara-os/clara-os/issues/762
 [356]: https://github.com/the-clara-os/clara-os/issues/356

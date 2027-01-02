@@ -95,6 +95,14 @@ OUT_OF_TIME = "interrupted from the keyboard"  # what ClaraOS says of a form tha
 MARK = "\x01"                       # what a line of the program's or of rt.lisp's begins with
 KINDS = ["pass", "fail", "error", "timeout", "crash", "stuck", "missing"]
 HEADS = ["pass", "other values", "a condition", "out of time", "ended the program", "never came back", "never defined"]
+REDRAWS = 3                         # a test of DRAWN_AGAIN that fails is re-run, a fresh draw, this many times at most
+# Tests that the suite's own range of draws makes fail once in a while, where ClaraOS is right: the range
+# is one value too wide. PRINT.SINGLE-FLOAT.4 draws a whole number in [-10000000, 10000000) and wants
+# "<n>.0f0", but -10000000 prints as "-1.0f7", the exponent form that the standard wants for 10^7 and
+# above (22.1.3.1.3); about one run in a thousand draws it. Such a test is drawn again, a fresh chapter,
+# up to REDRAWS times, as tools/ansi/rt.lisp draws ENCODE-UNIVERSAL-TIME.1 again (issue #766). Add a test
+# here only for a draw that the language is right to refuse, never to hide a defect.
+DRAWN_AGAIN = frozenset(["PRINT.SINGLE-FLOAT.4"])
 
 
 def stop(message):
@@ -427,8 +435,51 @@ def main():
                 stop("%s: %d processes, and not at its end: %s.log" % (chapter.name, PROCESSES, chapter.path))
             else:
                 waiting.insert(0, chapter)
+    against = os.environ.get("ANSI_AGAINST")
+    if against:
+        redraw(suite, chapters, common, against, program, lisp, out)
     commit = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], stdout=subprocess.PIPE).stdout.decode().strip()
     sys.exit(report(suite, chapters, out, time.time() - began, version, commit))
+
+
+def run_chapter(chapter, program, lisp):
+    """Drive one chapter to its end, a new process after each that did not reach it, as the main loop does."""
+    chapter.start(program, lisp)
+    while True:
+        if not chapter.ended():
+            time.sleep(0.1)
+            continue
+        if chapter.done or chapter.processes == PROCESSES:
+            return
+        chapter.start(program, lisp)
+
+
+def redraw(suite, chapters, common, against, program, lisp, out):
+    """Draw a DRAWN_AGAIN test again, a fresh chapter, when it failed on an unlucky draw that main passed,
+    so a sound run does not fail the job (issue #766). The fresh logs go under a redraw/ directory, so the
+    first run's logs stay for a real regression. A test that still fails after REDRAWS draws keeps that."""
+    before = {}
+    for line in open(against, encoding="utf-8"):
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) >= 3:
+            before[parts[1]] = parts[2]
+    hot = os.path.join(out, "redraw")
+    for chapter in chapters:
+        pending = [test for test in DRAWN_AGAIN
+                   if test in suite.chapters.get(chapter.name, ()) and before.get(test) == "pass"
+                   and chapter.tests.get(test, (None,))[0] != "pass"]
+        drew = 0
+        while pending and drew < REDRAWS:
+            os.makedirs(os.path.join(hot, "chapters"), exist_ok=True)
+            fresh = Chapter(suite, chapter.name, common, hot)
+            run_chapter(fresh, program, lisp)
+            drew += 1
+            for test in list(pending):
+                if fresh.tests.get(test, (None,))[0] == "pass":
+                    chapter.tests[test] = fresh.tests[test]
+                    pending.remove(test)
+            print("%-22s drawn again (%d): %s"
+                  % (chapter.name, drew, "all pass now" if not pending else "%d still failing" % len(pending)), flush=True)
 
 
 def report(suite, chapters, out, seconds, version, commit):

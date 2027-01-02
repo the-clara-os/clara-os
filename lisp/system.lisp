@@ -567,6 +567,17 @@
                (t
                 (standard-text "~A ~S" (symbol-name (car form)) (car (cdr form))))))))
 
+;; What a form defines, as (head . name): its first word and the name
+;; after it, which FMAKUNBOUND and MAKUNBOUND hold as a symbol and take
+;; back by, so a name in another package, or the same name in two, is told
+;; apart (issues #308 and #618). NIL for a form that names nothing so: one
+;; that could not be read, which is NIL here, or a call that is no
+;; definition. The name is not looked up, only read as it is written, as
+;; the keys of KEY-OF are.
+(defun defined-by (form)
+  (and (consp form) (symbolp (car form)) (consp (cdr form))
+       (cons (car form) (car (cdr form)))))
+
 ;; Where the form ends that begins at START in a text and cannot be read,
 ;; or NIL when that cannot be told either, in a text that stops in the
 ;; middle of a list or of a string. READ-FROM-STRING passes over the form
@@ -595,8 +606,10 @@
       (clara:read-as-written text nil *nothing* :start start)))
 
 ;; The forms of a text that is defined.lisp, in order, each as (start end
-;; package key): where it begins in the text, with what lies before it,
-;; and ends; the name of the package it is read in; and what it defines.
+;; package key defined): where it begins in the text, with what lies
+;; before it, and ends; the name of the package it is read in; what it
+;; defines, as a text (KEY-OF); and what it defines as (head . name),
+;; DEFINED-BY, which holds the name as a symbol.
 ;; The second value is the name of the package that a form after the last
 ;; would be read in, or NIL when the text could not be gone through to its
 ;; end, which a package that is not there is enough for when forms are to
@@ -626,7 +639,7 @@
         (when (eq form *nothing*)
           (return))
         (cond ((not (and (consp form) (eq (car form) 'in-package) (consp (cdr form))))
-               (setq found (cons (list start position package (key-of form in)) found)))
+               (setq found (cons (list start position package (key-of form in) (defined-by form)) found)))
               ((or (stringp (car (cdr form))) (symbolp (car (cdr form))))
                (setq package (string (car (cdr form)))))
               (t
@@ -828,16 +841,26 @@
         (when (or (not there) (equal was (known "defined.lisp")))
           (know "defined.lisp" new))))))
 
+;; Whether NAME is the name of a function: a symbol, or (SETF symbol).
+(defun function-name-p (name)
+  (or (symbolp name)
+      (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (symbolp (car (cdr name)))
+           (null (cddr name)))))
+
 ;; A form that takes back what another form put into the world for good:
 ;; the window manager's two, which take an application or a command out of
 ;; the launcher's list, FMAKUNBOUND, which takes the function of a
 ;; name away, or its macro, or its generic function with all its methods,
 ;; and MAKUNBOUND, which takes the value of a variable away.
-;; What such a form takes back, as what the forms that put it there define
-;; (KEY-OF), or NIL; a key that is (text) stands for every key that begins
-;; with the text, the methods of one name. The name is held against the
-;; file as it is written in the form: one that is worked out there finds
-;; nothing, unless it was worked out the same way where it was defined.
+;; What such a form takes back, as keys, or NIL. A key that is a text is
+;; what the forms that put it there define (KEY-OF); one that is (text)
+;; stands for every key that begins with the text, the methods of one name.
+;; A key (:function . name) or (:variable . name) holds the name as a
+;; symbol, which is held against what a form defines (DEFINED-BY, TAKEN-P):
+;; FMAKUNBOUND and MAKUNBOUND know the name as a symbol, so a name in
+;; another package than the form that defined it, or the same name in two
+;; packages, is told apart (issue #308). A name that is worked out,
+;; (fmakunbound (car names)), is no symbol here and finds nothing.
 (defun taken-back (form)
   (and (consp form)
        (cond ((eq (car form) 'clara.windows:remove-application)
@@ -853,35 +876,46 @@
              ((and (eq (car form) 'fmakunbound) (consp (cdr form))
                    (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
               (let ((name (car (cdr (car (cdr form))))))
-                (list (standard-text "DEFUN ~S" name) (standard-text "DEFMACRO ~S" name) (standard-text "DEFGENERIC ~S" name)
-                      (list (standard-text "DEFMETHOD ~S " name)))))
+                (and (function-name-p name) (list (cons :function name)))))
              ;; MAKUNBOUND takes the value of a variable away: the DEFVAR or the
              ;; DEFPARAMETER that gave it one goes, so that a world made of the
              ;; text has no value for it either.
              ((and (eq (car form) 'makunbound) (consp (cdr form))
                    (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote))
               (let ((name (car (cdr (car (cdr form))))))
-                (list (standard-text "DEFVAR ~S" name) (standard-text "DEFPARAMETER ~S" name)))))))
+                (and (symbolp name) (list (cons :variable name))))))))
 
-;; Whether a form that defines what KEY says is one that KEYS take back.
-(defun taken-p (key keys)
-  (and key
-       (some (lambda (one)
-               (if (consp one)
-                   (starts-with (car one) key)
-                   (equal one key)))
-             keys)))
+;; Whether a form that KEY and DEFINED tell of is one that KEYS take back.
+;; KEY is its text (KEY-OF) and DEFINED what it defines as (head . name)
+;; (DEFINED-BY). A key that is a text is held against KEY, whole, and one
+;; that is (text) as a prefix, the methods of a name. A key
+;; (:function . name) is held against DEFINED: the name as a symbol, and
+;; the form's first word one that gives a function a name; (:variable . name)
+;; the same, for the words that give a variable a value (issue #308).
+(defun taken-p (key keys &optional defined)
+  (some (lambda (one)
+          (cond ((and (consp one) (keywordp (car one)))
+                 (and defined
+                      (member (car defined)
+                              (if (eq (car one) :function)
+                                  '(defun defmacro defgeneric defmethod)
+                                  '(defvar defparameter)))
+                      (equal (cdr defined) (cdr one))))
+                ((consp one) (and key (starts-with (car one) key)))
+                (t (and key (equal one key)))))
+        keys))
 
 ;; The forms of defined.lisp that define one of KEYS go out of it, in
 ;; whichever package they were read, each with the line that it ends: a
 ;; world that is made of the text is to be without them, like this one.
-;; What stood before such a form, a comment, stays.
+;; What stood before such a form, a comment, stays. T when a form went, so
+;; that RECORD knows whether anything was taken out (issue #308).
 (defun forget (keys)
   (when (there-p (home) "defined.lisp")
     (let* ((name (home-file "defined.lisp")) (old (clara.fat:file-text name)) (new old))
       ;; From the last one back, so that the places of the ones before stay what they were.
       (dolist (record (reverse (records old t)))
-        (when (taken-p (fourth record) keys)
+        (when (taken-p (fourth record) keys (fifth record))
           (let* ((start (form-start new (first record) (second record)))
                  (end (form-end new (first record) (second record)))
                  (after (if (and (< end (length new)) (char= (char new end) #\Newline)) (1+ end) end)))
@@ -893,7 +927,82 @@
       (unless (string= new old)
         (write-text name new)
         (when (equal old (known "defined.lisp"))
-          (know "defined.lisp" new))))))
+          (know "defined.lisp" new))
+        t))))
+
+;; Whether a slot of a DEFCLASS makes NAME: a symbol or (SETF symbol).
+;; :ACCESSOR x makes x a reader and (SETF x) a writer; :READER x a reader;
+;; :WRITER x the writer that is named x, which is a symbol or (SETF symbol).
+(defun slot-makes-p (slot name)
+  (and (consp slot)
+       (do ((rest (cdr slot) (cddr rest)) (made nil))
+           ((or made (not (consp (cdr rest)))) made)
+         (let ((key (car rest)) (value (car (cdr rest))))
+           (setq made (case key
+                        (:accessor (or (equal value name) (equal (list 'setf value) name)))
+                        (:reader (equal value name))
+                        (:writer (equal value name))))))))
+
+;; Whether a DEFCLASS in defined.lisp makes NAME for a slot: an accessor,
+;; a reader or a writer (issue #308). Such a function is in no form that
+;; FMAKUNBOUND forgets, since the DEFCLASS stays; the FMAKUNBOUND is
+;; written down instead, so a new world runs it and has no function either.
+(defun provides-accessor-p (text name)
+  (some (lambda (record)
+          (and (consp (fifth record)) (eq (car (fifth record)) 'defclass)
+               (let ((form (ignore-errors
+                             (let ((*package* (find-package (third record))))
+                               (as-written text (form-start text (first record) (second record)) t)))))
+                 (and (consp form) (consp (cddr form)) (consp (cdddr form))
+                      (some (lambda (slot) (slot-makes-p slot name)) (car (cdddr form)))))))
+        (records text t)))
+
+;; Whether FORM is (fmakunbound 'name) for a function that a DEFCLASS made
+;; for a slot: its function is in no form to forget, and the FMAKUNBOUND is
+;; written down after the DEFCLASS instead (issue #308). Read on the volume
+;; that the machine was started from, where RECORD calls this.
+(defun accessor-fmakunbound-p (form)
+  (and (consp form) (eq (car form) 'fmakunbound) (consp (cdr form))
+       (consp (car (cdr form))) (eq (car (car (cdr form))) 'quote)
+       (function-name-p (car (cdr (car (cdr form)))))
+       (there-p (home) "defined.lisp")
+       (provides-accessor-p (clara.fat:file-text (home-file "defined.lisp"))
+                            (car (cdr (car (cdr form)))))))
+
+;; Where in /home/defined.lisp the form begins that gave NAME its function,
+;; counting a new line as one character, or NIL when no such form is there.
+;; NAME is a symbol or (SETF symbol). ED opens the file there (issue #618).
+;; The form is one of those that FMAKUNBOUND takes back: a DEFUN, a
+;; DEFMACRO, a DEFGENERIC or the first DEFMETHOD of the name. The name is
+;; held as a symbol, so one of another package finds its own form.
+(defun place-of-name (name)
+  (and *boot-volume* (function-name-p name)
+       (clara:with-lock-held (*home-lock*)
+         (on-volume (*boot-volume*)
+           (and (there-p (home) "defined.lisp")
+                (let* ((text (clara.fat:file-text (home-file "defined.lisp")))
+                       (match (find-if (lambda (record)
+                                         (taken-p (fourth record) (list (cons :function name)) (fifth record)))
+                                       (records text t))))
+                  (and match (form-start text (first match) (second match)))))))))
+
+;; What ED opens for NAME, the name of a function: a symbol or (SETF
+;; symbol) (issue #618). (:file name place) to open /home/defined.lisp at
+;; the character PLACE where the form that defined NAME begins. (:text
+;; string) to open an Emma with no file that holds the text that the
+;; printer writes of the function's lambda expression
+;; (FUNCTION-LAMBDA-EXPRESSION), for a function that kept no form there.
+;; NIL when neither is to be had: a compiled function that kept no form and
+;; no lambda expression, or a name that no function has.
+(defun ed-target (name)
+  (let ((place (place-of-name name)))
+    (if place
+        (list :file (home-file "defined.lisp") place)
+        (let ((lambda (and (function-name-p name) (fboundp name)
+                           (ignore-errors (function-lambda-expression (fdefinition name))))))
+          (and (consp lambda)
+               (list :text (let ((*print-pretty* t) (*print-readably* nil) (*print-circle* t))
+                             (prin1-to-string lambda))))))))
 
 ;; From a REPL: a form was typed and went well. One that defines
 ;; something is written down, on the volume that the machine was started
@@ -909,7 +1018,13 @@
             (clara:with-lock-held (*home-lock*)
               (on-volume (*boot-volume*)
                 (if keys
-                    (forget keys)
+                    ;; A function that a DEFCLASS made for a slot is in no
+                    ;; form to forget: the FMAKUNBOUND is written down, so a
+                    ;; new world runs it after the DEFCLASS and has it gone
+                    ;; too (issue #308).
+                    (unless (forget keys)
+                      (when (accessor-fmakunbound-p form)
+                        (note (kept form (trimmed text) package) package (needs form package))))
                     (note (kept form (trimmed text) package) package (needs form package)))))
           (error (condition)
             (say (if keys

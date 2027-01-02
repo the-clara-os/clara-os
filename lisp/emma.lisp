@@ -171,6 +171,19 @@
             (when (or (null least) (< apart least))
               (setq best k least apart)))))))
 
+;; The cells of LINE from the place LEFT, as a row of COLUMNS cells to
+;; draw. An emoji is two cells; one whose first cell is the window's last
+;; column has its second cell (CLARA.DRAW:+TAKEN+) cut off at the right
+;; edge, which draws a box, so the last cell is a blank instead and the
+;; emoji waits for the window to scroll and show both of its cells (issue
+;; #765).
+(defun row-text (line left columns)
+  (let* ((shown (clara.draw:in-cells (if (< left (length line)) (subseq line left) "")))
+         (text (fit shown columns)))
+    (if (and (> (length shown) columns) (char= (char shown columns) clara.draw:+taken+))
+        (concatenate 'string (subseq text 0 (1- columns)) " ")
+        text)))
+
 ;;; The text
 
 ;; STRING, which has no new line in it, goes in at the cursor.
@@ -906,6 +919,45 @@
     (clara.windows:rename-window (editor-window editor) (title name))
     (format nil "saved, ~D lines" count)))
 
+;; The lines of a text, where a new line keeps two apart: as READ-LINE
+;; gives them, so a text with nothing in it is no line, and one that ends
+;; in a new line has no empty line after it.
+(defun lines-of (text)
+  (with-input-from-string (in text)
+    (let ((lines nil))
+      (loop
+        (let ((line (read-line in nil)))
+          (unless line
+            (return (nreverse lines)))
+          (setq lines (cons line lines)))))))
+
+;; The text becomes TEXT, a string that may have new lines in it, with no
+;; file: the cursor at its start, nothing highlighted or found, and it
+;; counts as not changed, since there is no file to save it to. ED shows a
+;; lambda expression so (issue #618).
+(defun set-text (editor text)
+  (let ((lines (lines-of text)))
+    (setf (editor-name editor) nil
+          (editor-above editor) nil
+          (editor-line editor) (if lines (car lines) "")
+          (editor-below editor) (cdr lines)
+          (editor-row editor) 0
+          (editor-column editor) 0
+          (editor-mark editor) nil
+          (editor-found editor) nil
+          (editor-changed editor) nil)))
+
+;; The cursor goes to the character PLACE of the text, counting a new line
+;; as one character, for ED to open a file at the form that defined a name
+;; (issue #618). A place past the text's end leaves the cursor at the end.
+(defun go-to-place (editor place)
+  (let ((row 0) (at (max 0 place)) (lines (all-lines editor)))
+    (loop while (and lines (> at (length (car lines))))
+          do (setq at (- at (length (car lines)) 1)
+                   row (1+ row)
+                   lines (cdr lines)))
+    (go-to editor row at)))
+
 ;;; Evaluating
 ;;;
 ;;; The forms of the text, one after the other, as LOAD evaluates those of
@@ -1312,16 +1364,23 @@
       (cond ((< column left) (setf (editor-left editor) column))
             ((>= column (+ left columns)) (setf (editor-left editor) (- column columns -1)))))
     ;; With an emoji before the cursor a place is more cells than places, so
-    ;; keep the cursor's own cell in sight as well (issue #249).
-    (let ((line (editor-line editor)))
-      (loop while (and (< (editor-left editor) (editor-column editor))
-                       (>= (place-to-cell line (editor-left editor) (editor-column editor)) columns))
+    ;; keep the cursor's cell in sight by cells, not by places (issue #249).
+    ;; The cursor's own character can be an emoji, two cells: keep both in
+    ;; sight, so the window does not cut it to a blank where the cursor
+    ;; stands and the shown columns stay full as a long line scrolls (issue
+    ;; #765). At the line's end the cursor's own cell is what must stay.
+    (let* ((line (editor-line editor)) (column (editor-column editor))
+           (char-p (< column (length line)))
+           (past (if char-p (1+ column) column))
+           (limit (if char-p (1+ columns) columns)))
+      (loop while (and (< (editor-left editor) column)
+                       (>= (place-to-cell line (editor-left editor) past) limit))
             do (setf (editor-left editor) (1+ (editor-left editor)))))
     (paint editor)
     (let ((lines (lines-in-sight editor)) (left (editor-left editor)) (wide (editor-wide editor)))
       (dotimes (r rows)
         (let* ((line (if lines (car lines) ""))
-               (text (fit (clara.draw:in-cells (if (< left (length line)) (subseq line left) "")) columns))
+               (text (row-text line left columns))
                (cells (svref (editor-paints editor) r))
                (was (svref shown r)))
           (unless (and was (string= (car was) text) (equal (cdr was) cells))
@@ -1335,8 +1394,19 @@
                   (let* ((at (car cell))
                          (start (if (char= (char text at) clara.draw:+taken+) (max 0 (1- at)) at))
                          (span (if (and (< (1+ start) columns) (char= (char text (1+ start)) clara.draw:+taken+)) 2 1)))
-                    (clara.draw:draw-cells surface (* start wide) (* r (editor-high editor))
-                                           (subseq text start (+ start span)) (cadr cell) (or (caddr cell) paper) font))))
+                    (if (and (= span 1) (clara.type:leans-p font))
+                        ;; A letter of a leaning font reaches into the cell beside
+                        ;; it, so a coloured cell is drawn with the cells beside
+                        ;; it, clipped to the cell, in its ink (issue #178).
+                        (let ((from (max 0 (1- at))) (to (min columns (+ at 2) (length text))))
+                          (clara.draw:fill-rectangle surface (* at wide) (* r (editor-high editor))
+                                                     wide (editor-high editor) (or (caddr cell) paper))
+                          (clara.draw:with-clip (surface (* at wide) (* r (editor-high editor)) wide (editor-high editor))
+                            (when (< from to)
+                              (clara.draw:draw-cells surface (* from wide) (* r (editor-high editor))
+                                                     (subseq text from to) (cadr cell) nil font))))
+                        (clara.draw:draw-cells surface (* start wide) (* r (editor-high editor))
+                                               (subseq text start (+ start span)) (cadr cell) (or (caddr cell) paper) font)))))
             (setf (svref shown r) (cons text cells)))
           (setq lines (cdr lines)))))
     (setf (editor-cursor editor) (- (editor-row editor) (editor-top editor)))
@@ -1754,7 +1824,7 @@
 ;; there is room for (RESIZE). The window is the thread's that calls. Whoever shuts the machine down asks
 ;; the window first, and a text that is not saved is what it has to say
 ;; then.
-(defun open-editor (name &key columns rows x y (font (clara.windows:text-font)))
+(defun open-editor (name &key columns rows x y place text (font (clara.windows:text-font)))
   (let* ((screen (clara.draw:screen))
          (wide (clara.draw:cell-width font))
          (high (clara.draw:cell-height font))
@@ -1774,11 +1844,17 @@
                               :paints (make-array rows :initial-element nil)
                               :message "With Ctrl: S saves, O opens, F and B find, R replaces, E evaluates, Q closes")))
     (setf (car holds) editor)
-    (when name
-      (attempt editor (lambda () (read-in editor name)))
-      ;; A file that could not be read is not what the window has.
-      (unless (editor-name editor)
-        (clara.windows:rename-window window (title nil))))
+    (cond (name
+           (attempt editor (lambda () (read-in editor name)))
+           ;; A file that could not be read is not what the window has.
+           (unless (editor-name editor)
+             (clara.windows:rename-window window (title nil)))
+           ;; ED opens a file at the form that defined a name (issue #618).
+           (when (and place (editor-name editor))
+             (go-to-place editor place)))
+          ;; A text with no file: ED shows a lambda expression so (issue #618).
+          (text
+           (set-text editor text)))
     editor))
 
 ;; What happens to the window is done to the text, and the window shows

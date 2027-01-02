@@ -515,6 +515,12 @@ error: (A B C D) has no part from -1 to 4
   c))))) (car 1))) (block b (handler-bind (((or symbol error) (lambda (c) (return-from b 'compound)))) (error
   "x"))))
 (1 1 COMPOUND)
+> (list (handler-case (error "x") ((satisfies identity) () 'taken)) (handler-case (error "x") ((or string
+  simple-error) () 'one-of-the-two)) (handler-case (car 5) (string () 'no) (type-error (c) (type-error-datum c))))
+(TAKEN ONE-OF-THE-TWO 5)
+> (progn (deftype some-errors-464 () '(or type-error simple-error)) (handler-case (car 5) (some-errors-464 (c)
+  (type-error-datum c))))
+5
 > (handler-bind ((warning (lambda (c) (muffle-warning c)))) (list (warn "careful") 7))
 (NIL 7)
 > (list (signal "nobody listens") (catch 'heard (handler-bind ((condition (lambda (c) (throw 'heard
@@ -3130,6 +3136,14 @@ KEY-OPT
 > (list (char= (code-char 955) (code-char 923)) (char-lessp (code-char 913) (code-char 946)) (char-equal #\1
   #\1) (char-not-equal #\1 #\2))
 (NIL T T T)
+> (list (string-upcase "été") (string-downcase "ÉTÉ") (string-capitalize "élan ärger") (upper-case-p
+  (code-char 201)) (lower-case-p (code-char 233)) (both-case-p (code-char 233)) (char-equal (code-char 233)
+  (code-char 201)) (string-equal "café" "CAFÉ"))
+("ÉTÉ" "été" "Élan Ärger" T T T T T)
+> (list (alpha-char-p (code-char 233)) (alpha-char-p (code-char 223)) (alpha-char-p (code-char 20013))
+  (both-case-p (code-char 223)) (digit-char-p (code-char 1637)) (alphanumericp (code-char 1637)) (alpha-char-p
+  (code-char 1637)) (parse-integer (map 'string #'code-char '(1633 1634 1635))) (digit-char-p (code-char 1637) 4))
+(T T T NIL 5 T NIL 123 NIL)
 > (list (handler-case (char= #\a 1) (type-error (c) (type-error-datum c))) (handler-case (char-equal #\a #\b
   "c") (type-error (c) (type-error-datum c))) (handler-case (char< #\b #\a 5) (type-error (c) (type-error-datum
   c))) (handler-case (char-lessp 1) (type-error (c) (type-error-datum c))))
@@ -5799,9 +5813,8 @@ VECTOR-OF-587
 (:REFUSED :INHERITED)
 > (let ((f (lambda () `(a #(b c))))) (eq (second (funcall f)) (second (funcall f))))
 NIL
-> (progn (defstruct spot-587 x) (list (handler-case (read-from-string "`#S(spot-587 :x ,a)") (error ()
-  :refused)) (spot-587-x (eval (read-from-string "`#S(spot-587 :x a)")))))
-(:REFUSED A)
+> (progn (defstruct spot-587 x) (spot-587-x (eval (read-from-string "`#S(spot-587 :x a)"))))
+A
 > (let ((x 3)) (handler-bind ((error (lambda (c) (store-value 1 c)))) (ccase x (1 'one) (2 'two))))
 ONE
 > (let ((x 'a)) (handler-bind ((error (lambda (c) (store-value 1 c)))) (ctypecase x (integer 'an-integer))))

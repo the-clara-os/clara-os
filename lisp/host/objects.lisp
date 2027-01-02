@@ -113,6 +113,12 @@
 (defun condition-slot-names (object)
   (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots (cl:class-of object))))
 
+;; The slots of a type of condition by its name, for CLASS-SLOTS (issue #300).
+(defun condition-type-slots (name)
+  (let ((class (cl:find-class name)))
+    (sb-mop:finalize-inheritance class)
+    (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots class))))
+
 (defun condition-slot (object name)
   (if (cl:slot-boundp object name)
       (values (cl:slot-value object name) t)

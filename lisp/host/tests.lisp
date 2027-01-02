@@ -1980,18 +1980,18 @@
   ;; protocol leaves both open and SBCL has the slots of the classes above first; the keywords that
   ;; fill a slot come as they were written, and in SBCL the other way round; a method for one object
   ;; is for the list (EQL object), where SBCL has an object of a class of its own; a structure's type
-  ;; has no slots to ask for, where SBCL lists them; and every list is the caller's own, where SBCL
-  ;; hands out the list that the class keeps.
+  ;; lists its slots now, as SBCL does (#300), each slot made when it is asked for; and every list is
+  ;; the caller's own, where SBCL hands out the list that the class keeps.
   (ours "(defclass keyring () ((keys :initarg :keys :initarg :all :initform nil :accessor keys-of)) (:default-initargs :keys 1))")
   (ours "(defclass fob (keyring) ((button :initform 1)))")
   (ours "(defgeneric jingle (ring times) (:method ((ring keyring) (times (eql 0))) 'silent) (:method ((ring fob) times) times))")
-  (check '("((BUTTON KEYS) (:KEYS :ALL) ((KEYRING (EQL 0)) (FOB T)) NIL)")
+  (check '("((BUTTON KEYS) (:KEYS :ALL) ((KEYRING (EQL 0)) (FOB T)) (VALUE))")
          (ours "(list (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'fob)))
                       (clara.mop:slot-definition-initargs (car (clara.mop:class-slots (find-class 'keyring))))
                       (mapcar (lambda (method)
                                 (mapcar (lambda (one) (if (consp one) one (class-name one))) (clara.mop:method-specializers method)))
                               (clara.mop:generic-function-methods #'jingle))
-                      (clara.mop:class-slots (find-class 'coin)))"))
+                      (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'coin))))"))
   ;; the slots that an instance has do not say which functions read them: the class's own definition does
   (check '("(((KEYS-OF) ((SETF KEYS-OF))) (NIL NIL) (NIL NIL))")
          (ours "(mapcar (lambda (slot) (list (clara.mop:slot-definition-readers slot) (clara.mop:slot-definition-writers slot)))
@@ -2272,20 +2272,22 @@
   ;; defined again (UPDATE-INSTANCE-FOR-REDEFINED-CLASS, MAKE-INSTANCES-OBSOLETE). The transcript asks both
   ;; systems for everything that they answer alike: what is kept, what is new and what goes, the methods, the
   ;; keywords, and that a change or an update which fails leaves the instance as it was. What is left for here
-  ;; is where SBCL does something else. A class is no instance to be given another class, although its own
-  ;; class has STANDARD-OBJECT above it and the method fits: SBCL goes through with it, and the class is gone.
-  (check '("error: CHANGE-CLASS cannot give a class another class: #<STANDARD-CLASS LENDING> stays one of STANDARD-CLASS")
+  ;; is where SBCL does something else, and the words lisp/clos.lisp uses. A class gets another class only
+  ;; when that one is a metaclass (issue #567): LENDING stays as it is, for OWING is no metaclass.
+  (check '("error: CHANGE-CLASS cannot make LENDING a class of OWING: an instance of OWING is no class, and LENDING is one")
          (ours "(change-class (find-class 'lending) 'owing)"))
   (check '("(LENDING STANDARD-CLASS NIL)")
          (ours "(list (class-name (find-class 'lending)) (class-name (class-of (find-class 'lending)))
                       (slot-boundp (make-instance 'lending) 'due))"))
   ;; Classes of classes (:METACLASS, and the generic functions of the metaobject protocol; Julio's issue
-  ;; #299). The transcript asks both systems for what a program does with them. Left for here is what
-  ;; lisp/clos.lisp refuses in its own words where SBCL goes another way: SBCL gives a class that is defined
-  ;; again with another :METACLASS that class, by CHANGE-CLASS, and lets STANDARD-CLASS be the class of an
-  ;; instance that was made as no class. What a method of the protocol gives is looked at before a class
-  ;; keeps it, and a class that could not be worked out has no name.
-  (check '("error: SATCHEL is a class already, of the class TALLIED: it cannot be defined again as one of STANDARD-CLASS")
+  ;; #299). The transcript asks both systems for what a program does with them. Left for here is the words
+  ;; lisp/clos.lisp uses, and where SBCL still goes another way. A class of a program's that is defined again
+  ;; with another :METACLASS, or given one by CHANGE-CLASS, is given it, as SBCL does (issue #567): SATCHEL
+  ;; becomes a class of STANDARD-CLASS and then of SPARSE, and BENT a class of TALLIED, each staying the
+  ;; object that it was. The two refusals of #299 stay. SBCL still lets STANDARD-CLASS be the class of an
+  ;; instance that was made as no class, where lisp/clos.lisp refuses. What a method of the protocol gives is
+  ;; looked at before a class keeps it, and a class that could not be worked out has no name.
+  (check '("#<STANDARD-CLASS SATCHEL>")
          (ours "(defclass satchel () ())"))
   (check '("error: STANDARD-CLASS is a class already, and not one that DEFCLASS defined: it cannot be defined again")
          (ours "(defclass standard-class () ())"))
@@ -2296,7 +2298,7 @@
   (check '("\"CHANGE-CLASS cannot make a class of\"")
          (ours "(handler-case (change-class (make-instance 'wheel) 'tallied)
                   (error (c) (subseq (princ-to-string c) 0 35)))"))
-  (check '("error: CHANGE-CLASS cannot give a class another class: <a tallied SATCHEL> stays one of TALLIED")
+  (check '("#<SPARSE SATCHEL>")
          (ours "(change-class (find-class 'satchel) 'sparse)"))
   (check '("error: (:INITARGS (:X)) is no slot of a class: keywords and values in turn are, :NAME and the name of the slot among them")
          (ours "(make-instance 'standard-class :direct-slots (list (list :initargs '(:x))))"))
@@ -2403,6 +2405,129 @@
          (ours "(define-method-combination wrong-270 () ((all ())) \"Only this.\")"))
   (check '("NIL")
          (ours "(documentation 'wrong-270 'method-combination)"))
+  ;; Classes of slots (issue #565). A slot of a program's kind gets an instance of the class that
+  ;; DIRECT-SLOT-DEFINITION-CLASS or EFFECTIVE-SLOT-DEFINITION-CLASS names, which holds a slot option of the
+  ;; program's own. These ask lisp/clos.lisp alone: they name a class of slots of lisp/clos.lisp's own, which
+  ;; SBCL does not have under that package. The transcript asks both systems for the part they share.
+  (ours "(defclass meta-565 (standard-class) ())
+         (defmethod clara.mop:validate-superclass ((c meta-565) (s standard-class)) t)
+         (defclass locked-565 (clara.mop:standard-direct-slot-definition) ((locked :initarg :locked :initform nil)))
+         (defclass eff-565 (clara.mop:standard-effective-slot-definition) ((locked :initarg :locked :initform nil)))
+         (defmethod clara.mop:direct-slot-definition-class ((c meta-565) &rest args) (declare (ignore args)) (find-class 'locked-565))
+         (defmethod clara.mop:effective-slot-definition-class ((c meta-565) &rest args) (declare (ignore args)) (find-class 'eff-565))
+         (defclass geared-565 () ((teeth :initarg :teeth :locked t) (spare :initform 0)) (:metaclass meta-565))
+         (defclass point-565 () ((x :initarg :x) (y :initarg :y)))")
+  ;; The direct slot of a program's kind is an instance of the named class, and keeps the option. A direct
+  ;; slot has no place among the instance's slots, so SLOT-DEFINITION-LOCATION is NIL (issue #300).
+  (check '("(LOCKED-565 T NIL)")
+         (ours "(let ((slot (first (clara.mop:class-direct-slots (find-class 'geared-565)))))
+                  (list (class-name (class-of slot)) (slot-value slot 'locked)
+                        (clara.mop:slot-definition-location slot)))"))
+  ;; A slot of a program's kind is such an instance, and not the structure SLOT. A slot of a plain standard
+  ;; class is the structure, as before.
+  (check '("(T T T)")
+         (ours "(list (eq (clara.mop:slot-definition-name (first (clara.mop:class-direct-slots (find-class 'geared-565)))) 'teeth)
+                      (null (clara.clos::slot-p (first (clara.mop:class-direct-slots (find-class 'geared-565)))))
+                      (clara.clos::slot-p (first (clara.mop:class-direct-slots (find-class 'point-565)))))"))
+  ;; The effective slot is an instance of EFFECTIVE-SLOT-DEFINITION-CLASS, keeps the option merged from the
+  ;; direct slots, and has its place among the instance's own slots (SLOT-DEFINITION-LOCATION).
+  (check '("(EFF-565 T 0 TEETH)")
+         (ours "(let ((slot (first (clara.mop:class-slots (find-class 'geared-565)))))
+                  (list (class-name (class-of slot)) (slot-value slot 'locked)
+                        (clara.mop:slot-definition-location slot) (clara.mop:slot-definition-name slot)))"))
+  ;; A slot option of a program's own that the class does not take is refused, as a standard class refuses one.
+  (check '("error: a slot of a class with :BOLTED, which is not here yet")
+         (ours "(make-instance 'meta-565 :name 'bad-565 :direct-slots (list (list :name 'x :bolted t)))"))
+  ;; STANDARD-INSTANCE-ACCESS reads a slot of an instance by its place, and (SETF ...) writes it.
+  (check '("(3 4 9)")
+         (ours "(let* ((class (find-class 'point-565)) (p (make-instance 'point-565 :x 3 :y 4))
+                       (xs (find 'x (clara.mop:class-slots class) :key #'clara.mop:slot-definition-name))
+                       (ys (find 'y (clara.mop:class-slots class) :key #'clara.mop:slot-definition-name)))
+                  (list (clara.mop:standard-instance-access p (clara.mop:slot-definition-location xs))
+                        (clara.mop:standard-instance-access p (clara.mop:slot-definition-location ys))
+                        (progn (setf (clara.mop:standard-instance-access p (clara.mop:slot-definition-location xs)) 9)
+                               (slot-value p 'x))))"))
+  ;; The classes of slots are below SLOT-DEFINITION, the standard ones below STANDARD-SLOT-DEFINITION too.
+  (check '("(T T T T)")
+         (ours "(list (clara.clos::subclass-p (find-class 'clara.mop:standard-direct-slot-definition) (find-class 'clara.mop:slot-definition))
+                      (clara.clos::subclass-p (find-class 'clara.mop:standard-direct-slot-definition) (find-class 'clara.mop:direct-slot-definition))
+                      (clara.clos::subclass-p (find-class 'clara.mop:standard-effective-slot-definition) (find-class 'clara.mop:effective-slot-definition))
+                      (clara.clos::subclass-p (find-class 'locked-565) (find-class 'clara.mop:standard-slot-definition)))"))
+  ;; Classes of generic functions and of methods (issue #566). Every generic function is a
+  ;; STANDARD-GENERIC-FUNCTION here and every method a STANDARD-METHOD, so DEFGENERIC refuses another class;
+  ;; the protocol (the compute-* generic functions, MAKE-METHOD-LAMBDA, EQL specializers as objects, the
+  ;; classes of reader and writer methods) is here for a program to call and to specialize. These ask
+  ;; lisp/clos.lisp alone.
+  (ours "(defgeneric area-566 (shape))
+         (defmethod area-566 ((shape integer)) (* shape shape))
+         (defmethod area-566 ((shape (eql :unit))) 1)
+         (defgeneric size-566 (x))
+         (defmethod size-566 ((x integer)) x)
+         (defmethod size-566 ((x number)) 0)")
+  ;; INTERN-EQL-SPECIALIZER gives one object for EQL objects, and EQL-SPECIALIZER-OBJECT reads it back.
+  (check '("(T 42)")
+         (ours "(let ((a (clara.mop:intern-eql-specializer 42)) (b (clara.mop:intern-eql-specializer 42)))
+                  (list (eq a b) (clara.mop:eql-specializer-object a)))"))
+  ;; SPECIALIZER-DIRECT-METHODS takes such an object and gives the methods for that one particular object.
+  (check '("(1 (EQL :UNIT))")
+         (ours "(let ((ms (clara.mop:specializer-direct-methods (clara.mop:intern-eql-specializer :unit))))
+                  (list (length ms) (find-if #'consp (clara.mop:method-specializers (car ms)))))"))
+  ;; The classes of reader and writer methods, and that they are below STANDARD-METHOD.
+  (check '("(T T T T)")
+         (ours "(list (eq (clara.mop:reader-method-class (find-class 'standard-class) nil) (find-class 'clara.mop:standard-reader-method))
+                      (eq (clara.mop:writer-method-class (find-class 'standard-class) nil) (find-class 'clara.mop:standard-writer-method))
+                      (clara.clos::subclass-p (find-class 'clara.mop:standard-reader-method) (find-class 'standard-method))
+                      (clara.clos::subclass-p (find-class 'clara.mop:standard-writer-method) (find-class 'standard-method)))"))
+  ;; COMPUTE-APPLICABLE-METHODS-USING-CLASSES gives the fitting methods, the most specific first, and whether
+  ;; the answer is sure: it is not when the generic function has a method for one particular object (EQL).
+  (check '("(2 T)")
+         (ours "(multiple-value-bind (methods sure) (clara.mop:compute-applicable-methods-using-classes #'size-566 (list (find-class 'integer)))
+                  (list (length methods) sure))"))
+  (check '("(1 NIL)")
+         (ours "(multiple-value-bind (methods sure) (clara.mop:compute-applicable-methods-using-classes #'area-566 (list (find-class 'integer)))
+                  (list (length methods) sure))"))
+  ;; COMPUTE-DISCRIMINATING-FUNCTION gives the function that a call of the generic function comes to.
+  (check '("(25 1)")
+         (ours "(let ((f (clara.mop:compute-discriminating-function #'area-566))) (list (funcall f 5) (funcall f :unit)))"))
+  ;; COMPUTE-EFFECTIVE-METHOD gives what the fitting methods come to, a function of the arguments in a list.
+  (check '("25")
+         (ours "(let* ((methods (clara.mop:compute-applicable-methods-using-classes #'area-566 (list (find-class 'integer))))
+                        (eff (clara.mop:compute-effective-method #'area-566 'standard methods)))
+                  (funcall eff (list 5)))"))
+  ;; MAKE-METHOD-LAMBDA gives the form of a method's function, from a lambda expression.
+  (check '("(LAMBDA (X) 7)")
+         (ours "(let ((form (clara.mop:make-method-lambda #'area-566 nil '(lambda (x) (+ x 2)) nil)))
+                  (list (first form) (second form) (funcall (eval form) 5)))"))
+  ;; ENSURE-GENERIC-FUNCTION-USING-CLASS makes or changes the generic function of a name.
+  (check '("(T FRESH-566)")
+         (ours "(let ((g (clara.mop:ensure-generic-function-using-class nil 'fresh-566 :lambda-list '(x))))
+                  (list (eq g (fdefinition 'fresh-566)) (clara.mop:generic-function-name g)))"))
+  ;; DEFGENERIC refuses a class of generic function that is neither STANDARD-GENERIC-FUNCTION nor a funcallable
+  ;; class of a program's own, and a class of method that is not the standard one.
+  (check '("error: STANDARD-CLASS cannot be the :GENERIC-FUNCTION-CLASS of BAD-GFC-566: a generic function is a STANDARD-GENERIC-FUNCTION, or a kind of it with the metaclass CLARA.MOP:FUNCALLABLE-STANDARD-CLASS")
+         (ours "(defgeneric bad-gfc-566 (x) (:generic-function-class standard-class))"))
+  (check '("error: DEFGENERIC of BAD-MC-566 with the :METHOD-CLASS STANDARD-CLASS: every method is a STANDARD-METHOD here")
+         (ours "(defgeneric bad-mc-566 (x) (:method-class standard-class))"))
+  (check '("OK-GFC-566")
+         (ours "(progn (defgeneric ok-gfc-566 (x) (:generic-function-class standard-generic-function) (:method-class standard-method)) 'ok-gfc-566)"))
+  ;; A generic function of a program's own funcallable class (issue #566, the second way). Its call goes
+  ;; through the function that its COMPUTE-DISCRIMINATING-FUNCTION makes, which counts here; a program sees
+  ;; the function as an instance of its class, with its slots. A standard generic function is untouched.
+  (ours "(defclass traced-566 (standard-generic-function) ((calls :initform 0 :accessor calls-566))
+           (:metaclass clara.mop:funcallable-standard-class))
+         (defgeneric area-t566 (shape) (:generic-function-class traced-566))
+         (defmethod clara.mop:compute-discriminating-function ((gf traced-566))
+           (let ((next (call-next-method))) (lambda (&rest args) (incf (calls-566 gf)) (apply next args))))
+         (defmethod area-t566 ((s number)) (* s s))")
+  (check '("(9 2 T)")
+         (ours "(list (area-t566 3) (progn (area-t566 4) (calls-566 #'area-t566)) (eq (class-of #'area-t566) (find-class 'traced-566)))"))
+  ;; SET-FUNCALLABLE-INSTANCE-FUNCTION and FUNCALLABLE-STANDARD-OBJECT exist; the funcallable instance is a
+  ;; function, and its class is below STANDARD-GENERIC-FUNCTION.
+  (check '("(T T T)")
+         (ours "(list (functionp #'area-t566)
+                      (clara.clos::subclass-p (find-class 'traced-566) (find-class 'standard-generic-function))
+                      (progn (clara.mop:set-funcallable-instance-function #'area-t566 (lambda (&rest a) (declare (ignore a)) 'set))
+                             (eq (area-t566 9) 'set)))"))
   ;; FIND-METHOD, REMOVE-METHOD, ADD-METHOD and ENSURE-GENERIC-FUNCTION where SBCL does otherwise. A method
   ;; that is one of the generic function's already is there, and ADD-METHOD has nothing to do. A method that
   ;; was taken out is written with the name of the generic function that it was last one of. A generic
@@ -2484,7 +2609,7 @@
                        (ignore-errors (defclass bent () ((b :initform 2)) (:metaclass crooked)))
                        (defmethod clara.mop:compute-slots ((class crooked)) (call-next-method))
                        (slot-value (make-instance 'bent) 'b))"))
-  (check '("error: BENT is a class already, of the class CROOKED: it cannot be defined again as one of TALLIED")
+  (check '("<a tallied BENT>")
          (ours "(clara.mop:ensure-class 'bent :metaclass 'tallied)"))
   (check '("error: A is not a slot of a class")
          (ours "(clara.mop:slot-value-using-class (find-class 'bent) (make-instance 'bent) 'a)"))
@@ -3000,6 +3125,54 @@
                         (sub '(function (t) integer) '(function (t) real)) (sub 'function '(function (t) t)))"))
   (check '("error: TYPEP cannot ask an object about (FUNCTION (T) T): a function does not say which arguments it takes")
          (ours "(typep #'car '(function (t) t))"))
+  ;; a standalone (VALUES ...) type: SUBTYPEP compares two of them by their values, as it does the
+  ;; values of a FUNCTION type (#761), and TYPEP refuses it. SBCL takes only two VALUES forms that are
+  ;; EQUAL and refuses the rest, so the kernel answers the rest in tools/session.txt and this file asks
+  ;; lisp/clos.lisp alone.
+  (check '("((T T) (T T) (NIL T) (T T) (T T) (NIL T))")
+         (ours "(list (sub '(values integer) '(values integer)) (sub '(values integer) '(values number))
+                      (sub '(values number) '(values integer)) (sub '(values integer integer) '(values integer))
+                      (sub '(values) '(values)) (sub '(values) '(values integer)))"))
+  (check '("error: TYPEP cannot ask an object about a VALUES type: it says what a form returns, not what an object is")
+         (ours "(typep 5 '(values integer))"))
+  ;; SLOT-DEFINITION-LOCATION gives the place of a slot that an instance has, counted from zero, for a
+  ;; structure's type too (#300), where SBCL has no such reader for a structure. lisp/clos.lisp alone.
+  (check '("(0 1 2)")
+         (ours "(progn (defstruct loc-str-300 a b c) (mapcar #'clara.mop:slot-definition-location (clara.mop:class-slots (find-class 'loc-str-300))))"))
+  (check '("((A . 0) (B . 1) (C . 2))")
+         (ours "(let ((s (clara.mop:class-slots (find-class 'loc-str-300)))) (mapcar (lambda (d) (cons (clara.mop:slot-definition-name d) (clara.mop:slot-definition-location d))) s))"))
+  ;; CHANGE-CLASS gives a class of a program's another metaclass, and DEFCLASS with another
+  ;; :METACLASS does the same (#567): the class stays the object that it is, so its instances, the
+  ;; classes below it and the methods for it go on. SBCL refuses CHANGE-CLASS of a class metaobject,
+  ;; so these ask lisp/clos.lisp alone (no tools/objects.txt entry). The other class has to be a
+  ;; metaclass, and the two refusals of #299 (an instance that becomes a class, or stops) stay.
+  (check '("(T T 4 T 9)")
+         (ours "(progn
+                  (defclass meta567 (standard-class) ())
+                  (defmethod clara.mop:validate-superclass ((a meta567) (b standard-class)) t)
+                  (defclass box567 () ((v :initarg :v :reader v567)) (:metaclass meta567))
+                  (defvar *box567* (make-instance 'box567 :v 4))
+                  (defmethod room567 ((x box567)) (v567 x))
+                  (let ((was (eq (class-of (find-class 'box567)) (find-class 'meta567))))
+                    (change-class (find-class 'box567) 'standard-class)
+                    (list was
+                          (eq (class-of (find-class 'box567)) (find-class 'standard-class))
+                          (room567 *box567*)
+                          (eq (class-of *box567*) (find-class 'box567))
+                          (v567 (make-instance 'box567 :v 9)))))"))
+  (check '("(T T T)")
+         (ours "(progn
+                  (defclass sat567 () () (:metaclass meta567))
+                  (let ((a (eq (class-of (find-class 'sat567)) (find-class 'meta567))))
+                    (defclass sat567 () ())
+                    (let ((b (eq (class-of (find-class 'sat567)) (find-class 'standard-class))))
+                      (defclass sat567 () () (:metaclass meta567))
+                      (list a b (eq (class-of (find-class 'sat567)) (find-class 'meta567))))))"))
+  (check '("(:REFUSED :REFUSED)")
+         (ours "(list (handler-case (progn (defclass data567 () ((n))) (change-class (find-class 'box567) 'data567) :allowed)
+                                    (error () :refused))
+                      (handler-case (progn (defclass flip567 () ()) (defclass flip567 (standard-class) ()) :allowed)
+                                    (error () :refused)))"))
   ;; a range of floats of one format ends at floats of that format (0.0.259, #524), as in SBCL. FLOAT
   ;; and REAL take any real number
   (check '("error: 0 cannot end a range of single floats: write a single float, a single float in a list, or *"
@@ -3065,9 +3238,18 @@
     (write-string text stream)
     left))
 
+;; FORMATTER takes the control string apart once, when it makes its function
+;; (issue #467, lisp/boot.lisp): PIECES-OF of lisp/format.lisp does it, and a
+;; mistake in the string is an error here, at the making, as SBCL has it. The
+;; function runs the pieces with FORMATTED-PIECES and reads the string no more.
 (defun our-formatter (control)
-  (let ((function (lambda (stream &rest arguments)
-                    (our-format-left stream control arguments))))
+  (let* ((pieces (funcall clara::*format-parser* control))
+         (function (lambda (stream &rest arguments)
+                     (multiple-value-bind (text left)
+                         (funcall clara::*format-runner* pieces control arguments
+                                  (eql (sb-kernel:charpos stream) 0))
+                       (write-string text stream)
+                       left))))
     (setf (gethash function *made-of*) control)
     function))
 
@@ -3122,6 +3304,23 @@
                             (lambda () (incf asked) column)))))
     (check (list "       x" "de     x" "   x" (format nil "   x~%   y") "plain" 4)
            (list (at 3 "~10Tx") (at 3 "de~10Tx") (at 15 "~10,4Tx") (at 3 "~6Tx~%~3Ty") (at 3 "plain") asked))))
+
+;; FORMATTER takes a control string apart one time, when it makes its
+;; function, and runs the pieces at each call (issue #467). PIECES-OF of
+;; lisp/format.lisp reads the pieces and holds them to the letters OBEY
+;; knows, so a control string with a directive that is not one is wrong
+;; right then, wherever the directive stands. FORMATTED-PIECES runs the
+;; pieces, and gives back the text and the arguments that were left, as
+;; FORMATTED does with a string it has just read.
+(flet ((broken (control)
+         (handler-case (progn (clara.format::pieces-of control) "no error")
+           (error (condition) (princ-to-string condition)))))
+  (check t (consp (clara.format::pieces-of "~a and ~s")))
+  (check '("1 and 2" (3))
+         (multiple-value-list
+          (clara.format::formatted-pieces (clara.format::pieces-of "~a and ~s") "~a and ~s" '(1 2 3) t)))
+  (check "FORMAT does not know the directive #\\Q in \"~a ~q\"" (broken "~a ~q"))
+  (check "FORMAT does not know the directive #\\Q in \"~{~q~}\"" (broken "~{~q~}")))
 
 ;; Where lisp/format.lisp is not SBCL on purpose, it is asked alone.
 (flet ((ours (control &rest arguments)
@@ -4017,6 +4216,19 @@
  (handler-case (error "x") ((or t) () 'first) (error () 'second))
  (handler-case (handler-case (car 5) ((or arithmetic-error program-error) () 'inner)) ((or type-error) () 'outer))
  (handler-case (floor 7 2) ((or error warning) () 'never) (:no-error (q r) (list r q)))
+ ;; a clause for a type that C cannot decide itself, which TYPEP says (issue #464): SATISFIES, MEMBER, a
+ ;; type that is no type of condition, and an OR, an AND or a NOT with such a type in it. With no condition
+ ;; the clause is never asked.
+ (handler-case (error "x") ((satisfies identity) () 'taken))
+ (handler-case (car 5) ((satisfies identity) (c) (type-error-datum c)))
+ (handler-case (error "x") ((member a) () 'member) (error () 'error))
+ (handler-case (error "x") ((or string simple-error) () 'one-of-the-two))
+ (handler-case (car 5) (string () 'no) (type-error () 'yes))
+ (handler-case (error "x") ((and error (satisfies identity)) () 'both))
+ (handler-case (error "x") ((not (satisfies identity)) () 'no) (error () 'yes))
+ (handler-case (car 5) ((or string (satisfies identity)) (c) (type-error-datum c)))
+ (handler-case 1 (string () 2))
+ (handler-case (values 1 2) ((satisfies identity) () 'never))
  (car (multiple-value-list (ignore-errors (car 5) 7)))
  (ignore-errors (values 1 2))
  ;; special variables: bound, and put back whichever way control leaves
@@ -4168,16 +4380,17 @@
 (check "a DECLARE where a form has to be: it belongs at the start of a body" (failing '(list (declare))))
 (check "RETURN-FROM B, a block that has been left already"
        (failing '(funcall (block b (lambda () (return-from b 1))))))
-(check (concatenate 'string "HANDLER-CASE has a clause for NO-SUCH-TYPE, which is neither the name of a type of"
-                    " condition nor an OR, an AND or a NOT of such types")
-       (failing '(handler-case 1 (no-such-type () 2))))
-;; A clause for an OR, an AND or a NOT of types of condition is one that the
-;; machine begins, and for any other type that TYPEP knows it refuses.
-(dolist (type '((not) (not error warning) (or . error) (or error . warning) (satisfies identity) (member a) string
-                (error) (or type-error no-such-type)))
-  (check (format nil "HANDLER-CASE has a clause for ~S, which is neither the name of a type of ~
-                      condition nor an OR, an AND or a NOT of such types" type)
+;; A clause for a type that TYPEP knows is kept now (issue #464): with no condition its body value comes back.
+(check :nothing (failing '(handler-case 1 (no-such-type () 2))))
+;; A clause type that is no type at all is still refused where the form begins: a NOT of other than one part,
+;; an OR or an AND that is no proper list, and a list that begins with no symbol.
+(dolist (type '((not) (not error warning) (or . error) (or error . warning) (1 2) ("string")))
+  (check (format nil "HANDLER-CASE has a clause for ~S, which is not the name of a type, nor an OR, an AND or ~
+                      a NOT of types" type)
          (failing (list 'handler-case 1 (list type () 2)))))
+;; A type that only TYPEP knows is well-formed, and a body with nothing to signal passes the clause over.
+(dolist (type '((satisfies identity) (member a) string (error) (or type-error no-such-type)))
+  (check :nothing (failing (list 'handler-case 1 (list type () 2)))))
 ;; As deep as 16, where a clause is still found; one deeper is refused where
 ;; the form begins, whether or not anything is signalled in it.
 (flet ((nested (n form)
@@ -4687,7 +4900,15 @@
         clara.console::*kept-count* 0
         clara.console::*view* 0
         clara.console::*form-from-keyboard* nil
-        clara.console::*pasted-pending* 0)
+        clara.console::*pasted-pending* 0
+        ;; the colours and the lines that came back were the last machine's
+        ;; (issues #150, #167)
+        clara.console::*scanned* nil
+        clara.console::*scanned-at* -1
+        clara.console::*hinted* nil
+        clara.console::*asked* nil
+        clara.console::*asked-at* -1
+        clara.console::*asked-left* nil)
   (clara.console:use-serial nil 0)
   (clara.console:make-console-stream))
 
@@ -4928,6 +5149,111 @@
                         ((= code other) (format nil "~ATAB~C~C" line #\Tab (code-char 7))))))
                (reverse said) (get-output-stream-string out))))
 
+;; The key LINE-RECALL is given moves the cursor as before, and the arrows up
+;; and down go through the lines a REPL read, at the first prompt as in a
+;; window (issue #167): up the line before, down the line after, down to the
+;; line that was being typed, the newest first, and no more past either end.
+;; The lines that do not begin with what was typed are passed (issue #172). Ctrl
+;; with an arrow recalls too (issue #705). Only a REPL line has them: when no
+;; lines come back (*HISTORY-GET* gives NIL), the arrows do nothing.
+(let ((up clara.input:+up+) (down clara.input:+down+)
+      (left clara.input:+left+) (right clara.input:+right+)
+      (home clara.input:+home+) (end clara.input:+end+))
+  ;; the cursor still moves with the side arrows, Home and End, as before
+  (check '("abc" 1) (multiple-value-list (clara.console::line-recall left "abc" 2)))
+  (check '("abc" 3) (multiple-value-list (clara.console::line-recall right "abc" 2)))
+  (check '("abc" 0) (multiple-value-list (clara.console::line-recall home "abc" 2)))
+  (check '("abc" 3) (multiple-value-list (clara.console::line-recall end "abc" 1)))
+  ;; the arrows go through the lines, up before and down after, and a line
+  ;; that is recalled puts the cursor at its end (one value, not two)
+  (let ((clara.console::*history-get* (lambda () (list "(car x)" "(cons a b)" "(+ 1 2)")))
+        (clara.console::*asked* nil) (clara.console::*asked-at* -1) (clara.console::*asked-left* nil))
+    (check "(car x)" (clara.console::line-recall up "" 0))
+    (check "(cons a b)" (clara.console::line-recall up "(car x)" 7))
+    (check "(+ 1 2)" (clara.console::line-recall up "(cons a b)" 10))
+    (check nil (clara.console::line-recall up "(+ 1 2)" 7))      ; none before the oldest
+    (check "(cons a b)" (clara.console::line-recall down "(+ 1 2)" 7))
+    (check "(car x)" (clara.console::line-recall down "(cons a b)" 10))
+    (check "" (clara.console::line-recall down "(car x)" 7))     ; back to the line being typed
+    (check nil (clara.console::line-recall down "" 0)))          ; and no more below it
+  ;; Ctrl with an arrow up recalls as the arrow alone does (issue #705)
+  (let ((clara.console::*history-get* (lambda () (list "(one)")))
+        (clara.console::*asked* nil) (clara.console::*asked-at* -1) (clara.console::*asked-left* nil))
+    (check "(one)" (clara.console::line-recall (+ clara.input:+control+ up) "" 0)))
+  ;; the arrows pass the lines that do not begin with what was typed (issue #172)
+  (let ((clara.console::*history-get* (lambda () (list "(car x)" "(cons a b)" "(+ 1 2)")))
+        (clara.console::*asked* nil) (clara.console::*asked-at* -1) (clara.console::*asked-left* nil))
+    (check "(car x)" (clara.console::line-recall up "(c" 0))
+    (check "(cons a b)" (clara.console::line-recall up "(c" 0))
+    (check nil (clara.console::line-recall up "(c" 0)))          ; (+ 1 2) does not begin with (c
+  ;; no REPL line: nothing comes back, and the arrows do nothing
+  (let ((clara.console::*history-get* (lambda () nil))
+        (clara.console::*asked* nil) (clara.console::*asked-at* -1) (clara.console::*asked-left* nil))
+    (check nil (clara.console::line-recall up "" 0))
+    (check nil (clara.console::line-recall down "" 0))))
+
+;; The hook the terminal hands over gives the lines back only at a REPL prompt:
+;; a line that some program reads with READ-LINE is no REPL line, so nothing
+;; comes back for it, and the arrows mean nothing (issue #167).
+(let ((clara.terminal::*history* (list "(a)")))
+  (let ((clara.repl:*begun* nil)) (check nil (funcall clara.console::*history-get*)))
+  (let ((clara.repl:*begun* "")) (check '("(a)") (funcall clara.console::*history-get*))))
+
+;; LINE-COLOURS gives the colours of the parentheses of a line at the first
+;; prompt (issue #150): (index . pixel) for each from SAME on, each pair in its
+;; level's colour; the index of the opening parenthesis of the closing one
+;; right before the cursor, for its block; and that opening one's colour. The
+;; state at the line's end is kept, so a character added there is coloured by
+;; going on from there, the same as a full scan (issue #164).
+(let ((clara.repl:*begun* ""))
+  (let ((clara.console::*echoed* "") (clara.console::*scanned* nil) (clara.console::*scanned-at* -1))
+    (multiple-value-bind (inks open open-ink) (clara.console::line-colours "(a (b))" 0 7)
+      (check (list (cons 0 (clara.syntax:color 0)) (cons 3 (clara.syntax:color 1))
+                   (cons 5 (clara.syntax:color 1)) (cons 6 (clara.syntax:color 0)))
+             inks)
+      (check 0 open)                              ; the cursor is behind the outer )
+      (check (clara.syntax:color 0) open-ink)))   ; whose ( is of level 0
+  ;; a character added at the end: only it is gathered, from the kept state,
+  ;; which is the same as scanning the whole again (issue #164)
+  (let ((clara.console::*echoed* "") (clara.console::*scanned* nil) (clara.console::*scanned-at* -1))
+    (clara.console::line-colours "(a (b)" 0 6)    ; scans the whole and keeps the state
+    (setq clara.console::*echoed* "(a (b)")       ; as the echo leaves it
+    (multiple-value-bind (inks open) (clara.console::line-colours "(a (b))" 6 7)
+      (check (list (cons 6 (clara.syntax:color 0))) inks)
+      (check 0 open))))
+
+;; The line is drawn on the screen in those colours (issue #150): each
+;; parenthesis in its level's colour, a block under the one that opens the
+;; closing one the cursor is behind, and every other character in the one ink.
+;; A line the serial port sends keeps the one ink and has no block.
+(flet ((shows-ink-p (row column character ink paper)
+         (let* ((code (char-code character))
+                (glyph (* clara.font:+height+
+                          (- (if (<= clara.font:+first+ code clara.font:+last+) code (1+ clara.font:+last+))
+                             clara.font:+first+))))
+           (dotimes (y clara.font:+height+ t)
+             (dotimes (x clara.font:+width+)
+               (unless (= (pixel-at (+ 1 (* column clara.font:+width+) x) (+ 1 (* row clara.font:+height+) y))
+                          (if (logbitp (- clara.font:+width+ 1 x) (aref clara.font:*glyphs* (+ glyph y)))
+                              ink paper))
+                 (return-from shows-ink-p nil)))))))
+  (let ((clara.repl:*begun* ""))
+    (new-screen)
+    (setq clara.console::*form-from-keyboard* t clara.console::*echoed* ""
+          clara.console::*echo-same* nil clara.console::*scanned* nil
+          clara.console::*scanned-at* -1 clara.console::*hinted* nil)
+    (clara.console::console-echo "(a)" 3)
+    (check t (shows-ink-p 0 0 #\( (clara.syntax:color 0) (clara.syntax:hint)))  ; ( in its colour, under the block
+    (check t (shows-ink-p 0 1 #\a clara.console::*ink* clara.console::*paper*)) ; a in the one ink
+    (check t (shows-ink-p 0 2 #\) (clara.syntax:color 0) clara.console::*paper*)) ; ) in its colour, no block
+    (new-screen)
+    (setq clara.console::*form-from-keyboard* nil clara.console::*echoed* ""
+          clara.console::*echo-same* nil clara.console::*scanned* nil
+          clara.console::*scanned-at* -1 clara.console::*hinted* nil)
+    (clara.console::console-echo "(a)" 3)                                       ; the serial port: the one ink
+    (check t (shows-ink-p 0 0 #\( clara.console::*ink* clara.console::*paper*))
+    (check t (shows-ink-p 0 2 #\) clara.console::*ink* clara.console::*paper*))))
+
 ;; What a keyboard's driver hands in is read along with the serial port's
 ;; bytes, and ahead of them.
 (new-machine)
@@ -5058,6 +5384,12 @@
          (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\b) (shows-p 0 2 #\c)))
          (check (concatenate 'string "ac" clara.console::*rubout* "bc") ; the x rubbed out, bc typed in its place
                 (string-right-trim '(#\Return #\Newline) (text-of (sent))))
+         ;; Shift with the arrow moves the cursor as the plain arrow does, and shows no highlight:
+         ;; the editor strips the Shift bit that a key carries since #157, which it had begun to
+         ;; drop, so the first prompt is no worse than before (issue #760).
+         (new-screen) (attach-pl011 #x9000000)
+         (check "abc" (edit (list 97 99 (+ clara.input:+shift+ left) 98 10)))
+         (check t (and (shows-p 0 0 #\a) (shows-p 0 1 #\b) (shows-p 0 2 #\c)))
          ;; Home, one step right, then Ctrl-K cuts the rest of the line.
          (new-screen)
          (attach-pl011 #x9000000)
@@ -9302,6 +9634,20 @@
 ;; to be a call like any other.
 (let ((clara.syntax:*indents* (list* '("my-def" . 2) '("when" . nil) clara.syntax:*indents*)))
   (check '(4 2 6 2) (mapcar #'begins-at '("(my-def thing" "(my-def thing x" "(when x" "(let ((a 1))"))))
+;; Under a readtable that a program changed, a REPL line's indentation goes
+;; by it too (issue #612): where { does the work of (, a line inside {let ...}
+;; begins as it would inside (let ...), and the standard readtable is
+;; unchanged.
+(defun begins-at-live (text table)
+  (let ((*readtable* table) (clara.syntax::*live* t))
+    (begins-at text)))
+(let ((curly (copy-readtable nil)))
+  (set-syntax-from-char #\{ #\( curly)
+  (set-syntax-from-char #\} #\) curly)
+  (check '(1 2 2) (list (begins-at-live "{list" curly) (begins-at-live "{let {{a 1}}" curly)
+                        (begins-at-live "{progn" curly)))
+  ;; With the standard readtable a brace opens nothing, so no line is indented.
+  (check '(nil nil) (list (begins-at "{list") (begins-at "{let {{a 1}}"))))
 ;; How many parentheses a text leaves open, and where their guides are: the
 ;; columns of the ones that are still open, the outermost first, each once.
 (check '(0 2 0) (list (clara.syntax:depth nil) (clara.syntax:depth (clara.syntax:scan "((" nil :all nil))
@@ -9349,6 +9695,45 @@
           (unless (equal read (scanned-indices text))
             (incf apart))))))
   (check '(0 t) (list apart (> compared 3000))))
+;; Under a readtable that a program changed, a REPL line's SCAN goes by it
+;; (issue #612): *LIVE* is T, and a character that does the work of a
+;; parenthesis, a string's quote or a comment counts as that one. The
+;; standard readtable, where *LIVE* is NIL, is unchanged. A macro character
+;; of the program's own, whose reading stays unknown, counts as none.
+(defun scanned-live (text table)
+  (let ((*readtable* table) (clara.syntax::*live* t))
+    (scanned-indices text)))
+(defun read-under (text table)
+  (let ((*parentheses* nil) (*around* 0) (*read-suppress* t) (*readtable* table))
+    (with-input-from-string (in text)
+      (handler-case (loop (when (eq (read in nil in) in) (return (reverse *parentheses*))))
+        (end-of-file () (reverse *parentheses*))
+        (error () :no-lisp)))))
+(let ((curly (copy-readtable nil)))
+  (set-syntax-from-char #\{ #\( curly)
+  (set-syntax-from-char #\} #\) curly)
+  ;; { and } do the work of ( and ): the colours count them, nested and all.
+  (check '((0 0 nil) (8 1 nil) (18 1 8) (19 0 0)) (scanned-live "{list 1 {quote two}}" curly))
+  (check '((0 0 nil) (3 1 nil) (5 1 3) (8 0 0)) (scanned-live "(a {b} c)" curly))
+  (check '((0 0 nil) (3 1 nil) (5 1 3) (7 1 nil) (9 1 7) (10 0 0)) (scanned-live "{a (b) {c}}" curly))
+  ;; With the standard readtable a brace is an ordinary character, and the
+  ;; same text has no parenthesis that counts.
+  (check '() (scanned-indices "{list 1 {quote two}}")))
+;; A character that does the work of a string's quote: what it encloses is no
+;; Lisp, so a parenthesis in it does not count. SBCL's reader says the same.
+(let ((bang (copy-readtable nil)) (note (copy-readtable *noting*)))
+  (set-syntax-from-char #\! #\" bang)
+  (set-syntax-from-char #\! #\" note)
+  (check (read-under "(a !(! b)" note) (scanned-live "(a !(! b)" bang))
+  (check '((0 0 nil) (8 0 0)) (scanned-live "(a !(! b)" bang)))
+;; A macro character of the program's own reads what only its function knows,
+;; so SCAN leaves it unknown: it counts as no parenthesis, and the ones
+;; around it still do (issue #612).
+(let ((own (copy-readtable nil)))
+  (set-macro-character #\% (lambda (stream char) (declare (ignore char)) (read-line stream nil) (values)) nil own)
+  (check '((0 0 nil) (6 0 0)) (scanned-live "(a % b)" own))
+  (let ((*readtable* own))
+    (check '(#\( nil #\a) (list (clara.syntax::work-of #\() (clara.syntax::work-of #\%) (clara.syntax::work-of #\a)))))
 ;; The colours: the outermost pair has the first, a pair that lies deeper
 ;; than there are colours takes them from the first again, and a closing
 ;; parenthesis that nothing opens has one of its own. What is no colour
@@ -12530,6 +12915,37 @@
     (mapc #'clara.windows:close-window (list fixed win))))
 (clara.windows:stop)
 
+;;; Alt and Shift with an arrow move the focused window by a step, 32
+;;; pixels, in that direction (issue #762). The four plain Alt arrows are
+;;; taken, up and down by the window manager and left and right by the
+;;; terminal and Ares, so the move keys add Shift. PLACE keeps the window
+;;; on the screen, as it keeps a window that the pointer drags: a part of
+;;; it stays in reach. A move changes no size, so the key is the window
+;;; manager's and never reaches the window.
+(new-desk :width 300 :height 200)
+(let* ((typed nil)
+       (win (clara.windows:open-window "Move" 80 40 :x 120 :y 90 :key (lambda (code) (push code typed)))))
+  (flet ((move (arrow)
+           (clara.windows:key-typed (+ clara.input:+alt+ clara.input:+shift+ arrow))
+           (append (multiple-value-list (clara.windows:window-position win)) (list (wrong-pixels)))))
+    (check '(152 90 0) (move clara.input:+right+))
+    (check '(152 122 0) (move clara.input:+down+))
+    (check '(120 122 0) (move clara.input:+left+))
+    (check '(120 90 0) (move clara.input:+up+))
+    ;; PLACE keeps the window on the screen: the right edge keeps 24 pixels
+    ;; in reach, and a move up stops at the bar and the band.
+    (clara.windows:move-window win 290 120)
+    (check '(276 120 0) (move clara.input:+right+))                  ; 300 - 24
+    (multiple-value-bind (x top) (clara.windows:window-position (progn (clara.windows:move-window win 120 0) win))
+      (check (list x top 0) (move clara.input:+up+)))                ; already at the bar and band: no higher
+    ;; The move keys never reach the window; a plain Alt arrow, without
+    ;; Shift, still does, as the terminal's and Ares's keys are.
+    (check nil typed)
+    (clara.windows:key-typed (+ clara.input:+alt+ clara.input:+right+))
+    (check (list (+ clara.input:+alt+ clara.input:+right+)) typed))
+  (clara.windows:close-window win))
+(clara.windows:stop)
+
 ;; Whatever is done, and in whatever order, the screen is what the rule
 ;; says: windows of both kinds opened, moved, minimized and brought back,
 ;; brought to the top by their titles in the bar, wished as large as the
@@ -13607,25 +14023,41 @@
       (values 8 16)))
 
 ;; What a cell that is WIDE pixels wide has at X and Y, counted from its
-;; upper left corner, when it shows CHARACTER in INK on a pixel that was
-;; UNDER: in the console's letters, INK where the character's picture has a
-;; bit; in FONT, what lies between the two by the shade of the glyph, which
-;; stands in the middle of the cell, and INK in the rows of a line under the
-;; text or through it.
-(defun cell-pixel (font character x y ink under wide)
+;; upper left corner, when it shows CHARACTER with LEFT in the cell before it
+;; and RIGHT in the cell after it, in INK on a pixel that was UNDER: in the
+;; console's letters, INK where the character's picture has a bit; in FONT,
+;; the shade of the glyph, which stands in the middle of the cell, and INK in
+;; the rows of a line under the text or through it. When FONT leans, a letter
+;; reaches into the cell beside it: so the left and the right neighbour are
+;; composed into the cell too, in the cell's ink and in the order they are
+;; drawn, left to right, which the clip of a run keeps within the cell (issue
+;; #178). A neighbour that is an emoji or a +TAKEN+ cell is a picture, which
+;; does not lean, and is left out.
+(defun cell-pixel (font left character right x y ink under wide)
   (if (null font)
       (let ((code (char-code character)))
         (if (logbitp (- 7 x) (aref clara.font:*glyphs* (+ y (* 16 (- (if (<= 32 code 126) code 127) 32)))))
             ink
             under))
-      (let* ((glyph (clara.type::glyph font (char-code character)))
-             (up (clara.type:font-ascent font))
+      (let* ((up (clara.type:font-ascent font))
              (below (+ up (clara.type::font-under font)))
              (through (- up (clara.type::font-over font))))
         (if (or (and (clara.type::font-underline font) (<= below y (+ below (clara.type::font-stroke font) -1)))
                 (and (clara.type::font-strike font) (<= through y (+ through (clara.type::font-cut font) -1))))
             ink
-            (mix under ink (glyph-shade glyph (- x (floor (- wide (clara.type::glyph-advance glyph)) 2)) (- y up)))))))
+            (let ((pixel under))
+              (flet ((lay (char offset)
+                       (let ((glyph (clara.type::glyph font (char-code char))))
+                         (setq pixel (mix pixel ink (glyph-shade glyph
+                                                                 (- x offset (floor (- wide (clara.type::glyph-advance glyph)) 2))
+                                                                 (- y up)))))))
+                ;; The glyph of this cell, and the lean of each neighbour that
+                ;; is a plain letter. A neighbour that is an emoji or a +TAKEN+
+                ;; cell is a picture, which does not lean, and is left out.
+                (unless (or (clara.draw:emoji-p left) (char= left clara.draw:+taken+)) (lay left (- wide)))
+                (lay character 0)
+                (unless (or (clara.draw:emoji-p right) (char= right clara.draw:+taken+)) (lay right wide)))
+              pixel)))))
 
 ;; The sides of its cell that the picture of CHARACTER reaches over in FONT,
 ;; whose cells are WIDE by HIGH: what a cell cuts off.
@@ -13663,7 +14095,11 @@
                               (let* ((shown (word-at *canvas* px py))
                                      (column (floor (- px x) wide)) (down (- py y)))
                                 (unless (= shown (if (and (< -1 column (length string)) (< -1 down high))
-                                                     (cell-pixel font (char string column) (- px x (* column wide)) down
+                                                     (cell-pixel font
+                                                                 (if (plusp column) (char string (1- column)) #\Space)
+                                                                 (char string column)
+                                                                 (if (< column (1- (length string))) (char string (1+ column)) #\Space)
+                                                                 (- px x (* column wide)) down
                                                                  ink (or background ground) wide)
                                                      ground))
                                   (incf wrong))
@@ -13709,29 +14145,38 @@
 (check '("5 is not a font" "5 is not a font" "5 is not a font")
        (list (condition-text (lambda () (clara.draw:cell-width 5))) (condition-text (lambda () (clara.draw:cell-height 5)))
              (condition-text (lambda () (clara.draw:draw-cells *canvas* 0 0 "a" 1 nil 5)))))
-;; A cell that is drawn again by itself leaves the cells beside it as they
-;; were, whatever its character reaches into, and is what it was itself:
-;; that is what lets a window draw one cell of a row.
+;; A font that leans: LEANS-P says so, and a letter reaches into the cell
+;; beside it. The console's letters (NIL) and an upright font do not lean. A
+;; row of a leaning font is drawn as one run, and a cell drawn again by
+;; itself is drawn with the cells beside it, clipped to it, so it shows the
+;; same as the run did and no other cell changes. That is how a window draws
+;; one cell of a row of a leaning font (issue #178).
+(check '(t t nil)
+       (list (clara.type:leans-p (clara.type:font "Sans" 21 :bold t :italic t))
+             (clara.type:leans-p (clara.type:font "Mono" 15 :bold t))
+             (clara.type:leans-p nil)))
 (let* ((font (clara.type:font "Sans" 21 :bold t :italic t :underline t))
-       (wide (clara.draw:cell-width font))
+       (wide (clara.draw:cell-width font)) (high (clara.draw:cell-height font))
        (string (coerce (list (code-char 8212) #\W (code-char 8212)) 'string)))
   (flet ((pixels ()
            (loop for y below 40 collect (loop for x below 60 collect (word-at *canvas* x y)))))
     (clara.draw:fill-rectangle *canvas* 0 0 60 40 #x102030)
     (clara.draw:draw-cells *canvas* 0 3 string #xf0e0d0 #x405060 font)
-    (let ((before (pixels)))
-      (clara.draw:draw-cells *canvas* wide 3 "W" #xf0e0d0 #x405060 font)
-      (clara.draw:draw-cells *canvas* 0 3 (string (code-char 8212)) #xf0e0d0 #x405060 font)
-      (check t (equal before (pixels)))
-      ;; Another character there changes that cell and no other.
-      (clara.draw:draw-cells *canvas* wide 3 "@" #xf0e0d0 #x405060 font)
-      (let ((after (pixels)))
-        (check '(t t)
-               (list (loop for y below 40
-                           always (loop for x below 60
-                                        always (or (and (<= wide x (+ wide wide -1)) (<= 3 y (+ 3 (clara.draw:cell-height font) -1)))
-                                                   (= (nth x (nth y before)) (nth x (nth y after))))))
-                     (not (equal before after))))))))
+    (let ((whole (pixels)))
+      ;; The W leans: the run is not the same as each cell drawn on its own,
+      ;; where a letter is cut at the edge of its cell.
+      (clara.draw:fill-rectangle *canvas* 0 0 60 40 #x102030)
+      (dotimes (i 3)
+        (clara.draw:draw-cells *canvas* (* i wide) 3 (string (char string i)) #xf0e0d0 #x405060 font))
+      (check nil (equal whole (pixels)))
+      ;; Cell 1 drawn again with the cells beside it, clipped to it, is what
+      ;; the run drew there, and no other cell changes.
+      (clara.draw:fill-rectangle *canvas* 0 0 60 40 #x102030)
+      (clara.draw:draw-cells *canvas* 0 3 string #xf0e0d0 #x405060 font)
+      (clara.draw:fill-rectangle *canvas* wide 3 wide high #x405060)
+      (clara.draw:with-clip (*canvas* wide 3 wide high)
+        (clara.draw:draw-cells *canvas* 0 3 string #xf0e0d0 nil font))
+      (check t (equal whole (pixels))))))
 ;; What a font keeps of how wide its cells are goes with its glyphs when the
 ;; fonts let go of them, and is found again.
 (let ((font (clara.type:font "Mono" 15 :bold t)))
@@ -13943,6 +14388,31 @@
   (check (list (clara.draw:text-width full sans) 3)
          (list (clara.draw:text-width bare sans)
                (nth-value 1 (clara.type::next-glyph bare 0 sans emoji)))))
+
+;; In cells a flag, a hand in a colour and a family are one picture across the
+;; cells of their characters (issue #763), as a font draws them in a line of
+;; text. JOINED-CELLS says how many cells the picture spans, and CELL-RUN the
+;; run a cell is in. A flag's two letters are both cells, so it joins with no
+;; note; a family is joined by U+200D, which shows nothing and is kept on a
+;; cell for a copy (JOIN-MAP, issue #252), so the drawing joins it only with
+;; the note. Two emoji that the font does not join stay apart.
+(let* ((emoji (clara.type::among-letters))
+       (flag (clara.draw:in-cells (text-of #x1F1FA #x1F1F8)))             ; the cells of a flag: R R taken taken
+       (hand (clara.draw:in-cells (text-of #x1F44D #x1F3FD)))             ; a thumb up and a skin tone
+       (family-text (text-of #x1F468 #x200D #x1F469 #x200D #x1F467))      ; man, woman and girl, joined
+       (family (clara.draw:in-cells family-text))
+       (joins (clara.terminal::join-map family-text family))
+       (apart (clara.draw:in-cells (text-of #x1F600 #x1F680))))           ; a face and a rocket, no one picture
+  (check '(4 4 6 nil nil)
+         (list (cdr (clara.type::joined-cells emoji flag nil 0))
+               (cdr (clara.type::joined-cells emoji hand nil 0))
+               (cdr (clara.type::joined-cells emoji family joins 0))
+               (clara.type::joined-cells emoji apart nil 0)
+               (clara.type::joined-cells emoji family nil 0)))          ; without the joins the family does not join
+  (check '((0 . 4) (0 . 4) (0 . 4) (0 . 6) nil)
+         (list (clara.draw:cell-run flag 0 nil nil) (clara.draw:cell-run flag 2 nil nil)
+               (clara.draw:cell-run flag 3 nil nil) (clara.draw:cell-run family 4 joins nil)
+               (clara.draw:cell-run apart 0 nil nil))))
 
 ;; The tables of a font of pictures, as the tests put them together. Which
 ;; glyphs are pictures: PICTURES, each (glyph (layer . colour) ...) in the
@@ -14204,7 +14674,11 @@
                 ((char= (char string column) clara.draw:+taken+)
                  under)
                 (t
-                 (cell-pixel font (char string column) (- px x (* column wide)) (- py y) ink under wide)))))))
+                 (cell-pixel font
+                             (if (plusp column) (char string (1- column)) #\Space)
+                             (char string column)
+                             (if (< column (1- (length string))) (char string (1+ column)) #\Space)
+                             (- px x (* column wide)) (- py y) ink under wide)))))))
 
 (let* ((font (clara.type:font "made.ttf" 20)) (emoji (clara.type:font "Emoji" 20))
        (ink #xf0e0d0) (ground #x102030) (paper #x405060) (wrong nil))
@@ -14490,18 +14964,22 @@
 ;; holds a window of cells against what it should show goes by it.
 (defvar *cell-font* nil)
 
-(defun cell-shows-p (surface row column character &optional (ink +ink+) (paper +paper+))
+(defun cell-shows-p (surface row column character &optional (ink +ink+) (paper +paper+) (left #\Space) (right #\Space))
   (multiple-value-bind (wide high) (cell-size *cell-font*)
     (dotimes (y high t)
       (dotimes (x wide)
         (unless (= (word-at surface (+ (* column wide) x) (+ (* row high) y))
-                   (cell-pixel *cell-font* character x y ink paper wide))
+                   (cell-pixel *cell-font* left character right x y ink paper wide))
           (return-from cell-shows-p nil))))))
 
-;; The cells of a row from its first on show STRING.
+;; The cells of a row from its first on show STRING. A cell is held against
+;; the character beside it on each side, which leans into it in a font that
+;; leans (issue #178).
 (defun row-shows-p (surface row string &optional (ink +ink+) (paper +paper+))
   (loop for column below (length string)
-        always (cell-shows-p surface row column (char string column) ink paper)))
+        always (cell-shows-p surface row column (char string column) ink paper
+                             (if (plusp column) (char string (1- column)) #\Space)
+                             (if (< column (1- (length string))) (char string (1+ column)) #\Space))))
 
 ;; The lowest two rows of a cell's pixels, where the cursor is drawn, are all of PIXEL.
 (defun bar-at-p (surface row column pixel)
@@ -14545,7 +15023,9 @@
                  (if (and tint (char= (char string column) #\Space) (eql (second tint) +guide+))
                      (guide-shows-p surface row column (second tint) (or (third tint) +paper+))
                      (cell-shows-p surface row column (char string column)
-                                   (if tint (second tint) +ink+) (or (third tint) +paper+))))))
+                                   (if tint (second tint) +ink+) (or (third tint) +paper+)
+                                   (if (plusp column) (char string (1- column)) #\Space)
+                                   (if (< column (1- (length string))) (char string (1+ column)) #\Space))))))
 
 (new-desk :width 300 :height 220)
 (defvar *terminal* (clara.terminal:open-terminal "A terminal" :columns 10 :rows 3))
@@ -16061,12 +16541,12 @@
 
 ;; The cell shows CHARACTER with the cursor's bar under it: the lowest two
 ;; rows of its pixels are ink.
-(defun cell-barred-p (surface row column character &optional (ink +ink+) (paper +paper+))
+(defun cell-barred-p (surface row column character &optional (ink +ink+) (paper +paper+) (left #\Space) (right #\Space))
   (multiple-value-bind (wide high) (cell-size *cell-font*)
     (dotimes (y high t)
       (dotimes (x wide)
         (unless (= (word-at surface (+ (* column wide) x) (+ (* row high) y))
-                   (if (< y (- high 2)) (cell-pixel *cell-font* character x y ink paper wide) +ink+))
+                   (if (< y (- high 2)) (cell-pixel *cell-font* left character right x y ink paper wide) +ink+))
           (return-from cell-barred-p nil))))))
 ;; The window shows ROWS, a string for each row from the first on, with the
 ;; cursor's bar under the cell CURSOR, (column . row), or under none. TINTS
@@ -16080,7 +16560,9 @@
                           for tint = (find-if (lambda (tint) (and (= (first tint) row) (= (second tint) column))) tints)
                           always (funcall (if (equal cursor (cons column row)) #'cell-barred-p #'cell-shows-p)
                                           *face* row column (char string column)
-                                          (if tint (third tint) +ink+) (or (fourth tint) +paper+))))))
+                                          (if tint (third tint) +ink+) (or (fourth tint) +paper+)
+                                          (if (plusp column) (char string (1- column)) #\Space)
+                                          (if (< column (1- (length string))) (char string (1+ column)) #\Space))))))
 (defun begins (&optional begun)                ; a line is about to be read, and the tests say what is typed
   (setf (clara.terminal::terminal-reading *terminal*) t)
   (let ((clara.repl:*begun* begun))
@@ -16481,6 +16963,69 @@
   (control-key clara.input:+right+)           ; and behind it
   (type-text (format nil "z~%"))
   (check "(f yonez xtwo)" (clara:join-thread reader)))
+;;; A keyboard highlight in a REPL window (issue #760)
+;;
+;; Shift with a movement key keeps a highlight from where the cursor stood when
+;; Shift first went down, which Emma's highlight is drawn as. Ctrl-C copies it
+;; and takes it away, a key that moves the cursor without Shift ends it, and a
+;; character typed over it takes its place.
+(defun shift-key (arrow) (clara.windows:key-typed (+ clara.input:+shift+ arrow)))
+(setf (clara.windows:clipboard) "")
+;; Shift-Left twice highlights the last two characters, "ef", on the highlight's
+;; ground; Ctrl-C copies them and takes the highlight away.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "abcdef")
+  (shift-key clara.input:+left+)
+  (shift-key clara.input:+left+)
+  (check '(t ((0 . 4) 0 . 6) "ef" t)
+         (list (caught-up-p (lambda () (equal (marked) '((0 . 4) 0 . 6))))
+               (marked) (clara.terminal::marked-text *terminal*)
+               ;; The cell past the cursor (at cell 4) stands on the highlight's ground.
+               (caught-up-p (lambda () (cell-shows-p *face* 0 5 #\f +ink+ +highlight+)))))
+  (clara.windows:key-typed 3)                  ; Ctrl-C
+  (check '(t "ef" t) (list (eventually (lambda () (string= (clara.windows:clipboard) "ef")))
+                           (clara.windows:clipboard) (caught-up-p (lambda () (null (marked))))))
+  (type-text (format nil "~%"))
+  (check "abcdef" (clara:join-thread reader)))
+;; Shift with the other arrow moves the cursor's end of the highlight in, and a
+;; plain arrow ends it and leaves the line whole.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "abcdef")
+  (shift-key clara.input:+left+)
+  (shift-key clara.input:+left+)
+  (shift-key clara.input:+right+)              ; "ef" down to "f"
+  (check '(t "f") (list (caught-up-p (lambda () (equal (marked) '((0 . 5) 0 . 6))))
+                        (clara.terminal::marked-text *terminal*)))
+  (arrow-left)                                 ; a plain arrow ends the highlight
+  (check '(t 0) (list (caught-up-p (lambda () (null (marked)))) (wrong-pixels)))
+  (type-text (format nil "~%"))
+  (check "abcdef" (clara:join-thread reader)))
+;; Shift-Home highlights from the cursor back to the start.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "abc")
+  (shift-key clara.input:+home+)
+  (check '(t ((0 . 0) 0 . 3) "abc")
+         (list (caught-up-p (lambda () (equal (marked) '((0 . 0) 0 . 3))))
+               (marked) (clara.terminal::marked-text *terminal*)))
+  (type-text (format nil "~%"))
+  (check "abc" (clara:join-thread reader)))
+;; A character typed over a keyboard highlight takes its place, as in Emma.
+(clara.terminal:clear *terminal*)
+(let ((reader (reads-a-line)))
+  (type-text "hello")
+  (shift-key clara.input:+left+)               ; "lo" highlighted,
+  (shift-key clara.input:+left+)
+  (check t (caught-up-p (lambda () (equal (marked) '((0 . 3) 0 . 5)))))
+  (type-text "X")                              ; and typed over
+  (check '(t t) (list (caught-up-p (lambda () (null (marked))))
+                      (caught-up-p (lambda () (string= (clara.terminal::terminal-echoed *terminal*) "helX")))))
+  (type-text (format nil "~%"))
+  (check "helX" (clara:join-thread reader)))
+(setf (clara.windows:clipboard) "")
+(clara.terminal:clear *terminal*)
 ;; The window follows the cursor of a line that has more rows than it
 ;; (issue #321). Page Down shows the last rows, and the next key that
 ;; moves the cursor follows it again; Enter shows the last rows, where the
@@ -17061,6 +17606,26 @@
     (check '("cd" ((0 . 2) 0 . 4) 1)
            (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal) (length (rows-of terminal))))
     (setf (clara.terminal::terminal-marked terminal) nil)
+    ;; A line a program wrote with a tab, highlighted across the tab, holds
+    ;; its highlight to the same characters at a narrower and a wider width
+    ;; (issue #764): the highlight's places move with the tab's changed
+    ;; width, not as though every cell kept the column it had.
+    (clara.terminal:clear terminal)
+    (write-string (format nil "ab~Ccd" #\Tab) out)       ; "ab", a tab to column 8, then "cd": one row of ten cells
+    (setf (clara.terminal::terminal-marked terminal) '((0 . 8) 0 . 10))
+    (check '("cd" 1) (list (clara.terminal::marked-text terminal) (length (rows-of terminal))))
+    (wish 48 48)                                          ; six columns: the tab fills to the row's end, so "cd" is the next row
+    (check (list "cd" '((1 . 0) 1 . 2) 2 t)
+           (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal)
+                 (length (rows-of terminal))
+                 (= +highlight+ (word-at (face-of terminal) 4 24))))   ; "cd" stands on the highlight, in the second row
+    (wish 160 48)                                         ; twenty columns: the line is one row again, the highlight back on "cd"
+    (check (list "cd" '((0 . 8) 0 . 10) 1 +highlight+ +paper+)
+           (list (clara.terminal::marked-text terminal) (clara.terminal::terminal-marked terminal)
+                 (length (rows-of terminal))
+                 (word-at (face-of terminal) 68 4)        ; the 'c' of "cd", at column eight, stands on the highlight
+                 (word-at (face-of terminal) 44 4)))      ; a space of the tab, at column five, does not: it did not drift
+    (setf (clara.terminal::terminal-marked terminal) nil)
     ;; The hint points into a line that was read before this one, where that
     ;; line is at the new width, and what is typed goes on from there.
     (clara.terminal:clear terminal)
@@ -17228,8 +17793,9 @@
                (clara.draw:surface-width (face-of terminal)) (clara.draw:surface-height (face-of terminal))))
   (let ((*cell-font* mono))                         ; what the rows say is drawn again in the new font
     (check t (and (eq (face-of terminal) (clara.terminal::terminal-surface terminal))
-                  (cell-shows-p (face-of terminal) 0 0 #\h) (cell-shows-p (face-of terminal) 0 4 #\o)
-                  (cell-shows-p (face-of terminal) 0 5 #\Space))))
+                  (cell-shows-p (face-of terminal) 0 0 #\h +ink+ +paper+ #\Space #\e)
+                  (cell-shows-p (face-of terminal) 0 4 #\o +ink+ +paper+ #\l #\Space)
+                  (cell-shows-p (face-of terminal) 0 5 #\Space +ink+ +paper+ #\o #\Space))))
   (check '(nil t 9 19)                              ; Mono 40 wants 240 by 144, past the screen: the terminal keeps Mono 15 bold
          (list (clara.terminal:set-font terminal (clara.type:font "Mono" 40))
                (eq mono (clara.terminal::terminal-font terminal))
@@ -17601,9 +18167,13 @@
                             (pair-shows-p *face* row column character +ink+ (ground column) (ground (1+ column))))
                            ((char= character clara.draw:+taken+)
                             (or (and (plusp column) (clara.draw:emoji-p (char string (1- column))))
-                                (cell-shows-p *face* row column #\Space +ink+ (ground column))))
+                                (cell-shows-p *face* row column #\Space +ink+ (ground column)
+                                              (if (plusp column) (char string (1- column)) #\Space)
+                                              (if (< (1+ column) (length string)) (char string (1+ column)) #\Space))))
                            (t
-                            (cell-shows-p *face* row column character +ink+ (ground column)))))))))
+                            (cell-shows-p *face* row column character +ink+ (ground column)
+                                          (if (plusp column) (char string (1- column)) #\Space)
+                                          (if (< (1+ column) (length string)) (char string (1+ column)) #\Space)))))))))
 (defun line-says ()
   (clara.terminal::terminal-line *terminal*))
 (defun column-at ()
@@ -17775,6 +18345,53 @@
   (setf (clara.terminal::terminal-marked terminal) '((0 . 0) 1 . 100))
   (check (concatenate 'string flag "x" heart) (clara.terminal::marked-text terminal))
   (clara.windows:close-window (clara.terminal:terminal-window terminal)))
+
+;; The CELLS cells from COLUMN of ROW show TEXT as the one picture a font has
+;; of it, centred across the cells and on PAPER, as DRAW-RUN draws it (issue
+;; #763). For a terminal of the console's letters (*CELL-FONT* NIL).
+(defun run-shows-p (row column text cells &optional (paper +paper+))
+  (let* ((emoji (clara.type::among-letters))
+         (wide clara.font:+width+) (high clara.font:+height+)
+         (picture (car (clara.type::joined-cells emoji (clara.draw:in-cells text)
+                                                 (clara.terminal::join-map text (clara.draw:in-cells text)) 0)))
+         (baseline (clara.type::letters-baseline emoji (* row high)))
+         (pen (+ (* column wide) (floor (- (* cells wide) (clara.type::glyph-advance picture)) 2))))
+    (dotimes (y high t)
+      (dotimes (x (* cells wide))
+        (unless (= (word-at *face* (+ (* column wide) x) (+ (* row high) y))
+                   (glyph-over paper picture (- (+ (* column wide) x) pen) (- (+ (* row high) y) baseline) +ink+))
+          (return-from run-shows-p nil))))))
+
+;; A terminal of the console's letters draws a flag, a hand in a colour and a
+;; family joined by U+200D each as the one picture a font has of it, across
+;; the cells of its characters, not a half-picture per character (issue #763).
+;; The cells keep the U+200D for a copy (issue #252), and the picture stays
+;; whole where every cell is drawn again by itself, as a highlight or a colour
+;; does it.
+(new-desk :width 340 :height 160 :fonts '("Twemoji.Mozilla.ttf"))
+(setq *terminal* (clara.terminal:open-terminal "Flags" :columns 20 :rows 3)
+      *out* (clara.terminal:terminal-stream *terminal*)
+      *face* (clara.windows:window-surface (clara.terminal:terminal-window *terminal*))
+      *corner* (multiple-value-list (clara.windows:window-position (clara.terminal:terminal-window *terminal*))))
+(let* ((*cell-font* nil)
+       (flag (text-of #x1F1FA #x1F1F8))                           ; the US flag, four cells
+       (hand (text-of #x1F44D #x1F3FD))                           ; a thumb up in a skin tone, four cells
+       (family (text-of #x1F468 #x200D #x1F469 #x200D #x1F467))   ; a man, a woman and a girl, six cells
+       (text (concatenate 'string flag hand family)))
+  (write-string text *out*)
+  (check '(t t t 0)
+         (list (run-shows-p 0 0 flag 4) (run-shows-p 0 4 hand 4) (run-shows-p 0 8 family 6) (wrong-pixels)))
+  ;; The whole row, and the family by itself, copy back as they were written, the U+200D among them.
+  (setf (clara.terminal::terminal-marked *terminal*) '((0 . 0) 0 . 14))
+  (check text (clara.terminal::marked-text *terminal*))
+  (setf (clara.terminal::terminal-marked *terminal*) '((0 . 8) 0 . 14))
+  (check family (clara.terminal::marked-text *terminal*))
+  ;; Every cell drawn again by itself leaves each sequence the one whole picture.
+  (setf (clara.terminal::terminal-marked *terminal*) nil)
+  (dotimes (column 14)
+    (clara.terminal::draw-cell *terminal* column 0 +paper+))
+  (check '(t t t 0)
+         (list (run-shows-p 0 0 flag 4) (run-shows-p 0 4 hand 4) (run-shows-p 0 8 family 6) (wrong-pixels))))
 
 ;; A second press in a row highlights the word that the pointer is on, and a
 ;; third the line, all its rows (Julio's issue #158). A word is what Lisp
@@ -18537,7 +19154,11 @@
                                                 always (= (word-at surface (+ (* wide column) x) (+ (* high row) y))
                                                           (cond ((and bar (>= y (- high 2))) (third bar))
                                                                 ((and guide (zerop x)) (third guide))
-                                                                (t (cell-pixel font character x y ink paper wide))))))
+                                                                (t (cell-pixel font
+                                                                               (if (plusp column) (char text (1- column)) #\Space)
+                                                                               character
+                                                                               (if (< column (1- (length text))) (char text (1+ column)) #\Space)
+                                                                               x y ink paper wide))))))
                        (incf wrong)))))))
     wrong))
 
@@ -18758,6 +19379,26 @@
   (let ((state (editor-state editor)))
     (keys editor clara.input:+insert+ clara.input:+f1+ 27 2 (+ clara.input:+alt+ 97))
     (check state (editor-state editor)))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+
+;; ED opens an Emma with a text and no file, for a function's lambda
+;; expression, or at a place in a file, the form that defined a name
+;; (issue #618). OPEN-EDITOR takes :TEXT, which SET-TEXT puts in with no
+;; file, the cursor at its start, not changed; and :PLACE, a character of
+;; the text that GO-TO-PLACE puts the cursor at, counting a new line as one.
+(let ((editor (clara.emma::open-editor nil :columns 20 :rows 4 :text (format nil "(lambda (x)~%  (* x x))"))))
+  (check (list (list (list "(lambda (x)" "  (* x x))") 0 0) nil nil "Emma")
+         (list (editor-state editor)
+               (clara.emma::editor-changed editor) (clara.emma::editor-name editor)
+               (clara.windows:window-title (clara.emma::editor-window editor))))
+  (clara.emma::go-to-place editor 12)   ; the start of the second line, after the new line
+  (check '(1 0) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor)))
+  (clara.emma::go-to-place editor 15)
+  (check '(1 3) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor)))
+  (clara.emma::go-to-place editor 999)  ; past the end: the cursor stays at the end
+  (check '(1 10) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor)))
+  (clara.emma::go-to-place editor 5)
+  (check '(0 5) (list (clara.emma::editor-row editor) (clara.emma::editor-column editor)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
 
 (let ((editor (clara.emma::open-editor nil :columns 30 :rows 4)))
@@ -20917,6 +21558,33 @@
                            when (eql (caddr cell) (clara.windows:highlight)) collect (car cell))
                      #'<)))
   (clara.windows:close-window (clara.emma::editor-window editor)))
+;; An emoji whose first cell is the window's last column has its +TAKEN+
+;; partner cut off at the right edge, which would draw a box; that last
+;; cell is a blank instead, and the emoji waits for a scroll (issue #765).
+;; The cursor at home keeps the window from scrolling.
+(let* ((font (clara.type:font "Mono" 15)) (grin (code-char #x1F600))
+       (editor (clara.emma::open-editor nil :columns 6 :rows 2 :font font)))
+  (keys editor "aaaaa" (string grin) "bbb")                ; the emoji's first cell falls in column 5, the last
+  (clara.emma::key editor clara.input:+home+)
+  (clara.emma::render editor)
+  (let ((shown (car (svref (clara.emma::editor-shown editor) 0))))
+    (check (list 0 #\a #\Space 6) (list (clara.emma::editor-left editor) (char shown 4) (char shown 5) (length shown))))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
+;; The cursor's own character can be an emoji: the window scrolls so that
+;; both of its cells are in sight, rather than cut it to a blank where the
+;; cursor stands, and the shown columns stay full (issue #765). LEFT steps
+;; from 0 to 1, so the emoji stands whole in cells 4 and 5, the cursor's
+;; bar under cell 4.
+(let* ((font (clara.type:font "Mono" 15)) (grin (code-char #x1F600)) (taken clara.draw:+taken+)
+       (editor (clara.emma::open-editor nil :columns 6 :rows 2 :font font)))
+  (keys editor "aaaaa" (string grin) "b")
+  (clara.emma::go-to editor 0 5)                           ; the cursor on the emoji
+  (clara.emma::render editor)
+  (let ((shown (car (svref (clara.emma::editor-shown editor) 0))))
+    (check (list 1 grin taken 4)
+           (list (clara.emma::editor-left editor) (char shown 4) (char shown 5)
+                 (clara.emma::place-to-cell (clara.emma::editor-line editor) 1 5))))
+  (clara.windows:close-window (clara.emma::editor-window editor)))
 (clara.windows:stop)
 
 ;;; The file browser. What a directory holds is asked of the language, and
@@ -22069,10 +22737,12 @@ second
                                 ((or whole (assoc number others)) text))))
           (list (list (pad (concatenate 'string " " (or status (setting-note picked))) 62)))))
 
-;; The cells of a heading's word, which are in the colour of a lit frame:
-;; the heading in the row of that number.
+;; The cells of a heading's row, which is drawn whole in the colour of a lit
+;; frame: the heading word, and the blanks around it too, so that a letter of
+;; a leaning font that reaches into a blank shows in that colour (issue #178).
 (defun heading-tints (row heading)
-  (loop for column from 1 to (length heading)
+  (declare (ignore heading))
+  (loop for column below 62
         collect (list row column +lit+)))
 
 (defvar *heading-tints*
@@ -24410,14 +25080,14 @@ second
                (equal (key "(defmethod area ((s square)) 1)") (key "(defmethod area ((s square) n) 1)"))
                (equal (key "(defmethod area (s) 1)") (key "(defmethod area ((s t)) 1)")))))
 ;; What a form defines is the same text whatever the printer's variables hold where somebody asks: two
-;; methods stay two under a *PRINT-LEVEL* that writes both as (# #), and a name keeps its letters. So does
-;; what a form takes back, which is held against those texts.
+;; methods stay two under a *PRINT-LEVEL* that writes both as (# #), and a name keeps its letters. What a
+;; form takes back holds the name as a symbol, which no printer variable changes either (issue #308).
 (flet ((key (text)
          (clara.system::key-of (read-from-string text) *package*)))
   (let ((square (key "(defmethod area ((s square) (n (eql 255))) 1)"))
         (circle (key "(defmethod area ((s circle) (n (eql 255))) 1)"))
         (taken (clara.system::taken-back '(fmakunbound 'area))))
-    (check '(t t nil t ("DEFUN AREA" "DEFMACRO AREA" "DEFGENERIC AREA" ("DEFMETHOD AREA ")))
+    (check (list t t nil t (list (cons :function 'area)))
            (let ((*print-level* 1) (*print-length* 1) (*print-case* :downcase) (*print-base* 16) (*print-radix* t)
                  (*print-readably* t) (*print-escape* nil))
              (list (equal square (key "(defmethod area ((shape square) (n (eql 255))) 2)"))
@@ -24622,7 +25292,10 @@ second
 ;; of that name, and of no other. A world that is made of the text then has
 ;; no function under the name either, and a method that was refused for the
 ;; DEFUN's sake is taken there too. A name that is worked out changes
-;; nothing, and neither does one that the file does not have.
+;; nothing, and neither does one that the file does not have. The name is
+;; held as a symbol against the names that the forms define (issue #308):
+;; these forms and this FMAKUNBOUND are read in one package, as a prompt
+;; reads them, so the names are the same symbols.
 (one-disk (home-tree (list "defined.lisp" (format nil ";; mine~%~%(defun area (side) (* side side))~%~%(defun area2 (side) side)~%~%~
                                                        (defmethod reach ((n integer)) n)~%~%~
                                                        (defmethod reach :before ((n integer)) n)~%~%~
@@ -24637,13 +25310,13 @@ second
   (clara.system::record '(fmakunbound 'are) "(fmakunbound 'are)" "COMMON-LISP-USER")
   (clara.system::record '(fmakunbound "area") "(fmakunbound \"area\")" "COMMON-LISP-USER")
   (check before (on-disk *machine-disk* "/home/defined.lisp")))
-(clara.system::record '(fmakunbound 'area) "(fmakunbound 'area)" "COMMON-LISP-USER")
-(clara.system::record '(fmakunbound 'reach) "(fmakunbound 'reach)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'cl-user::area) "(fmakunbound 'area)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'cl-user::reach) "(fmakunbound 'reach)" "COMMON-LISP-USER")
 (check (format nil ";; mine~%~%(defun area2 (side) side)~%~%(defmethod reach2 ((n integer)) n)~%~%~
                     (defun (setf area) (value side) (list value side))~%~%(defmacro reach3 () 1)~%")
        (on-disk *machine-disk* "/home/defined.lisp"))
-(clara.system::record '(fmakunbound '(setf area)) "(fmakunbound '(setf area))" "COMMON-LISP-USER")
-(clara.system::record '(fmakunbound 'reach3) "(fmakunbound 'reach3)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound '(setf cl-user::area)) "(fmakunbound '(setf area))" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'cl-user::reach3) "(fmakunbound 'reach3)" "COMMON-LISP-USER")
 (check (list (format nil ";; mine~%~%(defun area2 (side) side)~%~%(defmethod reach2 ((n integer)) n)~%~%") t)
        (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
 
@@ -24652,7 +25325,7 @@ second
 ;; a world that is made of the text has no value for the variable either.
 ;; A DEFCONSTANT stays, and so does a variable of another name. A name that
 ;; is worked out changes nothing, and neither does one that the file has not.
-(check '("DEFVAR *WIDTH-554*" "DEFPARAMETER *WIDTH-554*") (clara.system::taken-back '(makunbound '*width-554*)))
+(check (list (cons :variable '*width-554*)) (clara.system::taken-back '(makunbound '*width-554*)))
 (check nil (clara.system::taken-back '(makunbound (car '(*width-554*)))))
 (one-disk (home-tree (list "defined.lisp" (format nil ";; mine~%~%(defvar *width-554* 1)~%~%(defvar *width2-554* 2)~%~%~
                                                        (defparameter *depth-554* 3)~%~%(defconstant +depth-554+ 4)~%"))))
@@ -24664,10 +25337,86 @@ second
   (clara.system::record '(makunbound '*width-55*) "(makunbound '*width-55*)" "COMMON-LISP-USER")
   (clara.system::record '(makunbound '+depth-554+) "(makunbound '+depth-554+)" "COMMON-LISP-USER")
   (check before (on-disk *machine-disk* "/home/defined.lisp")))
-(clara.system::record '(makunbound '*width-554*) "(makunbound '*width-554*)" "COMMON-LISP-USER")
-(clara.system::record '(makunbound '*depth-554*) "(makunbound '*depth-554*)" "COMMON-LISP-USER")
+(clara.system::record '(makunbound 'cl-user::*width-554*) "(makunbound '*width-554*)" "COMMON-LISP-USER")
+(clara.system::record '(makunbound 'cl-user::*depth-554*) "(makunbound '*depth-554*)" "COMMON-LISP-USER")
 (check (list (format nil ";; mine~%~%(defvar *width2-554* 2)~%~%(defconstant +depth-554+ 4)~%") t)
        (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
+
+;; A function that a DEFCLASS made for a slot is in no form that forgetting
+;; a form takes out: the DEFCLASS stays, and the FMAKUNBOUND goes into the
+;; file after it, so a world that is made of the text runs it and has no
+;; function either (issue #308). A slot makes its :ACCESSOR a reader, its
+;; :READER a reader, its :WRITER the function that is named there.
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(one-disk (home-tree (list "defined.lisp"
+                           (format nil ";; an account~%~%(defclass account () ((balance :accessor balance :initform 0)))~%"))))
+(said-by-all #'clara.system:start)
+(clara.system::record '(fmakunbound 'cl-user::balance) "(fmakunbound 'balance)" "COMMON-LISP-USER")
+(check (list (format nil ";; an account~%~%(defclass account () ((balance :accessor balance :initform 0)))~%~%~
+                          (fmakunbound 'balance)~%") t)
+       (list (on-disk *machine-disk* "/home/defined.lisp") (in-order-p *machine-disk*)))
+;; A second FMAKUNBOUND stands where the first did, and nothing else moves.
+(clara.system::record '(fmakunbound 'cl-user::balance) "(fmakunbound 'balance)" "COMMON-LISP-USER")
+(check (format nil ";; an account~%~%(defclass account () ((balance :accessor balance :initform 0)))~%~%~
+                    (fmakunbound 'balance)~%")
+       (on-disk *machine-disk* "/home/defined.lisp"))
+;; A slot that is only :READER of a name: its reader goes the same way.
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(one-disk (home-tree (list "defined.lisp"
+                           (format nil "(defclass point () ((across :reader across)))~%"))))
+(said-by-all #'clara.system:start)
+(clara.system::record '(fmakunbound 'cl-user::across) "(fmakunbound 'across)" "COMMON-LISP-USER")
+(check (format nil "(defclass point () ((across :reader across)))~%~%(fmakunbound 'across)~%")
+       (on-disk *machine-disk* "/home/defined.lisp"))
+;; A name in another package than the form that defined it is another
+;; symbol, and is not taken out; the same name in the form's package is
+;; (issue #308). The old behaviour held the name against the text, where
+;; the two printed alike; the name is a symbol now.
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(one-disk (home-tree (list "defined.lisp" (format nil ";; two~%~%(defun cross-308 () 1)~%"))))
+(said-by-all #'clara.system:start)
+(let ((before (on-disk *machine-disk* "/home/defined.lisp")))
+  (clara.system::record '(fmakunbound 'clara.tests::cross-308) "(fmakunbound 'cross-308)" "COMMON-LISP-USER")
+  (check before (on-disk *machine-disk* "/home/defined.lisp")))
+(clara.system::record '(fmakunbound 'cl-user::cross-308) "(fmakunbound 'cross-308)" "COMMON-LISP-USER")
+(check (format nil ";; two~%~%") (on-disk *machine-disk* "/home/defined.lisp"))
+
+;; ED opens /home/defined.lisp at the form that defined the name of a
+;; function, when a prompt defined it (issue #618): PLACE-OF-NAME is where
+;; that form begins, counting a new line as one character, and ED-TARGET
+;; says (:file name place) to open the file there. A name of no form there
+;; is NIL, and a name of another package finds its own form, not this one.
+(clara.host:set-start-state :resumed t)
+(setq clara.system::*follows* nil)
+(one-disk (home-tree (list "defined.lisp"
+                           (format nil ";; kept~%~%(defun twice-618 (x) (* 2 x))~%~%~
+                                        (defmethod area-618 ((s integer)) s)~%"))))
+(said-by-all #'clara.system:start)
+(let ((text (on-disk *machine-disk* "/home/defined.lisp")))
+  (check (list (search "(defun twice-618" text) (search "(defmethod area-618" text) nil nil nil)
+         (list (clara.system::place-of-name 'cl-user::twice-618)
+               (clara.system::place-of-name 'cl-user::area-618)
+               (clara.system::place-of-name 'cl-user::nowhere-618)
+               (clara.system::place-of-name '(setf cl-user::twice-618))
+               (clara.system::place-of-name 'clara.tests::twice-618))))
+;; ED-TARGET opens the file at the place, or an Emma with no file that
+;; holds the text the printer writes of FUNCTION-LAMBDA-EXPRESSION, for a
+;; function that kept no form there but has one, or NIL for a name that no
+;; function has (issue #618). A kernel compiles what is typed, so a lambda
+;; expression is not always there; here SBCL keeps one (lisp/host/clara.lisp).
+(defun host-fle-618 (x) (* x x))
+(let ((file (clara.system::ed-target 'cl-user::twice-618))
+      (no-name (clara.system::ed-target 'cl-user::nowhere-618)))
+  (check (list :file (clara.system::home-file "defined.lisp") t nil)
+         (list (first file) (second file) (integerp (third file)) no-name))
+  (let ((text (clara.system::ed-target 'clara.tests::host-fle-618)))
+    (when (eq (first text) :text)
+      (check '(:text t t) (list (first text)
+                                (and (search "LAMBDA" (string-upcase (second text))) t)
+                                (and (search "HOST-FLE-618" (string-upcase (second text))) t))))))
 
 ;; A file that the user has written into: what stands before a form stays
 ;; before it, and a form in a package that is not there, or a place that
@@ -24710,7 +25459,8 @@ second
 (one-disk (home-tree (list "defined.lisp" (format nil "(defun stamp () '#.(incf clara.tests::*stamped*))~%"))))
 (said-by-all #'clara.system:start)
 (flet ((typed (text)
-         (clara.system::record (read-from-string text) text "COMMON-LISP-USER")))
+         (clara.system::record (let ((*package* (find-package "COMMON-LISP-USER"))) (read-from-string text))
+                               text "COMMON-LISP-USER")))
   (typed "(defun other () 1)")
   (check 0 *stamped*)
   (typed "(defun stamp () '#.(incf clara.tests::*stamped*) 'twice)")
@@ -24918,7 +25668,7 @@ second
   (check '(0 nil) (list count failed)))
 (clara.system::record '(defvar cl-user::*four-there* 4) "(defvar *four-there* 4)" "COMMON-LISP-USER")
 (clara.system::record '(defvar cl-user::*two-there* 22) "(defvar *two-there* 22)" "COMMON-LISP-USER")
-(clara.system::record '(fmakunbound 'three-there) "(fmakunbound 'three-there)" "COMMON-LISP-USER")
+(clara.system::record '(fmakunbound 'cl-user::three-there) "(fmakunbound 'three-there)" "COMMON-LISP-USER")
 (check (format nil "(defvar *one-there* 1)~%~%(defvar *names-there* (clara.no-such-application:read-names))~%~%~
                     (defvar *two-there* 22)~%~%(defvar *four-there* 4)~%")
        (on-disk *machine-disk* "/home/defined.lisp"))

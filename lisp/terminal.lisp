@@ -122,6 +122,9 @@
   hint        ; (column . row) of the hint that is drawn, or NIL when none is
   pressed     ; where the left button of the pointer went down last: (row . column), the row by its number,
   marked      ; and what is highlighted: (from . to), two such places in the order of the text, or NIL when nothing is
+  mark        ; where the cursor stood when Shift first went down, counted in the line's characters, for a keyboard
+              ; highlight (issue #760); NIL when no Shift selection is being made
+  keyed       ; true while MARKED is that keyboard highlight, so a key that ends it clears it and the pointer's stays
   begun       ; the row that is being written was begun for the cursor of a line that filled the row before, and is empty
   followed    ; the window shows rows before the last ones because the cursor of the line is in one of them (issue #321)
   placed      ; a click put the cursor: (line . place), the line as it was echoed and how many characters stand before it
@@ -392,10 +395,37 @@
   (clara.draw:fill-rectangle (terminal-surface terminal) (* column (terminal-wide terminal))
                              (* row (terminal-high terminal)) 1 (terminal-high terminal) pixel))
 
+;; A vector as long as SAYS, each cell's join from NOTES, the characters it
+;; keeps for a copy that show nothing of their own (issue #252), or NIL where
+;; it keeps none; NIL itself when no cell keeps any, so plain text makes no
+;; vector. It is what the drawing groups a flag or a joined sequence by
+;; (issue #763).
+(defun joins-of (says notes)
+  (and notes
+       (let ((joins (make-array (length says) :initial-element nil)) (any nil))
+         (dolist (note notes)
+           (when (and (< (car note) (length says)) (note-join (cdr note)))
+             (setf (aref joins (car note)) (note-join (cdr note)))
+             (setq any t)))
+         (and any joins))))
+
+;; JOINS for the cells from FROM to before TO, as a vector of that length,
+;; or NIL when there are no joins.
+(defun sub-joins (joins from to)
+  (and joins
+       (let ((out (make-array (- to from) :initial-element nil)) (any nil))
+         (dotimes (k (- to from))
+           (when (and (< (+ from k) (length joins)) (aref joins (+ from k)))
+             (setf (aref out k) (aref joins (+ from k)))
+             (setq any t)))
+         (and any out))))
+
 ;; The cell at COLUMN of the row ROW of the window is drawn again, from what
 ;; the row says there, on PAPER, or on the highlight's ground. A cell of an
-;; emoji is its half of the picture: the two cells are drawn, and only what
-;; lies in this one is kept. A blank that has a colour is a guide.
+;; emoji is its half of the picture, and a cell of a flag or a joined
+;; sequence its slice of the one picture across the run (CELL-RUN, issue
+;; #763): the run is drawn and only what lies in this cell is kept. A blank
+;; that has a colour is a guide.
 (defun draw-cell (terminal column row paper)
   (multiple-value-bind (says tints notes) (shown-row terminal row)
     (let* ((tint (assoc column tints))
@@ -409,14 +439,34 @@
            (ground (ground terminal column row paper))
            (font (styled-font (terminal-font terminal) (if note (note-style (cdr note)) 0)))
            (character (if (< column (length says)) (char says column) #\Space))
-           (first (cond ((and (plusp column) (char= character clara.draw:+taken+))
+           (joins (joins-of says notes))
+           (run (and (or (clara.draw:emoji-p character) (char= character clara.draw:+taken+))
+                     (clara.draw:cell-run says column joins font)))
+           (first (cond (run (car run))
+                        ((and (plusp column) (char= character clara.draw:+taken+))
                          (1- column))
                         ((and (< (1+ column) (length says)) (char= (char says (1+ column)) clara.draw:+taken+))
-                         column))))
+                         column)))
+           (cells (if run (cdr run) 2)))
       (cond (first
              (clara.draw:fill-rectangle surface x y wide high ground)
              (clara.draw:with-clip (surface x y wide high)
-               (clara.draw:draw-cells surface (* first wide) y (subseq says first (+ first 2)) ink nil font)))
+               (clara.draw:draw-cells surface (* first wide) y (subseq says first (+ first cells)) ink nil font
+                                      (sub-joins joins first (+ first cells)))))
+            ((clara.type:leans-p font)
+             ;; A letter of a leaning font reaches into the cell beside it, so
+             ;; this cell is drawn with the one before it and the one after it,
+             ;; and the clip of the run keeps all three within this cell (issue
+             ;; #178). They are drawn in this cell's ink, as the row drew the
+             ;; cells around it in theirs.
+             (let ((from (max 0 (1- column))) (to (min (length says) (+ column 2))))
+               (clara.draw:fill-rectangle surface x y wide high ground)
+               (clara.draw:with-clip (surface x y wide high)
+                 (when (< from to)
+                   (clara.draw:draw-cells surface (* from wide) y (subseq says from to) ink nil font
+                                          (sub-joins joins from to)))))
+             (when (and tint (char= character #\Space))
+               (draw-guide terminal column row ink)))
             (t
              (clara.draw:draw-cells surface x y (string character) ink ground font)
              (when (and tint (char= character #\Space))
@@ -431,19 +481,28 @@
         (marked (terminal-marked terminal)) (font (terminal-font terminal)))
     (clara.draw:fill-rectangle surface 0 y (* (terminal-columns terminal) (terminal-wide terminal)) (terminal-high terminal) paper)
     (multiple-value-bind (says tints notes) (shown-row terminal row)
-      (when (plusp (length says))
-        (clara.draw:draw-cells surface 0 y says ink nil font))
-      (let ((lit (and marked (lit terminal (row-number terminal row) marked))))
-        (when lit
-          (clara.draw:draw-cells surface (* (car lit) (terminal-wide terminal)) y
-                                 (subseq (padded says (cdr lit)) (car lit) (cdr lit)) ink (clara.windows:highlight) font)))
-      (dolist (tint tints)
-        (draw-cell terminal (car tint) row paper))
-      ;; A cell in a style other than plain is drawn whole in the row's font, so the
-      ;; styled font is laid over it, unless it was drawn again as a colour already.
-      (dolist (note notes)
-        (unless (assoc (car note) tints)
-          (draw-cell terminal (car note) row paper))))))
+      (let ((joins (joins-of says notes)))
+        (when (plusp (length says))
+          (clara.draw:draw-cells surface 0 y says ink nil font joins))
+        (let ((lit (and marked (lit terminal (row-number terminal row) marked))))
+          (when lit
+            ;; A leaning font's highlighted cells are drawn one at a time, each
+            ;; with the cells beside it, so a letter that leans into a
+            ;; highlighted cell shows on its ground (issue #178).
+            (if (clara.type:leans-p font)
+                (do ((column (car lit) (1+ column)))
+                    ((>= column (cdr lit)))
+                  (draw-cell terminal column row paper))
+                (clara.draw:draw-cells surface (* (car lit) (terminal-wide terminal)) y
+                                       (subseq (padded says (cdr lit)) (car lit) (cdr lit)) ink (clara.windows:highlight) font
+                                       (sub-joins joins (car lit) (cdr lit))))))
+        (dolist (tint tints)
+          (draw-cell terminal (car tint) row paper))
+        ;; A cell in a style other than plain is drawn whole in the row's font, so the
+        ;; styled font is laid over it, unless it was drawn again as a colour already.
+        (dolist (note notes)
+          (unless (assoc (car note) tints)
+            (draw-cell terminal (car note) row paper)))))))
 
 ;; What the window shows is drawn again, from what its rows say and in the
 ;; colours that they say it in: the last ones, or the ones that are so many
@@ -566,11 +625,18 @@
     (when (< start end)
       (setf (terminal-begun terminal) nil))
     (when (zerop (terminal-back terminal))
-      (clara.draw:draw-cells (terminal-surface terminal)
-                             (* column (terminal-wide terminal))
-                             (* (terminal-row terminal) (terminal-high terminal))
-                             (subseq string start end) (or ink (terminal-ink terminal)) (terminal-paper terminal)
-                             (if (= style 0) (terminal-font terminal) (styled-font (terminal-font terminal) style)))
+      (let ((joinvec (and joins
+                          (let ((v (make-array (- end start) :initial-element nil)) (any nil))
+                            (dolist (j joins)
+                              (when (< (car j) (- end start))
+                                (setf (aref v (car j)) (cdr j)) (setq any t)))
+                            (and any v)))))
+        (clara.draw:draw-cells (terminal-surface terminal)
+                               (* column (terminal-wide terminal))
+                               (* (terminal-row terminal) (terminal-high terminal))
+                               (subseq string start end) (or ink (terminal-ink terminal)) (terminal-paper terminal)
+                               (if (= style 0) (terminal-font terminal) (styled-font (terminal-font terminal) style))
+                               joinvec))
       (when ink
         (dotimes (i (- end start))
           (when (char= (char string (+ start i)) #\Space)
@@ -578,6 +644,18 @@
       (dolist (half halves)
         (when half
           (draw-cell terminal half (terminal-row terminal) (terminal-paper terminal))))
+      ;; When the new cells joined with the ones before them into one picture,
+      ;; a flag or a sequence joined by U+200D typed a character at a time, the
+      ;; whole run is drawn again, so it shows as one (issue #763).
+      (when (< start end)
+        (let* ((line (terminal-line terminal))
+               (run (and (clara.draw:emoji-p (char line column))
+                         (clara.draw:cell-run line column (joins-of line (terminal-notes terminal))
+                                              (terminal-font terminal)))))
+          (when (and run (< (car run) column))
+            (do ((k (car run) (1+ k)))
+                ((>= k (+ (car run) (cdr run))))
+              (draw-cell terminal k (terminal-row terminal) (terminal-paper terminal))))))
       (when (terminal-marked terminal)
         (relight terminal column after)))
     (setf (terminal-column terminal) after)))
@@ -763,6 +841,8 @@
           (terminal-back terminal) 0
           (terminal-pressed terminal) nil
           (terminal-marked terminal) nil
+          (terminal-mark terminal) nil
+          (terminal-keyed terminal) nil
           (terminal-begun terminal) nil
           (terminal-followed terminal) nil
           ;; Where what was typed was drawn is nowhere now.
@@ -829,7 +909,9 @@
 
 ;; What is highlighted is MARKED from now on, two places in the order of
 ;; the text, or nothing at all: the rows of the window whose highlighted
-;; cells are other ones then are drawn again, and shown.
+;; cells are other ones then are drawn again, and shown. This is the
+;; pointer's highlight, not the keyboard's (issue #760), so the keyboard
+;; mark lets go of it.
 (defun mark (terminal marked)
   (unless (equal marked (terminal-marked terminal))
     (let ((before nil))
@@ -837,7 +919,9 @@
         (setq before (cons (lit terminal (row-number terminal row) (terminal-marked terminal)) before)))
       (setq before (nreverse before))
       (hide-cursor terminal)
-      (setf (terminal-marked terminal) marked)
+      (setf (terminal-marked terminal) marked
+            (terminal-mark terminal) nil
+            (terminal-keyed terminal) nil)
       (dotimes (row (terminal-rows terminal))
         (unless (equal (car before) (lit terminal (row-number terminal row) marked))
           (draw-row terminal row))
@@ -1122,10 +1206,26 @@
 ;;; echoed: unless the window went back to follow the cursor, which the
 ;;; echo of the key then takes care of.
 
+;; Whether PLAIN, a key with its Shift stripped, is one that moves the cursor
+;; of a line being read, so Shift with it extends a keyboard highlight (issue
+;; #760): the arrows to the side, Home and End, Ctrl-A and Ctrl-E, and Ctrl or
+;; Alt with an arrow for a word. The arrows up and down are a REPL's history,
+;; not a selection.
+(defun moves-cursor-p (plain)
+  (or (= plain clara.input:+left+) (= plain clara.input:+right+)
+      (= plain clara.input:+home+) (= plain clara.input:+end+)
+      (= plain 1) (= plain 5)
+      (= plain (+ clara.input:+control+ clara.input:+left+)) (= plain (+ clara.input:+control+ clara.input:+right+))
+      (= plain (+ clara.input:+alt+ clara.input:+left+)) (= plain (+ clara.input:+alt+ clara.input:+right+))))
+
 (defun key-typed (terminal code)
-  (let ((page (max 1 (1- (terminal-rows terminal))))
-        (shift (logtest code clara.input:+shift+))
-        (plain (logandc2 code clara.input:+shift+)))
+  (let* ((page (max 1 (1- (terminal-rows terminal))))
+         (shift (logtest code clara.input:+shift+))
+         (plain (logandc2 code clara.input:+shift+))
+         ;; A Shift movement keeps its Shift on the way to the thread that reads, so the
+         ;; line editor there knows to extend the highlight (issue #760); every other key
+         ;; goes on with its Shift stripped, as before.
+         (keep (if (and shift (moves-cursor-p plain)) code plain)))
     (cond ((= plain clara.input:+page-up+)
            (scroll terminal page))
           ((= plain clara.input:+page-down+)
@@ -1159,7 +1259,7 @@
                                 (terminal-cut terminal) nil)
                           (setq stops t))
                          ((< (length (terminal-keys terminal)) +keys-limit+)
-                          (setf (terminal-keys terminal) (append (terminal-keys terminal) (list plain))))))
+                          (setf (terminal-keys terminal) (append (terminal-keys terminal) (list keep))))))
                  (if stops
                      (when (terminal-thread terminal)
                        (clara:interrupt-thread (terminal-thread terminal)))
@@ -1263,7 +1363,9 @@
 ;; are, each under its parenthesis, and the innermost says how many blanks
 ;; the line is given to begin with.
 (defun begin (terminal)
-  (let ((begun clara.repl:*begun*) (lines nil))
+  ;; A REPL window goes by the readtable in *READTABLE*, as the reader at its
+  ;; prompt does, for the colours and the indentation (issue #612).
+  (let ((begun clara.repl:*begun*) (lines nil) (clara.syntax::*live* t))
     (clara:with-lock-held ((terminal-lock terminal))
       (when (stringp begun)
         (let ((more (length begun)))
@@ -1278,6 +1380,8 @@
             (terminal-echoed terminal) ""
             (terminal-cells terminal) nil
             (terminal-point terminal) nil
+            (terminal-mark terminal) nil
+            (terminal-keyed terminal) nil
             (terminal-scanned-at terminal) -1
             (terminal-match terminal) nil)
       (setf (terminal-guides terminal) (and (stringp begun)
@@ -1361,7 +1465,8 @@
 ;; character goes, in INK when that is a pixel, and its cell is remembered.
 ;; An emoji is drawn in two cells, and a character that shows nothing by
 ;; itself in none: each is remembered by the cell where it began, or would
-;; have.
+;; have. A flag or a hand in a colour, whose characters are each a cell, is
+;; put together as one picture when its last character comes (PUT, #763).
 (defun gain (terminal character ink)
   (let ((cells (clara.draw:in-cells (string character))))
     (if (= (terminal-column terminal) (terminal-columns terminal))
@@ -1389,7 +1494,45 @@
 ;; that the window had lost to a line that was longer come back into it,
 ;; and are drawn once when the line has gone back as far as it goes. The
 ;; hint is for the character before the cursor.
+;; Where in the window the cursor stands before the character INDEX of LINE:
+;; the cell that was drawn for it (TERMINAL-CELLS), or where the next
+;; character goes at the line's end. The same place TERMINAL-POINT keeps for
+;; the cursor, for either end of a keyboard highlight (issue #760).
+(defun place-of (terminal line index)
+  (if (< index (length line))
+      (nth (- (length line) 1 index) (terminal-cells terminal))
+      (cons (terminal-count terminal) (terminal-column terminal))))
+
+;; What the keyboard highlight is now, from the anchor TERMINAL-MARK to the
+;; cursor at POINT, in the order of the text (issue #760), or NIL when there
+;; is no Shift selection or it is empty.
+(defun key-marked (terminal line point)
+  (let ((mark (terminal-mark terminal)))
+    (when (and mark (/= mark point) (<= mark (length line)) (<= point (length line)))
+      (let ((a (place-of terminal line (min mark point)))
+            (b (place-of terminal line (max mark point))))
+        (and a b (cons a b))))))
+
+;; The keyboard highlight is brought to what KEY-MARKED now says: the rows
+;; whose highlighted cells are other ones are drawn again, as MARK does it for
+;; the pointer, without the cursor, which ECHO draws for itself (issue #760).
+(defun mark-keys (terminal line point)
+  (let ((marked (key-marked terminal line point)))
+    (when (or marked (terminal-keyed terminal))
+      (unless (equal marked (terminal-marked terminal))
+        (let ((before nil))
+          (dotimes (row (terminal-rows terminal))
+            (setq before (cons (lit terminal (row-number terminal row) (terminal-marked terminal)) before)))
+          (setq before (nreverse before))
+          (setf (terminal-marked terminal) marked
+                (terminal-keyed terminal) (and marked t))
+          (dotimes (row (terminal-rows terminal))
+            (unless (equal (car before) (lit terminal (row-number terminal row) marked))
+              (draw-row terminal row))
+            (setq before (cdr before))))))) )
+
 (defun echo (terminal line point)
+  (let ((clara.syntax::*live* t))  ; a REPL line is coloured by *READTABLE* (issue #612)
   (clara:with-lock-held ((terminal-lock terminal))
     (let ((was (terminal-echoed terminal)) (marked (terminal-marked terminal)))
       ;; A line that changes takes away what is highlighted of it, or behind it, as in Emma
@@ -1398,7 +1541,12 @@
                  (not (string= was line))
                  (before-p (or (car (last (terminal-cells terminal))) (cons (terminal-count terminal) (terminal-column terminal)))
                            (cdr marked)))
-        (mark terminal nil)))
+        (mark terminal nil))
+      ;; A keyboard highlight (issue #760) ends the moment the line's text changes: a
+      ;; typed character, a paste or a cut has taken its place (TYPE-OVER). MARK-KEYS
+      ;; below takes the highlight away once the anchor is gone.
+      (when (and (terminal-mark terminal) (not (eq was line)) (not (string= was line)))
+        (setf (terminal-mark terminal) nil)))
     (hide-cursor terminal)
     (let* ((shown (and (terminal-followed terminal) (row-number terminal 0)))
            (was (terminal-echoed terminal))
@@ -1467,9 +1615,12 @@
             (terminal-point terminal) (and (< point (length line))
                                            (nth (- (length line) 1 point) (terminal-cells terminal)))
             (terminal-match terminal) (and open (place terminal line open)))
+      ;; The keyboard highlight, from the Shift anchor to the cursor, kept in
+      ;; step with the line as it was drawn (issue #760).
+      (mark-keys terminal line point)
       (follow terminal shown))
     (show-cursor terminal)
-    (clara.windows:show (terminal-window terminal))))
+    (clara.windows:show (terminal-window terminal)))))
 
 ;; The window shows the row of the cursor, as Emma's does (issue #321): a
 ;; line can have more rows than the window, and the cursor can be taken
@@ -1730,6 +1881,32 @@
           (values (clara.syntax:indentation (clara.syntax:scan begun nil :before nil)
                                             (lambda (tag) (declare (ignore tag)) begun)))))))
 
+;; The console loads before syntax as well, so it is handed what a colour
+;; needs (issue #150): CLARA.SYNTAX:SCAN, a function that gives the scan state
+;; at the start of the line that is read (the form so far by the standard
+;; reader, since the first prompt does not follow *READTABLE*, issue #612), and
+;; the two functions that give the pixel of a level and of the hint block.
+(clara.console::provide-syntax
+ #'clara.syntax:scan
+ (lambda ()
+   (let ((begun clara.repl:*begun*))
+     (and (stringp begun) (clara.syntax:scan begun nil :before nil))))
+ #'clara.syntax:color
+ #'clara.syntax:hint)
+
+;; lisp/terminal.lisp keeps the one history, so it hands the console the lines
+;; that a REPL read and a way to remember one (issue #167). GET gives them only
+;; for a REPL line, the newest first; PUT remembers a line that the keyboard
+;; typed at the first prompt, saying whether it went on with an open form, as
+;; READ-TEXT-LINE does for a window's line.
+(clara.console::provide-history
+ (lambda ()
+   (and (stringp clara.repl:*begun*) (history)))
+ (lambda (line)
+   (let ((begun clara.repl:*begun*))
+     (when (stringp begun)
+       (remember line (plusp (length begun)))))))
+
 ;; The next line that was typed, without its end, or NIL when no more is
 ;; coming, which is what Ctrl-D at the start of a line says. The cursor
 ;; shows for as long, and Ctrl-C is from now on for the thread that reads.
@@ -1775,6 +1952,17 @@
                        (terminal-stream terminal)
                        (lambda (line point) (echo terminal line point))
                        (lambda (code typed point)
+                         (let ((shift (logtest code clara.input:+shift+))
+                               (code (logandc2 code clara.input:+shift+)))
+                         ;; Shift with a key that moves the cursor keeps a highlight from where the cursor
+                         ;; stood when Shift first went down; any other key ends it (issue #760). Shift
+                         ;; reaches here only on such a key (KEY-TYPED), and READ-EDITED-LINE has the rest
+                         ;; of the code.
+                         (clara:with-lock-held ((terminal-lock terminal))
+                           (if shift
+                               (unless (terminal-mark terminal)
+                                 (setf (terminal-mark terminal) point))
+                               (setf (terminal-mark terminal) nil)))
                          (flet ((goes-to (place)
                                   ;; The line that the window shows is left as it stands, and the one at PLACE comes.
                                   (setq left (acons at typed (remove at left :key #'car))
@@ -1837,7 +2025,7 @@
                                       (goes-to place))))
                                  ((and (or (= code clara.input:+down+) (= code (+ clara.input:+control+ clara.input:+down+)))
                                        (>= at 0))
-                                  (goes-to (or (next-entry asked at -1 (cdr (assoc -1 left))) -1))))))
+                                  (goes-to (or (next-entry asked at -1 (cdr (assoc -1 left))) -1)))))))
                        blanks))))
          ;; A line of the REPL's is one that the next may go on from, and that the arrows bring back.
          (when (and line listening)
@@ -1924,7 +2112,10 @@
                 (setq cells (cons (cons (- (car note) at) (cdr note)) cells))))
             (setq rows (cons (list (if spare (concatenate 'string says (string clara.draw:+taken+)) says) tints cells at) rows))
             (when (= stop end)
-              (return (nreverse rows)))
+              ;; A line with no tab has no cell that moves at a width change, so
+              ;; each row's expansion map is NIL: a cell is the cell it was (#764).
+              (let ((result (nreverse rows)))
+                (return (values result (make-list (length result))))))
             (setq at stop))))))
 
 ;; TEXT holds one #\Tab for each tab. Lay it out COLUMNS cells to the row,
@@ -1937,7 +2128,7 @@
 ;; cells is left where WRAPPED's STARTS put it, which is right while the line
 ;; it is in has no tab (a line that is typed has none).
 (defun wrapped/tabs (text inks notes columns)
-  (let ((end (length text)) (rows nil) (rowstart 0))
+  (let ((end (length text)) (rows nil) (offsets nil) (rowstart 0))
     (loop
       (let ((says (make-string-output-stream))
             (col 0)
@@ -1980,10 +2171,14 @@
             (let ((c (position (car note) offs :end col)))
               (when c
                 (setq cells (cons (cons c (cdr note)) cells)))))
-          (setq rows (cons (list text2 tints cells rowstart) rows)))
+          (setq rows (cons (list text2 tints cells rowstart) rows)
+                ;; OFFS maps each cell of the row to the place in TEXT it came
+                ;; from (a tab's run to the tab's one place), so MOVED can find a
+                ;; place anew once a tab is as wide as this width needs it (#764).
+                offsets (cons offs offsets)))
         (setq rowstart o)
         (when (>= o end)
-          (return (nreverse rows)))))))
+          (return (values (nreverse rows) (nreverse offsets))))))))
 
 ;; A row of a line that is being laid out again, with each tab put back as
 ;; one #\Tab (issue #371): TEXT is what the row says, TINTS its colours and
@@ -2049,22 +2244,42 @@
 
 ;; Where a place of the rows is once they have been laid out again: PLACE
 ;; is (row . column), the row by its number, and SPOTS has, for each row
-;; that a place was remembered in, (number first place length . starts):
+;; that a place was remembered in, (number first place length map . records):
 ;; the number that the first row of its line has now, where in the line the
-;; row began and how much of the line it held, and where in the line each
-;; of the line's rows begins now. A place in a row that SPOTS does not
-;; have, one that is kept no longer, is left as it is.
+;; row began and how much of the line it held, the row's tab map (NIL for a
+;; row with no tab), and a record for each of the line's rows as it is now.
+;; Each record is (start width . offs): where the row begins in the line,
+;; how many cells wide it is, and the place in the line each of its cells
+;; came from (NIL when the row has no tab, so a cell is the cell it was). A
+;; place in a row that SPOTS does not have, one that is kept no longer, is
+;; left as it is.
+;;
+;; A tab is as wide as its place needs, and that width changes with the
+;; width of the window (issue #371). So a column of the old row is first put
+;; through the tab map (COLLAPSE-ROW), which gives the place it was in the
+;; line with each tab as one character; then OFFS of the row it lands in
+;; gives the cell that place has at the new width (issue #764). Without
+;; that, a highlight across a tab drifted by the tab's change in width at a
+;; resize, either way the width changed.
 (defun moved (place spots)
   (let ((spot (and place (assoc (car place) spots))))
     (if spot
-        (let* ((at (+ (caddr spot) (min (cdr place) (cadddr spot))))
+        (let* ((map (car (cddddr spot)))
+               (column (cdr place))
+               (collapsed (if map (aref map (min column (1- (length map)))) column))
+               (at (+ (caddr spot) (min collapsed (cadddr spot))))
                (row (cadr spot))
-               (starts (cdr (cdddr spot))))
+               (records (cdr (cddddr spot))))
           (loop
-            (when (or (null (cdr starts)) (< at (cadr starts)))
-              (return (cons row (- at (car starts)))))
-            (setq row (1+ row)
-                  starts (cdr starts))))
+            (let ((record (car records)) (next (cadr records)))
+              (when (or (null next) (< at (car next)))
+                (return (cons row
+                              (let ((start (car record)) (width (cadr record)) (offs (cddr record)))
+                                (if offs
+                                    (or (position at offs :end width) width)
+                                    (- at start))))))
+              (setq row (1+ row)
+                    records (cdr records)))))
         place)))
 
 ;; The rows are laid out again, COLUMNS cells to the row: the lines that
@@ -2102,7 +2317,9 @@
                 ;; notes past it move back, before the line is laid out (issue #371).
                 (multiple-value-setq (text tints cells map) (collapse-row text tints cells))
                 (when (member number wanted)
-                  (setq seen (cons (list number length (length text)) seen)))
+                  ;; The row's tab map goes with it, so MOVED can put a column of
+                  ;; the old row through the tab before it finds it anew (issue #764).
+                  (setq seen (cons (list number length (length text) map) seen)))
                 (dolist (tint tints)
                   (when (< (car tint) (length text))
                     (setq inks (cons (cons (+ length (car tint)) (cdr tint)) inks))))
@@ -2120,15 +2337,21 @@
                       inside joined)
                 (unless joined
                   ;; The line is whole.
-                  (let* ((whole (if (cdr parts)
-                                    (with-output-to-string (out)
-                                      (dolist (part (reverse parts))
-                                        (write-string part out)))
-                                    (car parts)))
-                         (laid (wrapped whole inks notes columns))
-                         (starts (mapcar #'cadddr laid)))
+                  (multiple-value-bind (laid expands)
+                      (wrapped (if (cdr parts)
+                                   (with-output-to-string (out)
+                                     (dolist (part (reverse parts))
+                                       (write-string part out)))
+                                   (car parts))
+                               inks notes columns)
+                    (let ((starts (mapcar #'cadddr laid))
+                          ;; One record for each row of the line as it is now, so
+                          ;; MOVED can place a highlight at either width (#764).
+                          (records (mapcar (lambda (row off) (list* (cadddr row) (length (car row)) off))
+                                           laid expands)))
                     (dolist (entry seen)
-                      (setq spots (cons (list* (car entry) (+ first made) (cadr entry) (caddr entry) starts) spots)))
+                      (setq spots (cons (list* (car entry) (+ first made) (cadr entry) (caddr entry) (cadddr entry) records)
+                                        spots)))
                     (when (= place held)
                       (setq column (max 0 (min columns (- column (car (last starts)))))))
                     (loop
@@ -2148,7 +2371,7 @@
                           inks nil
                           notes nil
                           length 0
-                          seen nil))))))))
+                          seen nil)))))))))
     ;; The last of the rows is the one that is being written; the others are
     ;; kept, the newest of them, as many as may be.
     (let* ((last (car rows)) (limit (limit terminal))
