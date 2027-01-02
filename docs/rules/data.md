@@ -195,9 +195,11 @@ Julio's issues #197 and #334 are about this part, and `DESIGN.md` has the decisi
   a program (`make sanitize` builds one). Compare it with SBCL for each ASCII character and each radix, as
   ROADMAP.md says. The evaluator's texts have the edges: the characters beside the letters and beside the
   digits.
-- **`capital` and `small` have no table.** They ask `lower` and `upper`. Teach `lower` and `upper` more
-  letters (issue #205), and you teach the five letter predicates too. Then change the text that says that a
-  letter beyond ASCII is no letter. DIGIT-CHAR-P does not use them: a digit is always an ASCII digit.
+- **`capital` and `small` have no table.** They ask `lower` and `upper`, which fold through
+  `kernel/lisp/characters.h` beyond ASCII (issue #205). ALPHA-CHAR-P and ALPHANUMERICP ask `is_letter`
+  instead, not `capital` and `small` (issue #382), because a letter need have no case. DIGIT-CHAR-P does
+  not use `capital` or `small` either, but it is no longer an ASCII-only digit: `digit_value` also takes a
+  decimal digit of another script, for a radix up to 10.
 
 ## Strings: comparisons in `compare_strings`
 

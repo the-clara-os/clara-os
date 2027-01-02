@@ -140,4 +140,9 @@
           (format t "random: ~A did not start: ~A~%" (clara.pci:location pci) condition)))))
   (when (null *source*)
     (format t "random: no device that makes numbers which nobody can guess: nothing is fetched by HTTPS~%"))
+  ;; The first *RANDOM-STATE* began from the clock, since no device was here
+  ;; while lisp/boot.lisp loaded. Begin it anew from the device now, while it
+  ;; is still that first state (issue #416). WORDS gives nothing without a
+  ;; device, so this does nothing on a machine that has none.
+  #+clara (cl::%seed-random-from-device)
   *source*)

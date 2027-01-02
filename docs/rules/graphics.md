@@ -67,22 +67,21 @@ section "Drawing and fonts" of `DESIGN.md` has the decisions.
   `clara.unsafe:system-file` gives the place of one.
 - **A new font needs three things.** Put its license beside it, its family in `clara.type::*families*`, and
   its row in `*font-facts*` of lisp/host/tests.lisp. The tests fail when a file of fonts/ has no row.
-- **The host-test cell helpers assume each cell shows only its own glyph, clipped (issue #178, open).**
-  `cell-pixel`, `cells-wrong`, `cell-shows-p`, `wrong-cells` and `editor-wrong` hold this. A letter that
-  leans into the cell beside it (issue #178) needs the host-test helpers rewritten to compose a
-  neighbour's lean. It also needs the six cell-windows, terminal, Emma, Jaid, Parker, Settings and Sara,
-  to draw a row the same way.
+- **The host-test cell helper composes a neighbour's lean (issue #178).** `cell-pixel` takes the left and
+  the right neighbour of `character` and lays each one that is not an emoji or a `+TAKEN+` cell into the
+  cell too, in the cell's ink, left to right. `cell-shows-p`, `cell-barred-p`, `cells-wrong`, `cells-pixel`
+  and `wrong-cells` pass the neighbours. This matches the six cell-windows, terminal, Emma, Jaid, Parker,
+  Settings and Sara, which all draw a row as one run.
 - **`one-width-p` tells whether a font fits a grid of cells.** It asks whether every printable glyph (space
   to tilde) moves on by the width of a cell, cached per font in `kept-even`. Mono and the console's letters
   (NIL) are of one width. Sans and Serif are not. Jaid, Parker and Settings ask it. When it says no, they
   write a row as a line of text instead, with `clara.draw:draw-text` and `from-cells`. So the words are not
   spaced (issue #179).
-- **A letter that leans out of its cell is still cut at the edge (#178, open).** `draw-cells` clips every
-  glyph to its own cell, so a leaning letter loses its tip. A second try clips a whole row at once and lets
-  the lean through. It fails `make host-test`: 23 of the existing cell checks, because the host cell model
-  reads each cell alone and does not compose a neighbour's lean. The try is reverted. The fix needs one way
-  for all six cell-windows to draw a row: the terminal, Emma, Jaid, Parker, Settings and Sara. It also needs
-  the host model rewritten to compose a neighbour, in one session that owns all six windows.
+- **A letter that leans out of its cell reaches into the cell beside it (issue #178).** `draw-cells` clips
+  the whole run of cells at its two ends, not at each cell, so the lean shows. `clara.type:leans-p` says
+  whether a font leans at all, cached per font in `kept-leans`. The terminal's `draw-cell` and Emma's
+  `render` redraw a changed cell with the cell before and after it, clipped to the changed cell, in its
+  ink, when the font leans. Jaid, Parker, Settings and Sara already draw every row as one run.
 
 ## The font tests (lisp/host/tests.lisp, "Fonts of outlines")
 

@@ -1217,10 +1217,11 @@ M20a, M20b and M20c, objects, what they left:
   Of the metaobject protocol, the half that changes how the object
   system works: one kind of class that DEFCLASS makes, `:metaclass`
   refused, nothing that is a generic function for a program to write
-  methods for (#299; there since 0.0.183 for classes, "Metaclasses", and what is left of it is #565, #566, #567 and #568). The
+  methods for (#299; there since 0.0.183 for classes, "Metaclasses", and since 0.0.495 for slots,
+  generic functions and methods). The
   half that asks was #72, and is there since
-  0.0.76, in the package CLARA.MOP ("Metaobject protocol readers (CLARA.MOP)", above);
-  what that half still lacks is #300. A class that is named as a kind
+  0.0.76, in the package CLARA.MOP ("Metaobject protocol readers (CLARA.MOP)", above). A class that
+  is named as a kind
   of another has to find that one there: a class is not defined before
   the classes above it. `:documentation` of a slot is read and
   forgotten, and `:type` is kept and held against nothing; there is no
@@ -1241,9 +1242,7 @@ M20a, M20b and M20c, objects, what they left:
   take any keyword, as the standard has it, so a keyword that was typed
   wrongly in a call of some other generic function was passed over in
   silence where SBCL fails. That was #71, and since 0.0.75 such a call
-  is refused ("Keyword checks for generic function calls", above). Whether the parameters
-  of a method fit the generic function's is still asked by their number
-  alone: #298.
+  is refused ("Keyword checks for generic function calls", above).
 - DEFGENERIC gave back what the generic function is, an object that
   could not be called, beside the function `#'area`, an ordinary one to
   CLASS-OF. That was #66, and since 0.0.69 the two are one, as in Common
@@ -1266,9 +1265,8 @@ M20a, M20b and M20c, objects, what they left:
   OR, AND, NOT, MEMBER, EQL and SATISFIES. Not `(integer 0 9)`, not
   `(unsigned-byte 8)`, not `(vector ...)`, and there was no SUBTYPEP,
   CHECK-TYPE, DEFTYPE or COERCE. Those were #74, and are there since
-  0.0.78 ("Types", above); what SUBTYPEP does not know is #304, what
-  CHECK-TYPE and DEFTYPE do not do #305 and #307, and the names of
-  types that are not there #306. The class of a generic function's
+  0.0.78 ("Types", above); what SUBTYPEP does not know is #304, and what CHECK-TYPE and DEFTYPE do
+  not do #305 and #307. The class of a generic function's
   metaobject, of a method and of a class is one that is called built in
   here, as a type of condition is: CLASS-OF a class that DEFCLASS made is
   the class STANDARD-CLASS, which is itself of the class BUILT-IN-CLASS.
@@ -2092,8 +2090,9 @@ No milestone yet, to be picked up when they start to matter:
   above), as the stream of the terminal itself. Everything that prints
   makes a string first, and
   a string stream keeps every string it was given until it is asked for
-  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("PRINT-OBJECT and `:report` for conditions", above), and what it says is made when the condition is
-  made (#302); a condition of a type that has nothing to say prints as
+  them. DEFINE-CONDITION takes `:report` since 0.0.77 ("PRINT-OBJECT and `:report` for conditions",
+  above), and what it says is made when the condition is written (issue #302, done in 0.0.450); a
+  condition of a type that has nothing to say prints as
   its type and its slots.
 - HANDLER-CASE is the one way to handle a condition. There is no
   HANDLER-BIND, no restart and no debugger, and a clause names a type by
@@ -2106,8 +2105,8 @@ No milestone yet, to be picked up when they start to matter:
   misread. LOOP has its
   keywords since 0.0.99, and goes through the symbols of a package
   since 0.0.192. DEFSTRUCT has its options since 0.0.100, and the ones
-  that make a structure a list or a vector since 0.0.179; the type of
-  a slot is read and not held (#420). `&environment` is there
+  that make a structure a list or a vector since 0.0.179; a slot with a `:type` holds only values
+  of that type (issue #420, done in 0.0.451). `&environment` is there
   since 0.0.156 and `(declare (special ...))` since 0.0.157 ("`&environment` in the lambda list of a macro" above). Hash tables are there
   since 0.0.98, but for what says how large one is (#425, there since 0.0.196). What is
   simply not there (`macro-function` is there since 0.0.149, `progv`
@@ -2117,12 +2116,10 @@ No milestone yet, to be picked up when they start to matter:
   and `string-downcase`, and since 0.0.89 STRING-TRIM and its two
   relations ("STRING-TRIM, STRING-LEFT-TRIM and STRING-RIGHT-TRIM" above), and since 0.0.97 the
   twelve comparisons of strings, each with a part of either string
-  ("STRING< and the other string comparisons" above). `string-upcase` and `string-downcase` take no
-  `:start` and `:end`, and they, `char-upcase` and `char-downcase` know
-  the letters of ASCII (issue #205). What kind of character a character
+  ("STRING< and the other string comparisons" above). What kind of character a character
   is can be asked since 0.0.90, with the nine functions from
   ALPHA-CHAR-P to DIGIT-CHAR ("ALPHA-CHAR-P, DIGIT-CHAR-P and the other character predicates"
-  above), of the letters and the digits of ASCII (issue #382);
+  above);
   CHARACTER, CHAR-INT, CHAR-NAME and NAME-CHAR are there since
   0.0.170. MAKE-STRING takes `:initial-element` and
   refuses `:element-type`, and MAKE-ARRAY a length or a list of one,
@@ -2141,7 +2138,7 @@ No milestone yet, to be picked up when they start to matter:
   without daylight saving
   time (#208), and not put together: ENCODE-UNIVERSAL-TIME is issue #210.
   PARSE-INTEGER is there since 0.0.92 ("PARSE-INTEGER"
-  above), of the digits of ASCII (issue #382), and Y-OR-N-P and
+  above), and Y-OR-N-P and
   YES-OR-NO-P since 0.0.93 ("Y-OR-N-P and YES-OR-NO-P" above).
   The functions on sequences take a list, a string or a vector since
   0.0.81 ("REMOVE, REDUCE, SORT and six more take strings and vectors" above), and

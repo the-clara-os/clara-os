@@ -318,6 +318,37 @@
                  (named piece) (job-control job)))))
     pieces))
 
+;; The letters that OBEY knows, each the capital that READ-DIRECTIVE makes
+;; of the one in the control string. PIECES-OF holds a control string to
+;; this set, so that FORMATTER (lisp/boot.lisp, issue #467) finds a
+;; directive that is not one when it makes its function, not at a call. The
+;; set is OBEY's to keep: a new directive there is a new letter here.
+(defparameter known-letters "ASD%~&{^[T(*PCXBORFEG$?<W_I/|")
+
+;; Every directive in PIECES, and in the clauses of one that has them, names
+;; a letter that OBEY knows, or FORMAT refuses the control string in the
+;; same words OBEY would. The ends of the clauses, a ~>, ~], ~} or ~;, are
+;; not gone through: READ-CLAUSES put each where it belongs, not here.
+(defun check-letters (job pieces)
+  (dolist (piece pieces)
+    (unless (stringp piece)
+      (let ((letter (directive-letter piece)))
+        (unless (find letter known-letters)
+          (error "FORMAT does not know the directive ~S in ~S" letter (job-control job)))
+        (dolist (clause (directive-clauses piece))
+          (check-letters job clause))))))
+
+;; The pieces of CONTROL, read once and held to the letters OBEY knows.
+;; FORMATTER (lisp/boot.lisp, issue #467) calls this when it makes its
+;; function, so that a control string is taken apart one time and a mistake
+;; in it is an error then. The function runs the pieces with
+;; FORMATTED-PIECES and reads the string no more.
+(defun pieces-of (control)
+  (let* ((job (make-job :control control))
+         (pieces (whole job)))
+    (check-letters job pieces)
+    pieces))
+
 ;; What stands between the directive OPENER, which the control string has
 ;; just had, and its end is read into it: the parts that ~; divides, the
 ;; dividers, and the end. Where the control string goes on. What is the
@@ -594,10 +625,9 @@
           ((> (length text) 3) (subseq text 2))
           (t (string c)))))
 
-;; What a word is made of: a letter or a digit.
+;; What a word is made of: a letter or a digit, of any script (issue #205).
 (defun constituent-p (c)
-  (let ((code (char-code c)))
-    (or (< 47 code 58) (< 64 code 91) (< 96 code 123) (> code 127))))
+  (alphanumericp c))
 
 ;; TEXT with a capital at the beginning of every word and small letters
 ;; after it, or, unless EVERY, with a capital at the beginning of its first
@@ -1425,18 +1455,26 @@
         (emit job piece)
         (obey job piece))))
 
-;; What FORMAT makes of a control string and its arguments. FRESH says
-;; that the text begins a line, which a ~& at its beginning asks about.
-;; The second value is the arguments that the control string did not come
-;; to, which a function of FORMATTER's gives back. STREAM is a stream of
-;; the pretty printer's that the call writes to: everything goes there
-;; then, and the text is empty. TO is a function that gives the column of
-;; the stream that the text goes to when the call has made it, or NIL.
-(defun formatted (control arguments fresh &optional stream to)
+;; What FORMAT makes of the PIECES that a control string was taken apart
+;; into and its arguments (issue #467). FRESH says that the text begins a
+;; line, which a ~& at its beginning asks about. The second value is the
+;; arguments that the control string did not come to, which a function of
+;; FORMATTER's gives back. STREAM is a stream of the pretty printer's that
+;; the call writes to: everything goes there then, and the text is empty.
+;; TO is a function that gives the column of the stream that the text goes
+;; to when the call has made it, or NIL. CONTROL is kept for what an error
+;; says, and for nothing else: PIECES are gone through, not it.
+(defun formatted-pieces (pieces control arguments fresh &optional stream to)
   (let ((job (make-job :control control :out (or stream (make-string-output-stream)) :pretty (and stream t)
                        :fresh fresh :all arguments :rest arguments :to (if stream nil to))))
     (catch 'out
-      (run job (whole job)))
+      (run job pieces))
     (values (if stream "" (get-output-stream-string (job-out job))) (job-rest job))))
 
-(clara:provide-format #'formatted)
+;; FORMAT takes a control string apart at each call, since the string is
+;; known only then, and runs the pieces it read. A function of FORMATTER's
+;; keeps its pieces and runs them with FORMATTED-PIECES (issue #467).
+(defun formatted (control arguments fresh &optional stream to)
+  (formatted-pieces (whole (make-job :control control)) control arguments fresh stream to))
+
+(clara:provide-format #'formatted #'pieces-of #'formatted-pieces)

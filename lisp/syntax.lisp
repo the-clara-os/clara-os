@@ -97,6 +97,36 @@
        (let ((known (assoc kind *tints*)))
          (and known (pixel (cdr known))))))
 
+;;; The readtable (issue #612)
+;;;
+;;; Since a program can give a character another meaning (SET-SYNTAX-FROM-CHAR,
+;;; SET-MACRO-CHARACTER), the character that does the work of an opening
+;;; parenthesis, a string's quote, a comment's semicolon and the rest need
+;;; not be the standard one. At a prompt the reader goes by *READTABLE*, so
+;;; the colours and the indentation go by it too: *LIVE* is T while a REPL
+;;; line is gone through. Emma and a file go by the standard readtable, where
+;;; *LIVE* is NIL, its default. WORK-OF says which standard character's work a
+;;; character does, the character itself where the readtable says nothing of
+;;; it, or NIL for a macro character of the program's own, whose reading stays
+;;; unknown. On the kernel it asks CL::%DOES-THE-WORK-OF (lisp/boot.lisp,
+;;; "Readtables"); under SBCL it asks the reader the same.
+
+(defvar *live* nil)  ; whether to go by the readtable in *READTABLE*, not the standard one
+
+#-clara
+(defparameter *standard-macros* "()\";`',#")  ; the macro characters of the standard readtable
+
+;; The standard character whose work CHARACTER does under *READTABLE*: one of
+;; ( ) " ; | \ # (or another macro character), the character itself where the
+;; readtable says nothing of it, or NIL for a macro character of the program's
+;; own, whose reading stays unknown.
+(defun work-of (character)
+  #+clara (cl::%does-the-work-of character)
+  #-clara (multiple-value-bind (function) (get-macro-character character)
+            (if function
+                (find-if (lambda (standard) (eq function (get-macro-character standard))) *standard-macros*)
+                character)))
+
 ;;; Going through a text
 ;;;
 ;;; What is known at a place of a text is a state: what the place is in, a
@@ -137,7 +167,8 @@
 ;; gone on with from where it was before, in place of scanning the whole of it
 ;; again (lisp/terminal.lisp, issue #164). START is not meant with TINTED.
 (defun scan (text state tag function &optional tinted (start 0))
-  (let* ((mode (and state (state-mode state)))
+  (let* ((live *live*)         ; whether a character means what *READTABLE* says, not the standard (issue #612)
+         (mode (and state (state-mode state)))
          (pending (and state (state-pending state)))
          (opens (and state (state-opens state)))
          (level (length opens))
@@ -146,7 +177,11 @@
          (opened nil)          ;   the character before was an opening parenthesis that a name can follow;
          (quoted nil))         ;   and the character before was a quote
     (do ((i start (1+ i))) ((>= i (length text)))
-      (let ((c (char text i)) (before mode) (begun pending) (held opens))
+      ;; W is the standard character whose work C does under the readtable, C
+      ;; itself for the standard readtable, and NIL for a program's own macro
+      ;; character, whose reading stays unknown (issue #612).
+      (let* ((c (char text i)) (before mode) (begun pending) (held opens)
+             (w (if live (work-of c) c)))
         (cond ((eq pending :escape)     ; the character after a backslash is taken as it is,
                (setq pending nil)
                (unless (or (eq mode :string) (eq mode :bars))
@@ -155,44 +190,46 @@
                (setq pending nil
                      mode :token))
               ((integerp mode)          ; in a #| |# comment, which can hold others
-               (cond ((and (eq pending :bar) (char= c #\#))
+               (cond ((and (eq pending :bar) (eql w #\#))
                       (setq pending nil
                             mode (if (= mode 1) nil (1- mode))))
-                     ((and (eq pending :sharp) (char= c #\|))
+                     ((and (eq pending :sharp) (eql w #\|))
                       (setq pending nil
                             mode (1+ mode)))
-                     ((char= c #\|) (setq pending :bar))
-                     ((char= c #\#) (setq pending :sharp))
+                     ((eql w #\|) (setq pending :bar))
+                     ((eql w #\#) (setq pending :sharp))
                      (t (setq pending nil))))
               ((eq mode :string)
-               (cond ((char= c #\") (setq mode nil))
-                     ((char= c #\\) (setq pending :escape))))
+               (cond ((eql w #\") (setq mode nil))
+                     ((eql w #\\) (setq pending :escape))))
               ((eq mode :bars)
-               (cond ((char= c #\|) (setq mode :token))
-                     ((char= c #\\) (setq pending :escape))))
+               (cond ((eql w #\|) (setq mode :token))
+                     ((eql w #\\) (setq pending :escape))))
               ((eq mode :comment)
                (when (char= c #\Newline)
                  (setq mode nil)))
-              ((and (eq pending :sharp) (not (char= c #\()))
+              ((and (eq pending :sharp) (not (eql w #\()))
                ;; What a # means is for the character after it to say, which
                ;; is no more than that then, with a number between the two
                ;; at most: #\ and #| are the two that matter here, and the
                ;; parenthesis of #( is one like any other.
-               (cond ((char= c #\\) (setq pending :char))
-                     ((char= c #\|)
+               (cond ((eql w #\\) (setq pending :char))
+                     ((eql w #\|)
                       (setq pending nil
                             mode 1))
                      ((<= 48 (char-code c) 57))
                      (t (setq pending nil))))
               (t
                (setq pending nil)
-               (cond ((char= c #\()
+               (cond ((and live (null w))   ; a macro character of the program's own: its reading stays unknown
+                      (setq mode nil))
+                     ((eql w #\()
                       (when function
                         (funcall function i level nil))
                       (setq opens (cons (cons tag i) opens)
                             level (1+ level)
                             mode nil))
-                     ((char= c #\))
+                     ((eql w #\))
                       (cond (opens
                              (setq level (1- level))
                              (when function
@@ -201,11 +238,11 @@
                             (function
                              (funcall function i nil nil)))
                       (setq mode nil))
-                     ((char= c #\") (setq mode :string))
-                     ((char= c #\;) (setq mode :comment))
-                     ((char= c #\|) (setq mode :bars))
-                     ((char= c #\\) (setq pending :escape))
-                     ((char= c #\#)     ; which means something only where a thing begins
+                     ((eql w #\") (setq mode :string))
+                     ((eql w #\;) (setq mode :comment))
+                     ((eql w #\|) (setq mode :bars))
+                     ((eql w #\\) (setq pending :escape))
+                     ((eql w #\#)     ; which means something only where a thing begins
                       (unless mode
                         (setq pending :sharp)))
                      ((or (char= c #\Space) (char= c #\Newline) (char= c #\') (char= c #\`) (char= c #\,)
@@ -365,61 +402,62 @@
 ;; name or a number, a string, or a list with all that is in it, and what
 ;; stands before one of those to quote it is part of it.
 (defun thing-end (text at end)
-  (let ((depth 0) (named nil))
-    (loop
-      (when (>= at end)
-        (return end))
-      (let ((c (char text at)))
-        (cond ((char= c #\\)
-               (setq at (+ at 2)
-                     named t))
-              ((char= c #\")
-               (when (and named (zerop depth))
-                 (return at))
-               (setq at (enclosed-end text (1+ at) end #\"))
-               (when (zerop depth)
-                 (return at)))
-              ((char= c #\|)
-               (setq at (enclosed-end text (1+ at) end #\|)
-                     named t))
-              ((char= c #\;)
-               (when (zerop depth)
-                 (return at))
-               (setq at (line-end text at end)))
-              ((char= c #\()
-               (when (and named (zerop depth))
-                 (return at))
-               (setq depth (1+ depth)
-                     at (1+ at)))
-              ((char= c #\))
-               (when (zerop depth)
-                 (return at))
-               (setq depth (1- depth)
-                     at (1+ at))
-               (when (zerop depth)
-                 (return at)))
-              ((blank-p c)
-               (when (zerop depth)
-                 (return at))
-               (setq at (1+ at)))
-              ((plusp depth)
-               ;; Inside a list only what hides a parenthesis matters.
-               (cond ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\|))
-                      (setq at (comment-end text (+ at 2) end)))
-                     ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\\))
-                      (setq at (+ at 3)))
-                     (t (setq at (1+ at)))))
-              ((and (not named) (or (char= c #\') (char= c #\`) (char= c #\,) (char= c #\@)))
-               (setq at (1+ at)))
-              ((and (not named) (char= c #\#) (< (1+ at) end)
-                    (or (char= (char text (1+ at)) #\') (char= (char text (1+ at)) #\()))
-               (setq at (1+ at)))
-              ((and (char= c #\#) (< (1+ at) end) (char= (char text (1+ at)) #\\))
-               (setq at (+ at 3)
-                     named t))
-              (t
-               (setq at (1+ at)
-                     named t)))))))
+  (let ((depth 0) (named nil) (live *live*))
+    (flet ((work (index) (if live (work-of (char text index)) (char text index))))  ; issue #612
+      (loop
+        (when (>= at end)
+          (return end))
+        (let ((c (char text at)) (w (if live (work-of (char text at)) (char text at))))
+          (cond ((eql w #\\)
+                 (setq at (+ at 2)
+                       named t))
+                ((eql w #\")
+                 (when (and named (zerop depth))
+                   (return at))
+                 (setq at (enclosed-end text (1+ at) end #\"))
+                 (when (zerop depth)
+                   (return at)))
+                ((eql w #\|)
+                 (setq at (enclosed-end text (1+ at) end #\|)
+                       named t))
+                ((eql w #\;)
+                 (when (zerop depth)
+                   (return at))
+                 (setq at (line-end text at end)))
+                ((eql w #\()
+                 (when (and named (zerop depth))
+                   (return at))
+                 (setq depth (1+ depth)
+                       at (1+ at)))
+                ((eql w #\))
+                 (when (zerop depth)
+                   (return at))
+                 (setq depth (1- depth)
+                       at (1+ at))
+                 (when (zerop depth)
+                   (return at)))
+                ((blank-p c)
+                 (when (zerop depth)
+                   (return at))
+                 (setq at (1+ at)))
+                ((plusp depth)
+                 ;; Inside a list only what hides a parenthesis matters.
+                 (cond ((and (eql w #\#) (< (1+ at) end) (eql (work (1+ at)) #\|))
+                        (setq at (comment-end text (+ at 2) end)))
+                       ((and (eql w #\#) (< (1+ at) end) (eql (work (1+ at)) #\\))
+                        (setq at (+ at 3)))
+                       (t (setq at (1+ at)))))
+                ((and (not named) (or (char= c #\') (char= c #\`) (char= c #\,) (char= c #\@)))
+                 (setq at (1+ at)))
+                ((and (not named) (eql w #\#) (< (1+ at) end)
+                      (or (eql (work (1+ at)) #\') (eql (work (1+ at)) #\()))
+                 (setq at (1+ at)))
+                ((and (eql w #\#) (< (1+ at) end) (eql (work (1+ at)) #\\))
+                 (setq at (+ at 3)
+                       named t))
+                (t
+                 (setq at (1+ at)
+                       named t))))))))
 
 ;; Where the things begin that TEXT has from START to END, which is inside
 ;; a list, behind its opening parenthesis: their indices, in order, and no
@@ -427,20 +465,21 @@
 ;; can be hundreds of lines, and how its next line begins is a matter of
 ;; its first few things.
 (defun things (text start end limit)
-  (let ((found nil) (at start) (count 0))
-    (loop
+  (let ((found nil) (at start) (count 0) (live *live*))
+    (flet ((work (index) (if live (work-of (char text index)) (char text index))))  ; issue #612
       (loop
-        (cond ((>= at end) (return))
-              ((blank-p (char text at)) (setq at (1+ at)))
-              ((char= (char text at) #\;) (setq at (line-end text at end)))
-              ((and (char= (char text at) #\#) (< (1+ at) end) (char= (char text (1+ at)) #\|))
-               (setq at (comment-end text (+ at 2) end)))
-              (t (return))))
-      (when (or (>= at end) (char= (char text at) #\)) (= count limit))
-        (return (reverse found)))
-      (setq found (cons at found)
-            count (1+ count)
-            at (max (1+ at) (thing-end text at end))))))
+        (loop
+          (cond ((>= at end) (return))
+                ((blank-p (char text at)) (setq at (1+ at)))
+                ((eql (work at) #\;) (setq at (line-end text at end)))
+                ((and (eql (work at) #\#) (< (1+ at) end) (eql (work (1+ at)) #\|))
+                 (setq at (comment-end text (+ at 2) end)))
+                (t (return))))
+        (when (or (>= at end) (eql (work at) #\)) (= count limit))
+          (return (reverse found)))
+        (setq found (cons at found)
+              count (1+ count)
+              at (max (1+ at) (thing-end text at end)))))))
 
 ;; How many characters of its line stand before the one at INDEX.
 (defun column-of (text index)

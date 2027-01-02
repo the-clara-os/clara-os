@@ -78,8 +78,11 @@
     function))
 
 ;; What a clause of HANDLER-CASE can be for, as the kernel tells it
-;; (condition_type, kernel/lisp/eval.c): the name of a type of condition, T,
-;; NIL, and an OR, an AND or a NOT of such types, one inside the other.
+;; (clause_well_formed, kernel/lisp/eval.c): a symbol, an OR, an AND or a
+;; NOT of well-formed types, one inside the other, and any other list that
+;; begins with a symbol, a type for TYPEP to say (issue #464). The name of
+;; a type of condition, T, NIL and such an OR, AND or NOT the kernel
+;; decides itself; TYPEP decides the rest.
 (defun condition-type-p (type &optional (depth 0))
   (if (consp type)
       (and (< depth 16)
@@ -88,10 +91,9 @@
              ((or and) (do ((rest (cdr type) (cdr rest)))
                            ((atom rest) (null rest))
                          (unless (condition-type-p (car rest) (1+ depth))
-                           (return nil))))))
-      (and (symbolp type)
-           (or (eq type t) (null type)
-               (and (find-class type nil) (subtypep type 'condition))))))
+                           (return nil))))
+             (t (symbolp (car type)))))
+      (symbolp type)))
 
 ;; The instructions of FRAME's code from PC on, until the function returns
 ;; or the stretch that this call is for comes to its end.
@@ -240,8 +242,8 @@
                         (dolist (clause clauses)
                           (unless (condition-type-p (car clause))
                             (fail 'compiled-error
-                                  (concatenate 'string "HANDLER-CASE has a clause for ~S, which is neither the name of a"
-                                               " type of condition nor an OR, an AND or a NOT of such types")
+                                  (concatenate 'string "HANDLER-CASE has a clause for ~S, which is not the name of a"
+                                               " type, nor an OR, an AND or a NOT of types")
                                   (car clause))))
                         (record)
                         (let ((results (multiple-value-list

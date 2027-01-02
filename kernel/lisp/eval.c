@@ -87,6 +87,8 @@ lisp *g_call;
 int g_step_mode;    /* the debugger's step for the running thread (issue #740, eval.h) */
 lisp g_step_frame;
 lisp g_step_from;
+int g_reserve;      /* a handler of a stack that is full is running in the reserve, once (issue #434) */
+static int g_overflow; /* the STORAGE-CONDITION being made is a stack that is full, not a heap (issue #434) */
 
 /* All of the above for a thread that is not running, and the memory of its
  * two stacks right after. */
@@ -103,6 +105,7 @@ struct lisp_evaluator {
     struct lisp_multiple values;
     int step_mode;    /* the debugger's step for this thread (issue #740) */
     lisp step_frame, step_from;
+    int reserve;      /* the reserve of a full stack is out for this thread (issue #434) */
 };
 static const struct boot_file *g_files;
 struct known S;
@@ -280,73 +283,121 @@ static int is_a(lisp type, lisp of, unsigned depth)
     return 0;
 }
 
-/* What a clause of HANDLER-CASE can be for, besides the name of a type of
- * condition and T: (or type...), (and type...) and (not type) of such
- * types, one inside the other as deep as a type's parents go, and NIL,
- * the type that nothing is of, which (or) is as well. They are told
- * apart here and not by TYPEP (lisp/boot.lisp), which knows more types
- * than these: the clause for a condition has to be found where no Lisp
- * can be called, with a stack or a heap that is full.
+/* What a clause of HANDLER-CASE can be for. The name of a type of
+ * condition, T or NIL, and an OR, an AND or a NOT of such types, one
+ * inside the other as deep as a type's parents go, C decides itself,
+ * without a call (covers below): so it finds the clause for a condition
+ * where no Lisp can be called, with a stack or a heap that is full. Any
+ * other type that TYPEP knows is for a clause too (issue #464): SATISFIES,
+ * MEMBER and EQL, the name of a type that is no type of condition, and a
+ * name that DEFTYPE gave. TYPEP decides that one, and a condition for a
+ * stack or a heap that is full passes such a clause over.
  *
- * condition_type: is that such a type? */
-static int condition_type(lisp type, unsigned depth)
+ * clause_well_formed: could this be a type that a clause is for? A symbol
+ * is, and so is an OR, an AND or a NOT whose parts are, and any other list
+ * that begins with a symbol, which is a type for TYPEP to say. What is
+ * refused is a NOT of other than one part, an OR or an AND that is no
+ * proper list, a nesting deeper than a type's parents reach, and a list
+ * that begins with no symbol. */
+static int clause_well_formed(lisp type, unsigned depth)
 {
     lisp rest;
 
     type = clause_name(type);
     rest = cdr(type);
     if (!lisp_is_cons(type))
-        return lisp_is_symbol(type) &&
-               (type == lisp_roots.t || type == LISP_NIL || property(type, S.condition) != LISP_NIL);
+        return lisp_is_symbol(type);
     if (depth == 16)
         return 0;
     if (lisp_as_cons(type)->car == S.not)
         return lisp_is_cons(rest) && lisp_as_cons(rest)->cdr == LISP_NIL &&
-               condition_type(lisp_as_cons(rest)->car, depth + 1);
-    if (lisp_as_cons(type)->car != S.or && lisp_as_cons(type)->car != S.and)
-        return 0;
-    for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
-        if (!condition_type(lisp_as_cons(rest)->car, depth + 1))
-            return 0;
-    return rest == LISP_NIL;
+               clause_well_formed(lisp_as_cons(rest)->car, depth + 1);
+    if (lisp_as_cons(type)->car == S.or || lisp_as_cons(type)->car == S.and) {
+        for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+            if (!clause_well_formed(lisp_as_cons(rest)->car, depth + 1))
+                return 0;
+        return rest == LISP_NIL;
+    }
+    return lisp_is_symbol(lisp_as_cons(type)->car);
 }
 
 /* Whoever begins a HANDLER-CASE asks about each of its clauses, the
  * evaluator and compiled code (vm.c): 0, with the error under way, for a
- * clause that is for anything else. */
+ * clause that is for no type at all. */
 int clause_type(lisp type)
 {
-    if (condition_type(type, 0))
+    if (clause_well_formed(type, 0))
         return 1;
-    lisp_fail("HANDLER-CASE has a clause for ~S, which is neither the name of a type of condition nor an OR, an AND"
-              " or a NOT of such types",
+    lisp_fail("HANDLER-CASE has a clause for ~S, which is not the name of a type, nor an OR, an AND or a NOT of types",
               type);
     return 0;
 }
 
-/* Is a condition of the type TYPE one that a clause for OF takes? */
+/* Is a condition of the type TYPE one that a clause for OF takes? 1 yes, 0
+ * no, and -1 when only TYPEP can say, for a type that C does not decide
+ * itself (issue #464). An OR is -1 when no part is a yes and one is a
+ * maybe; an AND is -1 when no part is a no and one is a maybe. */
 static int covers(lisp of, lisp type, unsigned depth)
 {
     lisp rest;
+    int unknown = 0, r;
 
     of = clause_name(of);
     rest = cdr(of);
-    if (!lisp_is_cons(of))
-        return of != LISP_NIL && is_a(type, of, 0);
+    if (!lisp_is_cons(of)) {
+        if (of == lisp_roots.t)
+            return 1;
+        if (of == LISP_NIL)
+            return 0;
+        if (lisp_is_symbol(of) && property(of, S.condition) != LISP_NIL)
+            return is_a(type, of, 0);
+        return -1; /* a symbol that is no type of condition: TYPEP knows */
+    }
     if (depth == 16)
-        return 0;
-    if (lisp_as_cons(of)->car == S.not)
-        return !covers(car(rest), type, depth + 1);
+        return -1;
+    if (lisp_as_cons(of)->car == S.not) {
+        r = covers(car(rest), type, depth + 1);
+        return r < 0 ? -1 : !r;
+    }
     if (lisp_as_cons(of)->car == S.or) {
         for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
-            if (covers(lisp_as_cons(rest)->car, type, depth + 1))
+            if ((r = covers(lisp_as_cons(rest)->car, type, depth + 1)) == 1)
                 return 1;
+            else if (r < 0)
+                unknown = 1;
+        return unknown ? -1 : 0;
+    }
+    if (lisp_as_cons(of)->car == S.and) {
+        for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
+            if ((r = covers(lisp_as_cons(rest)->car, type, depth + 1)) == 0)
+                return 0;
+            else if (r < 0)
+                unknown = 1;
+        return unknown ? -1 : 1;
+    }
+    return -1; /* (satisfies ...), (member ...) and the like: TYPEP knows */
+}
+
+/* Ask TYPEP whether the condition is of the type of a clause that C does
+ * not decide itself (issue #464). Only where Lisp can run: offer passes
+ * such a clause over for a stack or a heap that is full. A bad type that
+ * TYPEP refuses counts as a no. */
+static int clause_typep(lisp condition, lisp type)
+{
+    lisp *base = g_sp, f = lisp_as_symbol(lisp_symbol_in(lisp_roots.common_lisp, "TYPEP", 1))->function, value;
+
+    if (!lisp_is(f, LISP_FUNCTION) || g_sp + 2 > lisp_machine.stack_end)
+        return 0;
+    *g_sp++ = condition;
+    *g_sp++ = type;
+    value = lisp_apply(f, 2, base);
+    g_sp = base;
+    if (g_unwind.to) {
+        g_unwind.to = 0;
+        g_unwind.tag = LISP_NIL;
         return 0;
     }
-    for (; lisp_is_cons(rest); rest = lisp_as_cons(rest)->cdr)
-        if (!covers(lisp_as_cons(rest)->car, type, depth + 1))
-            return 0;
-    return 1;
+    return value != LISP_NIL;
 }
 
 /* Conditions. Two kinds of handler can be in force for one. A HANDLER-CASE
@@ -376,12 +427,35 @@ static int covers(lisp of, lisp type, unsigned depth)
 enum { ASK, CALL, FRAMES };       /* how offer is to go about it */
 enum { NOBODY, TAKEN, WANTED };   /* and what it says */
 
-/* The clause of a HANDLER-CASE that is for a condition of the type, or NIL. */
-static lisp clause_for(const struct handler *h, lisp type)
+/* The clause of a HANDLER-CASE that is for a condition of the type, or NIL.
+ * A clause that C does not decide itself (covers gives -1) is for TYPEP to
+ * say (issue #464): CALL asks it, FRAMES passes it over, for a stack or a
+ * heap that is full has no room for the call, and ASK cannot run Lisp
+ * either, so it stops and says WANTED, that the decision waits for when
+ * Lisp can run (*unknown). */
+static lisp clause_for(const struct handler *h, lisp condition, lisp type, int mode, int *unknown)
 {
-    for (lisp c = h->clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr)
-        if (car(lisp_as_cons(c)->car) != S.no_error && covers(car(lisp_as_cons(c)->car), type, 0))
+    for (lisp c = h->clauses; lisp_is_cons(c); c = lisp_as_cons(c)->cdr) {
+        lisp of = car(lisp_as_cons(c)->car);
+        int r;
+
+        if (of == S.no_error)
+            continue;
+        r = covers(of, type, 0);
+        if (r == 1)
             return lisp_as_cons(c)->car;
+        if (r == 0)
+            continue;
+        if (mode == CALL) {
+            if (clause_typep(condition, of))
+                return lisp_as_cons(c)->car;
+            continue;
+        }
+        if (mode == FRAMES)
+            continue;
+        *unknown = 1;
+        return LISP_NIL;
+    }
     return LISP_NIL;
 }
 
@@ -422,8 +496,10 @@ static int offer(lisp condition, int mode)
         lisp depth = lisp_is_cons(entries) ? car(lisp_as_cons(entries)->car) : LISP_NIL;
         unsigned inside = lisp_is_fixnum(depth) && lisp_fixnum_value(depth) > 0 ? (unsigned)lisp_fixnum_value(depth) : 0;
 
-        for (; h && n > inside; h = h->outer, n--)
-            if ((clause = clause_for(h, type)) != LISP_NIL) {
+        for (; h && n > inside; h = h->outer, n--) {
+            int unknown = 0;
+
+            if ((clause = clause_for(h, condition, type, mode, &unknown)) != LISP_NIL) {
                 g_unwind.to = HANDLING;
                 g_unwind.tag = condition;
                 g_unwind.clause = clause;
@@ -431,6 +507,13 @@ static int offer(lisp condition, int mode)
                 g_sp = base;
                 return TAKEN;
             }
+            if (unknown) {
+                /* A HANDLER-CASE clause that only TYPEP decides, where Lisp cannot run now: whether it or an
+                 * outer handler takes the condition waits for when Lisp can (lisp_error, lisp_handle). */
+                g_sp = base;
+                return WANTED;
+            }
+        }
         if (!lisp_is_cons(entries))
             break;
         for (lisp b = cdr(lisp_as_cons(entries)->car); lisp_is_cons(b); b = lisp_as_cons(b)->cdr) {
@@ -543,6 +626,27 @@ lisp lisp_signal(lisp condition, int error)
     return LISP_NIL;
 }
 
+/* A reserve for a function of HANDLER-BIND's when the stack is full (issue
+ * #434). The value stack keeps STACK_RESERVE words past the limit it holds
+ * a program to, and the thread's own stack keeps half of MARGIN: enough for
+ * a function that leaves or declines, not enough for a program to go on in.
+ * take_reserve gives it out once, drop_reserve takes it back once the stack
+ * has come back below the limit (attend). While it is out a second full
+ * stack gets the HANDLER-CASEs alone, as a full stack always did. */
+static void take_reserve(void)
+{
+    g_reserve = 1;
+    lisp_machine.stack_end = g_stack + STACK_SLOTS + STACK_RESERVE;
+    g_c_limit = (uintptr_t)thread_stack_guard() + PAGE_SIZE + MARGIN / 2;
+}
+
+static void drop_reserve(void)
+{
+    g_reserve = 0;
+    lisp_machine.stack_end = g_stack + STACK_SLOTS;
+    g_c_limit = (uintptr_t)thread_stack_guard() + PAGE_SIZE + MARGIN;
+}
+
 /* A condition that somebody has to handle, from C: when nobody does, every
  * caller returns, up to the top level. What is returned is NIL, so that a
  * function can say return lisp_error(...).
@@ -564,13 +668,19 @@ lisp lisp_signal(lisp condition, int error)
  * computation go on from there: what C has given up it has given up. It
  * leaves, or it declines.
  *
- * Not for a condition that says that something is full, the stack, the
- * heap, the bindings: there is nothing to call a function with. A
- * HANDLER-CASE takes such a one as it always did. */
+ * A heap that is full, and a list of bindings that is full, get the
+ * HANDLER-CASEs alone: there is nothing to call a function with. A stack
+ * that is full gives a function of HANDLER-BIND's a reserve, once (issue
+ * #434, take_reserve): it is offered like any other condition, and the
+ * reserve is taken when a function wants it, so lisp_handle can call it.
+ * While the reserve is out a second full stack gets the HANDLER-CASEs
+ * alone as well. */
 lisp lisp_error(lisp condition)
 {
     int full = is_a(lisp_as_condition(condition)->type, S.storage_condition, 0);
+    int overflow = g_overflow;
 
+    g_overflow = 0;
     if (!full && breaks_on_signals()) {
         /* BREAK comes before any handler, a HANDLER-CASE too, and is Lisp: the callers return to where
          * lisp_handle can call it. */
@@ -578,12 +688,14 @@ lisp lisp_error(lisp condition)
         g_unwind.tag = condition;
         return LISP_NIL;
     }
-    switch (offer(condition, full ? FRAMES : ASK)) {
+    switch (offer(condition, !full || (overflow && !g_reserve) ? ASK : FRAMES)) {
     case NOBODY:
         if (full || !debugger_wanted())
             return lisp_to_top_level(condition);
         /* fall through */
     case WANTED:
+        if (full && overflow && !g_reserve)
+            take_reserve(); /* the HANDLER-BIND function runs in it, where lisp_handle calls it */
         g_unwind.to = SIGNALLING;
         g_unwind.tag = condition;
         break;
@@ -931,9 +1043,13 @@ COLD lisp control_error(const char *control, ...)
 }
 
 /* The stack is full, of values or of calls: not an error in the program's
- * reasoning, so no handler for errors takes it, as under any Common Lisp. */
+ * reasoning, so no handler for errors takes it, as under any Common Lisp. A
+ * function of HANDLER-BIND's is offered it all the same, in a reserve
+ * (issue #434, lisp_error): g_overflow tells a full stack from a full heap,
+ * which comes by another way and has no reserve. */
 COLD lisp stack_is_full(void)
 {
+    g_overflow = 1;
     return lisp_fail_as("STORAGE-CONDITION", NULL, 0,
                         "the stack is full: the forms are nested too deep, or a function calls itself without end");
 }
@@ -942,7 +1058,7 @@ COLD lisp stack_is_full(void)
  * and the stack of bindings, one after the other. */
 uint64_t lisp_evaluator_bytes(void)
 {
-    return sizeof(struct lisp_evaluator) + (STACK_SLOTS + STACK_SPARE) * sizeof(lisp) +
+    return sizeof(struct lisp_evaluator) + (STACK_SLOTS + STACK_RESERVE + STACK_SPARE) * sizeof(lisp) +
            BINDINGS * sizeof(struct binding);
 }
 
@@ -952,7 +1068,7 @@ void lisp_evaluator_new(struct lisp_evaluator *e)
 {
     memset(e, 0, sizeof *e);
     e->stack = e->sp = (lisp *)(e + 1);
-    e->bindings = (struct binding *)(e->stack + STACK_SLOTS + STACK_SPARE);
+    e->bindings = (struct binding *)(e->stack + STACK_SLOTS + STACK_RESERVE + STACK_SPARE);
     e->values.count = 1;
 }
 
@@ -1002,6 +1118,7 @@ void lisp_evaluator_out(struct lisp_evaluator *e)
     e->step_mode = g_step_mode;
     e->step_frame = g_step_frame;
     e->step_from = g_step_from;
+    e->reserve = g_reserve;
 }
 
 /* And a thread takes its place: its bindings are done again, the oldest
@@ -1009,7 +1126,8 @@ void lisp_evaluator_out(struct lisp_evaluator *e)
 void lisp_evaluator_in(const struct lisp_evaluator *e)
 {
     g_stack = e->stack;
-    lisp_machine.stack_end = g_stack + STACK_SLOTS;
+    g_reserve = e->reserve;
+    lisp_machine.stack_end = g_stack + STACK_SLOTS + (g_reserve ? STACK_RESERVE : 0);
     g_sp = e->sp;
     g_call = e->call;
     g_bindings = e->bindings;
@@ -1215,6 +1333,11 @@ COLD int attend(void)
     int room;
 
     lisp_attention = 0;
+    /* The reserve of a full stack (issue #434) goes back once the stack is below the limit again and no exit
+     * is under way: so it is out while the handler runs it (the handler holds the stack above the limit), and
+     * in again by the time a program goes on. A second full stack before then gets the HANDLER-CASEs alone. */
+    if (g_reserve && !g_unwind.to && g_sp <= g_stack + STACK_SLOTS)
+        drop_reserve();
     thread_safe_point();
     if (!told(lisp_thread_safe_point(!g_cleaning), 1))
         return 0;
@@ -1305,7 +1428,7 @@ void lisp_stack_drop(lisp *to)
 
 int lisp_push(lisp x)
 {
-    if (g_sp >= g_stack + STACK_SLOTS) {
+    if (g_sp >= lisp_machine.stack_end) {
         stack_is_full();
         return 0;
     }
@@ -1320,7 +1443,7 @@ int lisp_out_of_stack(void)
 {
     char here;
 
-    if ((uintptr_t)&here >= g_c_limit && g_sp < g_stack + STACK_SLOTS)
+    if ((uintptr_t)&here >= g_c_limit && g_sp < lisp_machine.stack_end)
         return 0;
     stack_is_full();
     return 1;
@@ -2818,7 +2941,7 @@ static lisp sf_unwind_protect(lisp args, lisp env)
 
 /* (handler-case form (type ([variable]) form...)...): the values of the
  * form, unless a condition is signalled meanwhile that one of the clauses
- * has the type for (condition_type). Then control leaves the form for the
+ * has the type for (covers). Then control leaves the form for the
  * first such clause, and the values are those of its forms, with the
  * variable, if it names one, bound to the condition. A clause (:no-error lambda-list
  * form...) is for when the form comes to its end: its forms, with the

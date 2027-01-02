@@ -458,6 +458,10 @@ static const struct {
     { "`(a `#(b ,(c ,d)))", "`(A `#(B ,(C ,D)))" },
     { "`,(apply #'vector `(a ,b))", "`#(A ,B)" },
     { "`,(apply #'list `(a ,b))", "`,(APPLY #'LIST `(A ,B))" }, /* only VECTOR makes one */
+    /* an array of several dimensions with a comma inside a backquote is a form that makes one, written back as it
+       was read (issue #615); a structure the same, but it needs a defined type, so tools/resumed.txt shows one */
+    { "`#2A((1 ,b) (c 2))", "`#2A((1 ,B) (C 2))" },
+    { "`(a #3A(((,x)) ((2))))", "`(A #3A(((,X)) ((2))))" },
     /* what is there on one Lisp and not on another */
     { "(a #+clara b #-clara c #+(or nope (not clara)) d #-(and clara nope) e)", "(A B E)" },
     { "#+nope (sb-thread:x #\\nosuchname 1.5 no:where \"s\") a", "A" },
@@ -577,8 +581,7 @@ static const struct {
     { "##", LISP_READ_ERROR },
     { "#S(nothing-of-the-kind :a 1)", LISP_READ_ERROR },
     { "#S 5", LISP_READ_ERROR },
-    { "`#2A((a ,b))", LISP_READ_ERROR }, /* a comma in an array of several dimensions, and in a structure */
-    { "`#S(nothing-of-the-kind :a ,b)", LISP_READ_ERROR },
+    { "`#S(nothing-of-the-kind :a ,b)", LISP_READ_ERROR }, /* a comma in a #S still needs a type that is defined (issue #615) */
     { "#1=", LISP_READ_SHORT },
     { "#1A", LISP_READ_SHORT },
     { "#12", LISP_READ_SHORT },
@@ -2765,10 +2768,10 @@ static const struct {
     { "(list (cl::%join nil) (cl::%join '(\"one\")) (cl::%join '(\"a\" \"\" \"b\" \"c\")))", "(\"\" \"one\" \"abc\")" },
     { "(cl::%join '(\"a\" 5))", "error: %JOIN wants a list of strings, and (\"a\" 5) is not one" },
     { "(length (with-output-to-string (s) (dotimes (i 12) (write-string \"abc\" s) (write-char #\\d s))))", "48" },
-    /* letters in capitals and in small letters, as far as ASCII has them */
+    /* letters in capitals and in small letters, of every script that has a case (issue #205) */
     { "(list (string-upcase \"Hello, world!\") (string-downcase \"Hello\") (char-upcase #\\a) (char-downcase #\\A)"
-      " (string-upcase 'abc) (string-downcase #\\Q) (string-upcase \"caf\xc3\xa9\"))",
-      "(\"HELLO, WORLD!\" \"hello\" #\\A #\\a \"ABC\" \"q\" \"CAF\xc3\xa9\")" },
+      " (string-upcase 'abc) (string-downcase #\\Q) (string-upcase \"caf\xc3\xa9\") (char-upcase #\\\xc3\xa9))",
+      "(\"HELLO, WORLD!\" \"hello\" #\\A #\\a \"ABC\" \"q\" \"CAF\xc3\x89\" #\\\xc3\x89)" },
     { "(mapcar #'string-upcase (list \"Hello\" \"world!\"))", "(\"HELLO\" \"WORLD!\")" },
     { "(string-upcase 5)", "error: STRING-UPCASE wants a string, a symbol or a character, and 5 is not one" },
     /* a string without the characters of a bag at its ends: at both, at its start, at its end */
@@ -2811,10 +2814,14 @@ static const struct {
     { "(list (standard-char-p #\\Space) (standard-char-p #\\~) (standard-char-p #\\Newline)"
       " (standard-char-p #\\Tab) (standard-char-p (code-char 127)) (standard-char-p #\\\xce\xbb))",
       "(T T T NIL NIL NIL)" },
-    /* a letter beyond ASCII is none here, as it has no other case here, and a digit beyond it is none */
+    /* a letter beyond ASCII is a letter, with or without a case; a digit of another script is a digit (issues #205, #382) */
     { "(list (alpha-char-p #\\\xc3\xa9) (alphanumericp #\\\xc3\xa9) (upper-case-p #\\\xc3\x89)"
       " (lower-case-p #\\\xc3\xa9) (both-case-p #\\\xc3\xa9) (digit-char-p (code-char 1637)))",
-      "(NIL NIL NIL NIL NIL NIL)" },
+      "(T T T T T 5)" },
+    /* a letter without a case, a Han character, is a letter but neither an upper-case nor a lower-case one (issue #382) */
+    { "(list (alpha-char-p #\\\xc3\x9f) (both-case-p #\\\xc3\x9f) (alpha-char-p (code-char 20013))"
+      " (alphanumericp (code-char 1637)) (digit-char-p (code-char 1637) 4))",
+      "(T NIL T T NIL)" },
     { "(alpha-char-p \"a\")", "error: ALPHA-CHAR-P wants a character, and \"a\" is not one" },
     { "(digit-char-p #\\7 37)", "error: DIGIT-CHAR-P wants a radix, an integer from 2 to 36, and 37 is not one" },
     { "(digit-char-p 7)", "error: DIGIT-CHAR-P wants a character, and 7 is not one" },
@@ -2925,9 +2932,8 @@ static const struct {
     { "(handler-case (handler-bind ((storage-condition (lambda (c) (throw 'full 'called)))) (catch 'full (make-array 4000000000)))"
       " (storage-condition (c) (format nil \"~A\" c)))",
       "\"the heap is full: there is no room for an object that large\"" },
-    { "(handler-case 1 (no-such-type () 2))",
-      "error: HANDLER-CASE has a clause for NO-SUCH-TYPE, which is neither the name of a type of condition nor an OR, an"
-      " AND or a NOT of such types" },
+    /* a clause for a type that only TYPEP knows is kept now (issue #464); with no condition it is never asked */
+    { "(handler-case 1 (no-such-type () 2))", "1" },
     /* a clause for more types than one: an OR, an AND or a NOT of types of condition, one inside the other. NIL
        and (or) are the type that nothing is of, and (and) is every condition's. The first clause that is for
        the condition takes it */
@@ -2940,18 +2946,17 @@ static const struct {
       " (handler-case (error \"x\") ((or t) () 'first) (error () 'second))"
       " (handler-case (handler-case (car 5) ((or arithmetic-error program-error) () 'inner)) ((or type-error) () 'outer)))",
       "(5 YES YES YES WARNED FIRST OUTER)" },
-    /* as deep as 16, where a clause is still found, and one deeper is refused before the form is evaluated;
-     * so is what else TYPEP knows for a type */
+    /* as deep as 16, where a clause is still found, and one deeper is refused before the form is evaluated */
     { "(flet ((nested (n form) (let ((type 'error)) (dotimes (i n) (setq type (list 'or type)))"
       " (handler-case (eval (list 'handler-case form (list type () ''taken))) (error () 'too-deep)))))"
       " (list (nested 16 '(error \"x\")) (nested 16 ''unasked) (nested 17 ''unasked)))",
       "(TAKEN UNASKED TOO-DEEP)" },
-    { "(handler-case 1 ((or type-error no-such-type) () 2))",
-      "error: HANDLER-CASE has a clause for (OR TYPE-ERROR NO-SUCH-TYPE), which is neither the name of a type of condition"
-      " nor an OR, an AND or a NOT of such types" },
+    { "(handler-case 1 ((or type-error no-such-type) () 2))", "1" },
+    /* a type that C cannot put together itself is kept (issue #464); a NOT of other than one part, an OR or an
+       AND that is no proper list, and a list that begins with no symbol are still refused before the form runs */
     { "(mapcar (lambda (type) (handler-case (eval (list 'handler-case 1 (list type () 2))) (error () 'refused)))"
       " '((not) (not error warning) (or . error) (or error . warning) (satisfies identity) (member a) string (error)))",
-      "(REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED REFUSED)" },
+      "(REFUSED REFUSED REFUSED REFUSED 1 1 1 1)" },
     { "(error 'no-such-type)", "error: NO-SUCH-TYPE is not the name of a type of condition" },
     { "(error 5)", "error: 5 is not a condition, nor the name of a type of one, nor a string or a function to make one of" },
     { "(define-condition low-fuel (error) ((left :initarg :left :reader fuel-left)"
@@ -5695,6 +5700,27 @@ static const struct {
       " (set-dispatch-macro-character #\\# #\\1 #'list) (error () :a-digit))))",
       "(((#\\x 12 A) (#\\X NIL B) (:DOLLAR 3 C) #'D #(1) 3 (#\\x 7 E)) :READER-ERROR :SHORT #'CAR NIL NIL"
       " :NO-DISPATCHING-CHARACTER :A-DIGIT)" },
+    /* the function of a macro character reads with the labels and the backquotes of the form around the
+       character (issue #611): a #n# inside [ ] finds a #n= before the [ , and a #n= inside [ ] is found by a
+       #n# after the ] , and a comma inside answers a backquote outside */
+    { "(let ((*readtable* (copy-readtable))) (set-macro-character #\\[ (lambda (s c) (declare (ignore c))"
+      " (read-delimited-list #\\] s t))) (set-macro-character #\\] (get-macro-character #\\)))"
+      " (list (read-from-string \"(#1=(a) [b #1#])\") (read-from-string \"([#1=(a) b] #1#)\")))",
+      "(((A) (B (A))) (((A) B) (A)))" },
+    { "(let ((*readtable* (copy-readtable))) (set-macro-character #\\[ (lambda (s c) (declare (ignore c))"
+      " (read-delimited-list #\\] s t))) (set-macro-character #\\] (get-macro-character #\\)))"
+      " (eval (read-from-string \"`[list ,(+ 1 2)]\")))",
+      "(LIST 3)" },
+    /* the stream and the second call stay as they are: the reader reads the whole form once for a #. that is
+       in it before it runs anything, so the function is called twice, and the stream it gets is one of the
+       reader's own, not the one READ was called with */
+    { "(let ((*readtable* (copy-readtable)) (calls 0)) (set-macro-character #\\? (lambda (s c) (declare"
+      " (ignore c)) (incf calls) (read s t nil t))) (list (read-from-string \"(?a #.(+ 1 2))\") calls))",
+      "((A 3) 2)" },
+    { "(let ((*readtable* (copy-readtable)) (seen nil)) (set-macro-character #\\? (lambda (s c) (declare"
+      " (ignore c)) (setq seen s) (read s t nil t))) (with-input-from-string (in \"?a\") (list (read in)"
+      " (eq seen in))))",
+      "(A NIL)" },
     /* SET-SYNTAX-FROM-CHAR: a character takes another's place in the reader and stays what it is inside a name */
     { "(let ((*readtable* (copy-readtable nil))) (set-syntax-from-char #\\a #\\;) (set-syntax-from-char"
       " #\\b #\\() (set-syntax-from-char #\\c #\\)) (set-syntax-from-char #\\d #\\\") (set-syntax-from-char"

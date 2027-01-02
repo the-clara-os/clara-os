@@ -178,6 +178,14 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
 - **The first form of tools/stress.txt tells the REPL to record nothing (`clara.repl:*record*`).** A
   form that goes into `/home/defined.lisp` with a collection at every safe point takes twenty seconds on an
   emulated machine, and a minute on CI.
+- **The same form tells the terminal to write no typed line down (`clara.terminal::*keeper*`).** A line
+  that the keyboard types at the first prompt goes into `/home/history.txt` at Enter (issue #167). The
+  session types `(+ 40 2)` on the keyboard. With a collection at every safe point, that one write took
+  107 s on the Mac, and the boot took 172 s against 79 s before. tools/stress-evaluator.txt types no line
+  on the keyboard, so its first form is as it was. With the form, the boot takes 79 s again.
+- **Read the seconds of a stress boot as well as its counts.** The counts of the boot report are for the
+  self-test load, and they do not cover the session. With the write of that one line, the counts were
+  equal and the line `boottest aarch64-stress-code: ok after 172s` was the only sign.
 - **The stress boot asks for both lines of its boot report with `EXPECT=`.** The patterns have `;;` between
   them. In the line "boot.lisp once more in N, M texts once more in K", the numbers are collections, not
   milliseconds.
@@ -342,6 +350,11 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   SANITIZE=undefined` then had no room for its second system. It said "the volume is full: 2412 clusters are
   wanted, and 2408 are free", in the first run of the checks of #537. `(room)` before such an entry and at
   the end of the session says how long the heap is.
+- **An entry of tools/session.txt that makes a font of a new file keeps the saved world longer.** The
+  check of issue #178 made `Sans` 21 bold italic there, and the world grew from 13,546 KiB to 14,197 KiB.
+  With the other entries of that work it had 14,529 KiB. The boot x86_64-memory then said "there is no
+  memory for an image of the heap: 5534 page frames side by side". It passed with 5,437 page frames. The
+  check is now in tools/resumed.txt, the world has 13,788 KiB, and that boot asks for 5,349 page frames.
 
 ## tools/memory.txt: the full heap
 
@@ -741,6 +754,13 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   Greenwich about once in seventy runs, which the language refuses. The redraw is narrow: it fires only for
   the exact words of that error, so a real failure still fails. Add a test to `flaky-draw-p` only for a draw
   that the language is right to refuse, never to hide a defect.
+- **`tools/ansi/run.py` redraws a test that fails a comparison on an unlucky draw, not only rt.lisp's
+  tests that error (`DRAWN_AGAIN`, `redraw`, issue #766).** PRINT.SINGLE-FLOAT.4 draws a whole number
+  from -10000000 to 10000000 and wants a fixed print width. `-10000000` prints `-1.0f7`, one character
+  wider than the set allows, about one run in a thousand. The printer is right: Common Lisp wants the
+  exponent form at 10^7 and above. `run.py` tries such a test again under `ANSI_AGAINST`, only when it
+  regressed against main, and keeps the first run's logs. `rt.lisp`'s `flaky-draw-p` redraws only an
+  error, so the two mechanisms are not one.
 - **A test that fills the heap no longer needs a guard in `run`.** Eight tests ended with a
   STORAGE-CONDITION until 0.0.258, because SUBTYPEP filled the heap (issue #490). Until 0.0.286 the kernel
   refused each long object after a full heap, until the next collection. So the next tests did not get the

@@ -85,6 +85,14 @@ error: #<LOW-FUEL :LEFT 3>
 (2 A-SYMBOL THE-PILE #(BOTTOM TOP) (("boots" 2)))
 > (let ((p (make-point :x 3))) (setf (point-y p) 4) p)
 #S(POINT :X 3 :Y 4)
+> (let ((n 7)) `#S(point :x ,n :y 2))                      ; a #S with a comma in a backquote makes the structure (issue #615)
+#S(POINT :X 7 :Y 2)
+> (let ((a 1) (b 2)) (list `#S(point :x ,(+ a b) :y ,b) `#2A((,a ,b) (,(* a b) 4))))  ; and a #nA makes the array
+(#S(POINT :X 3 :Y 2) #2A((1 2) (2 4)))
+> (let ((*print-pretty* nil)) (list (write-to-string '`#S(point :x ,n :y 2)) (write-to-string '`#2A((,a 2) (3 ,b)))))  ; written back as read
+("`#S(POINT :X ,N :Y 2)" "`#2A((,A 2) (3 ,B))")
+> (let ((*print-pretty* t)) (list (write-to-string '`#S(point :x ,n :y 2)) (write-to-string '`#3A(((,a)) ((,b))))))  ; the pretty printer the same
+("`#S(POINT :X ,N :Y 2)" "`#3A(((,A)) ((,B)))")
 > (list *tank* (drain *tank* 1) (level *tank*) (typep *tank* 'tank) (drain (make-point :x 2) 3))
 (#<TANK main at 5> 5 5 T (A-POINT 2 3))
 > (defclass tank ()
@@ -275,7 +283,7 @@ T
 > (list 'keyboards 'and 'pointers (length (clara.input:devices)))
 (KEYBOARDS AND POINTERS 3)
 > (clara.terminal:history)
-("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)")
+("      (k))" "(list 1" "(k)" "0" "(car 7)" "(k)" "(p)" "(k)" "(p)" "(k)" "(sum)" "(k)" "(busy)" "(k)" "\"Key\"" "(+ 40 2)")
 > (clara:wait-event *seen* 60000)                                         ; the arrow up, three times: past the two lines
 ^M sendkey up
 ^M sendkey up
@@ -937,6 +945,20 @@ error: this surface is of a machine that was switched off: a world is saved with
                  (clara.type:one-width-p nil))                                          ; console's letters are
       (clara.windows:close-window (clara.jaid::browser-window browser))))
 (NIL T T)
+> (let* ((font (clara.type:font "Sans" 21 :bold t :italic t))          ; a letter of a leaning font reaches into the cell
+         (w (clara.draw:cell-width font)) (h (clara.draw:cell-height font)) ; beside it, so a run of cells has more ink than
+         (white (clara.draw:color 255 255 255)) (s (clara.draw:allocate-surface (* 2 w) h))) ; the same cells each on its own,
+    (flet ((ink () (let ((n 0)) (dotimes (y h n) (dotimes (x (* 2 w)) (when (plusp (clara.draw:pixel s x y)) (setq n (+ n 1)))))))) ; cut at its edge (#178)
+      (clara.draw:fill-rectangle s 0 0 (* 2 w) h 0)
+      (clara.draw:draw-cells s 0 0 "WW" white 0 font)                  ; two W of an italic, drawn as one run of two cells,
+      (let ((run (ink)))
+        (clara.draw:fill-rectangle s 0 0 (* 2 w) h 0)
+        (clara.draw:draw-cells s 0 0 "W" white 0 font)                 ; and drawn a cell at a time, each cut at its own edge
+        (clara.draw:draw-cells s w 0 "W" white 0 font)
+        (let ((each (ink)))
+          (clara.draw:free-surface s)
+          (list (clara.type:leans-p font) (clara.type:leans-p nil) (> run each))))))
+(T NIL T)
 > (list (cursor-at 0 0)
         (until (= (clara.draw:pixel (clara.windows:window-surface (cadr (clara.windows:windows))) 0 0)
                   (clara.draw:color 232 227 244))))

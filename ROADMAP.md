@@ -13,7 +13,7 @@ The full text of each entry is in [docs/roadmap/](docs/roadmap/).
 | File | What it has |
 |---|---|
 | [milestones.md](docs/roadmap/milestones.md) | The milestones M0 to M21. |
-| [2026-11.md](docs/roadmap/2026-11.md) and [2026-12.md](docs/roadmap/2026-12.md) | The work after the milestones. Each month has one file. |
+| [2026-11.md](docs/roadmap/2026-11.md), [2026-12.md](docs/roadmap/2026-12.md) and [2027-01.md](docs/roadmap/2027-01.md) | The work after the milestones. Each month has one file. |
 | [loose-ends.md](docs/roadmap/loose-ends.md) | The open items of the milestones that are not issues. |
 | [ideas.md](docs/roadmap/ideas.md) | Ideas for the tools and the infrastructure. |
 
@@ -671,3 +671,34 @@ Infrastructure, done:
 - **The cleanup of a directory copy at a kernel** (2026-12-30, version 0.0.480).
 - **OUT shows the values that a frame returned** (2026-12-30, version 0.0.481).
 - **Ctrl-C at a long read or print offers CONTINUE** (2026-12-30, version 0.0.482).
+- **Emma keeps an emoji whole at the edge** (2027-01-01, version 0.0.483).
+- **A flag or a joined emoji draws as one picture** (2027-01-01, version 0.0.484).
+- **A REPL window highlights text with the keyboard** (2027-01-01, version 0.0.485).
+- **Alt and Shift move a window by a step** (2027-01-01, version 0.0.486).
+- **A highlight holds its place across a tab at another width** (2027-01-01, version 0.0.487).
+- **DRIBBLE records the debugger's lines** (2027-01-01, version 0.0.488).
+- **SUBTYPEP of a standalone VALUES type** (2027-01-01, version 0.0.489).
+- **A saved world sheds its glyphs** (2027-01-01, version 0.0.490).
+- **PRINT.SINGLE-FLOAT.4 is drawn again on an unlucky draw** (2027-01-01, issue #766; the system is as it was).
+- **Method parameter congruence** (2027-01-01, issue #298; the system is as it was).
+- **Classes that wait for a superclass** (2027-01-01, version 0.0.491).
+- **CHANGE-CLASS of a class itself** (2027-01-01, version 0.0.492).
+- **Readers of the metaobject protocol** (2027-01-01, version 0.0.493).
+- **Slots get a class of their own** (2027-01-01, version 0.0.494).
+- **Generic functions get a program's own class** (2027-01-01, version 0.0.495).
+- **CLOS dependents** (2027-01-01, version 0.0.496).
+- **HANDLER-CASE takes any type that TYPEP knows** (2027-01-01, version 0.0.497).
+- **FORMATTER parses the control string once** (2027-01-01, version 0.0.498).
+- **TRACE accepts more of the system's functions** (2027-01-01, version 0.0.499).
+- **A macro character's function learns the form around it** (2027-01-01, version 0.0.500).
+- **A comma inside a backquoted structure or array** (2027-01-01, version 0.0.501).
+- **Parentheses follow the readtable in a REPL window** (2027-01-01, version 0.0.502).
+- **ED opens the text that defined a function** (2027-01-01, version 0.0.503).
+- **FMAKUNBOUND takes out a class's accessor too** (2027-01-01, version 0.0.504).
+- **A full stack reaches HANDLER-BIND once** (2027-01-01, version 0.0.505).
+- **RANDOM begins the first state from the device** (2027-01-01, version 0.0.506).
+- **CHAR-UPCASE and CHAR-DOWNCASE reach beyond ASCII** (2027-01-01, version 0.0.507).
+- **ALPHA-CHAR-P and DIGIT-CHAR-P reach beyond ASCII** (2027-01-01, version 0.0.508).
+- **Colours for the parentheses at the first prompt** (2027-01-01, version 0.0.509).
+- **History for the lines typed at the first prompt** (2027-01-01, version 0.0.510).
+- **A leaning letter reaches into the cell beside it** (2027-01-01, version 0.0.511).

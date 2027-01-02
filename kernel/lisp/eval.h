@@ -13,9 +13,10 @@
 #include "machine.h"
 
 enum {
-    STACK_SLOTS = 65536, /* of the value stack */
-    STACK_SPARE = 64,    /* past its end, for the pushes that are not checked: a few between two checks */
-    BINDINGS = 8192,     /* special variables bound at one time */
+    STACK_SLOTS = 65536,   /* of the value stack */
+    STACK_RESERVE = 4096,  /* past its end, a reserve for a handler of a stack that is full (issue #434) */
+    STACK_SPARE = 64,      /* past that, for the pushes that are not checked: a few between two checks */
+    BINDINGS = 8192,       /* special variables bound at one time */
 };
 
 /* What g_unwind.to is when it is not a frame of the evaluator's or a tag of

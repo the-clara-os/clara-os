@@ -106,6 +106,7 @@
 (defvar *begun* nil)    ; the cursor's row was begun for the cursor to have a cell, and nothing is in it
 (defvar *emoji-p* nil)    ; a function of a character: is it an emoji, drawn in two cells? NIL until PROVIDE-EMOJI
 (defvar *draw-emoji* nil) ; a function of X and Y (pixels on the screen), the character, the ink and the paper
+(defvar *pen* nil)        ; the pixel that DRAW draws a glyph in, or NIL for *INK* (a parenthesis's colour, issue #150)
 
 ;;; The rows that are kept (issue #147)
 ;;;
@@ -242,11 +243,12 @@
 ;; cells, where the console has been told how to draw one. A character that
 ;; the font has no glyph for gets the box that comes after the last glyph.
 (defun draw (code)
+  (let ((ink (or *pen* *ink*)))   ; a parenthesis is drawn in its level's colour (issue #150)
   (if (emoji-code-p code)
       (funcall *draw-emoji*
                (+ (floor *left* 4) (* *column* clara.font:+width+))
                (+ (floor (- *top* *screen*) *pitch*) (* *row* clara.font:+height+))
-               (code-char code) *ink* *paper*)
+               (code-char code) ink *paper*)
       (clara.unsafe:expand-bits-32
        (+ *top* (* *row* clara.font:+height+ *pitch*) *left* (* *column* clara.font:+width+ 4))
        *pitch*
@@ -256,8 +258,8 @@
              clara.font:+first+))
        clara.font:+height+
        clara.font:+width+
-       *ink*
-       *paper*)))
+       ink
+       *paper*))))
 
 ;; Every row moves up by one, and the last one is blank. The row that leaves
 ;; the top is kept first, with the code of each of its cells, in the next
@@ -475,6 +477,9 @@
 (defvar *rubout* (concatenate 'string (string #\Backspace) " " (string #\Backspace)))
 (defvar *echoed* "")        ; the line as it was drawn last: the next echo and the serial port go on from it
 (defvar *echo-same* nil)    ; how many of the line's first characters did not change (READ-EDITED-LINE sets it)
+(defvar *scanned* nil)      ; the scan state at the end of the line as it was coloured last (issue #150)
+(defvar *scanned-at* -1)    ; the length of the line as it was scanned last; -1 for none
+(defvar *hinted* nil)       ; (row column code . ink) of the cell that has the hint block drawn, or NIL (issue #150)
 (defvar *clipboard* nil)    ; a function that gives what was copied last, or NIL until PROVIDE-CLIPBOARD
 
 (defvar *clipboard-set* nil); a function that makes text what was copied last, or NIL
@@ -509,11 +514,17 @@
 (defvar *key-home* nil) (defvar *key-end* nil)
 (defvar *key-page-up* nil) (defvar *key-page-down* nil)
 (defvar *key-control* 0) (defvar *key-alt* 0)
+;; The bit that Shift adds to a key that types no character (issue #157,
+;; CLARA.INPUT:+SHIFT+). This file loads before CLARA.INPUT, so it holds the
+;; value itself; PROVIDE-KEYS lets a test give another. It is stripped from a
+;; key so the line editor moves the cursor with Shift as without it, and a
+;; REPL window highlights with it (issue #760).
+(defvar *key-shift* #x800000)
 
-(defun provide-keys (&key left right up down home end page-up page-down control alt)
+(defun provide-keys (&key left right up down home end page-up page-down control alt (shift #x800000))
   (setq *key-left* left *key-right* right *key-up* up *key-down* down
         *key-home* home *key-end* end *key-page-up* page-up *key-page-down* page-down
-        *key-control* (or control 0) *key-alt* (or alt 0)))
+        *key-control* (or control 0) *key-alt* (or alt 0) *key-shift* (or shift #x800000)))
 
 ;; A line that goes on inside a form begins where the convention has it, as
 ;; a line does in a REPL window (issue #531). The indentation goes by what
@@ -532,6 +543,53 @@
 
 (defun provide-indent (form-open-p indent)
   (setq *form-open-p* form-open-p *indent* indent))
+
+;; The colours of the parentheses at the first prompt (issue #150). A REPL
+;; window shows each pair in the colour of its level and a block under the one
+;; that opens what the cursor stands behind (issue #47); the first prompt drew
+;; its line in the one ink, because a colour needs CLARA.SYNTAX:SCAN, which is
+;; a call of Lisp at each key, and the GC stress boot types a thousand
+;; characters here with a collection at every call (tools/stress.txt). So the
+;; scan runs only for a line that the keyboard types: the stress boots type all
+;; but one short form on the serial port, which is drawn in the one ink as
+;; before, and pay a scan for that one line alone. lisp/syntax.lisp loads after
+;; this file, so it is handed what a colour needs. SCAN is CLARA.SYNTAX:SCAN;
+;; START gives the scan state at the beginning of the line that is read, which
+;; is the form so far by the standard reader (the first prompt does not follow
+;; *READTABLE*, issue #612); LEVEL-COLOR is the pixel of a parenthesis's level
+;; and HINT-SHADE the pixel of the block under the one that the cursor is
+;; behind. Until the hook is there, a line is drawn in the one ink, as before.
+(defvar *scan* nil)
+(defvar *scan-start* nil)
+(defvar *level-color* nil)
+(defvar *hint-shade* nil)
+
+(defun provide-syntax (scan start level-color hint-shade)
+  (setq *scan* scan *scan-start* start *level-color* level-color *hint-shade* hint-shade))
+
+;; The lines that a REPL read come back at the first prompt too (issue #167).
+;; GET gives them, the newest first, or NIL when none are to come back here: a
+;; line that some program reads with READ-LINE is not a REPL line, and the
+;; arrows mean nothing for it. PUT remembers a line that the keyboard typed at
+;; the first prompt, with the one history of the windows (lisp/terminal.lisp),
+;; so a line typed here comes back in a window later, and one typed in a window
+;; comes back here. lisp/terminal.lisp loads after this file and hands both
+;; over. Until it has, no line comes back and none is remembered, as before.
+(defvar *history-get* nil)
+(defvar *history-put* nil)
+
+;; What the arrows up and down keep while a line is read: the lines they go
+;; through, taken at the first arrow so that a line read meanwhile does not move
+;; under them (*ASKED*, the newest first); the place in them of the line that
+;; the window shows, or -1 for the one that is being typed (*ASKED-AT*); and
+;; what the arrows left in a line they moved off, as it was left (*ASKED-LEFT*,
+;; (place . line)). READ-TEXT-LINE sets the three before each line.
+(defvar *asked* nil)
+(defvar *asked-at* -1)
+(defvar *asked-left* nil)
+
+(defun provide-history (get put)
+  (setq *history-get* get *history-put* put))
 
 
 ;; Ctrl-V (or Ctrl-Y) while a line is read: what was copied last is typed,
@@ -777,13 +835,20 @@
     ;; cursor. SAME of its first characters are the ones that the line began
     ;; with, which is what a stream needs to be told and no more.
     (labels ((becomes (other at same &optional force)
-               (cond ((and echo (or echo-every force (/= at (length other))))
+               (cond ((and echo (or echo-every force (/= at (length other))
+                                    ;; A line that the keyboard types at the first prompt is coloured as
+                                    ;; it grows, so a character added at its end takes the ECHO path too,
+                                    ;; not the one below (issue #150). A line from the serial port
+                                    ;; (*FORM-FROM-KEYBOARD* NIL) stays on that path, in the one ink, so
+                                    ;; the GC stress boot pays no scan for the forms it types there.
+                                    (and *screen* *form-from-keyboard* *scan*)))
                       ;; ECHO draws the line and the cursor. A window asks for it at every key, to
                       ;; colour as it types (ECHO-EVERY). The first prompt asks for it only when the
-                      ;; cursor is not at the end: a character typed at the end stays on the path below,
-                      ;; which costs what it did before a line had a cursor. That matters for the GC
-                      ;; stress boot, which types a thousand characters here with a collection at every
-                      ;; call (issues #318, #531). ECHO is told how many first characters did not change.
+                      ;; cursor is not at the end, or the keyboard typed it (issue #150): a serial
+                      ;; character typed at the end stays on the path below, which costs what it did
+                      ;; before a line had a cursor. That matters for the GC stress boot, which types a
+                      ;; thousand characters here with a collection at every call (issues #318, #531).
+                      ;; ECHO is told how many first characters did not change.
                       (setq line other
                             point at)
                       (let ((*echo-same* same))
@@ -836,7 +901,12 @@
       (when (and echo (stringp begin) (plusp (length begin)))
         (becomes begin (length begin) 0))
       (loop
-        (let ((code (funcall next)))
+        ;; A key that types no character carries CLARA.INPUT:+SHIFT+ while Shift is held
+        ;; (issue #157). It is stripped here, so the line editor moves the cursor with Shift as
+        ;; without it and never breaks on the bit; RECALL is given the key with its Shift, for a
+        ;; REPL window's keyboard highlight (issue #760). The first prompt shows no highlight.
+        (let* ((raw (funcall next))
+               (code (logandc2 raw *key-shift*)))
           (cond ((or (= code 13) (= code 10))
                  (write-string (string #\Newline) stream)
                  ;; A line that was too long said nothing while it filled, so as
@@ -869,7 +939,7 @@
                           ;; for the same reason (issue #253). Otherwise it is on it already.
                           (and echo (wide-emoji-p (char line point)))))
                 ((>= code char-code-limit)
-                 (asks code))
+                 (asks raw))
                 (t
                  ;; What TYPED-CHARACTER says, said here: this is done for every key.
                  (let ((character (cond ((= code 9) #\Space)
@@ -884,7 +954,7 @@
                            (setq told t))
                        ;; A control character is a key of a window's, which echoes for itself.
                        (when echo
-                         (asks code)))))))))))
+                         (asks raw)))))))))))
 
 ;;; The line editor on the screen
 ;;;
@@ -937,14 +1007,52 @@
     (funcall *clipboard-set* (subseq line from to)))
   (values (concatenate 'string (subseq line 0 from) (subseq line to)) from))
 
+;; Does LINE begin with PREFIX, the blanks at the start of either not
+;; counted? Every line does with a prefix of blanks alone. It is how the
+;; arrows pass the lines that do not begin with what was typed (issue #172),
+;; as a window does (lisp/terminal.lisp).
+(defun begins-with-p (prefix line)
+  (let ((prefix (string-left-trim " " prefix)) (line (string-left-trim " " line)))
+    (and (<= (length prefix) (length line)) (string= prefix line :end2 (length prefix)))))
+
+;; The place in ASKED, the lines the arrows go through, of the next that
+;; begins with PREFIX, from FROM on by STEP: NIL when there is none. A place
+;; before the first is the line that is being typed.
+(defun recall-next (asked from step prefix)
+  (let ((at (+ from step)))
+    (loop
+      (when (or (< at 0) (>= at (length asked)))
+        (return nil))
+      (when (begins-with-p prefix (nth at asked))
+        (return at))
+      (setq at (+ at step)))))
+
+;; The arrow up or down moved to PLACE in *ASKED*, from LINE: the line that
+;; the window shows now is left as it stands, and the one at PLACE comes, or
+;; the one that was being typed at -1. It is the line that stands in LINE's
+;; place, with the cursor at its end (one value).
+(defun recall-goes (line place)
+  (setq *asked-left* (acons *asked-at* line (remove *asked-at* *asked-left* :key #'car))
+        *asked-at* place)
+  (or (cdr (assoc place *asked-left*))
+      (and (>= place 0) (nth place *asked*))
+      ""))
+
 ;; RECALL for the keyboard of the first prompt: the key with this code
 ;; moves the cursor, in the line as it is with POINT of its characters
 ;; before the cursor. The arrows left and right, Home and End, Ctrl-A and
 ;; Ctrl-E move it. Ctrl or Alt with an arrow to the side moves it a word
 ;; (issues #318, #705). Ctrl-K cuts the rest of the line and Ctrl-W the word
-;; before the cursor (issue #320). The arrows up and down, a REPL's
-;; history, are not here yet (issue #167).
+;; before the cursor (issue #320). The arrows up and down, with Ctrl or
+;; without, go through the lines a REPL read, the newest first (issue #167):
+;; up the line before, down the line after, down to the one that was being
+;; typed, and the lines that do not begin with what was typed are passed
+;; (issue #172). Only a REPL line has them (*HISTORY-GET* gives NIL for any
+;; other). Shift is stripped from the key: the first prompt moves the cursor
+;; with Shift, as before #157, and shows no highlight (issue #760); only a
+;; REPL window's line highlights.
 (defun line-recall (code line point)
+  (let ((code (logandc2 code *key-shift*)))
   (cond ((eql code *key-left*)
          (let ((to (leftwards line point))) (when to (values line to))))
         ((eql code *key-right*)
@@ -960,7 +1068,19 @@
         ((= code 11)
          (when (< point (length line)) (cut-out line point (length line))))
         ((= code 23)
-         (let ((to (word-start line point))) (when to (cut-out line to point))))))
+         (let ((to (word-start line point))) (when to (cut-out line to point))))
+        ((and *history-get* *key-up*
+              (or (eql code *key-up*) (= code (+ *key-control* *key-up*))))
+         (when (null *asked*)
+           (setq *asked* (funcall *history-get*)))
+         (when *asked*
+           (let ((place (recall-next *asked* *asked-at* 1
+                                     (if (= *asked-at* -1) line (cdr (assoc -1 *asked-left*))))))
+             (when place
+               (recall-goes line place)))))
+        ((and *history-get* *key-down* (>= *asked-at* 0)
+              (or (eql code *key-down*) (= code (+ *key-control* *key-down*))))
+         (recall-goes line (or (recall-next *asked* *asked-at* -1 (cdr (assoc -1 *asked-left*))) -1))))))
 
 ;; The serial port, from the line as it was drawn to LINE, SAME of whose
 ;; characters are the same at the start: the characters past SAME are rubbed
@@ -978,11 +1098,67 @@
         (serial-send-character (char-code (char tail j))))
       (clara.unsafe:note-console tail))))
 
-;; The characters of LINE from FROM on are drawn where the next one goes.
-(defun draw-tail (line from)
+;; The characters of LINE from FROM on are drawn where the next one goes. A
+;; parenthesis of INKS, (index . pixel), is drawn in that colour (issue #150),
+;; and every other character in the one ink.
+(defun draw-tail (line from &optional inks)
   (do ((i from (1+ i)))
       ((>= i (length line)))
-    (show (char-code (char line i)))))
+    (let ((*pen* (cdr (assoc i inks))))
+      (show (char-code (char line i))))))
+
+;; The glyph of CODE drawn at the cell ROW and COLUMN, in INK on PAPER,
+;; wherever the cursor stands. It is how the block under a parenthesis is drawn
+;; and taken away (issue #150).
+(defun draw-at (row column code ink paper)
+  (let ((*row* row) (*column* column) (*pen* ink) (*paper* paper))
+    (draw code)))
+
+;; The block under the opening parenthesis is taken away, the cell drawn again
+;; from what it keeps and in the colour it had (issue #150). Nothing is done
+;; when a scroll or an edit has put something else in the cell.
+(defun remove-hint ()
+  (when (and *hinted* *grid*)
+    (let ((row (car *hinted*)) (column (cadr *hinted*)) (code (caddr *hinted*)) (ink (cdddr *hinted*)))
+      (when (and (< row *rows*) (< column *columns*)
+                 (eql (clara.unsafe:memory-32 (+ *grid* (* 4 (+ (* row *columns*) column)))) code))
+        (draw-at row column code ink *paper*)))
+    (setq *hinted* nil)))
+
+;; The colours of the parentheses of LINE, and which one the cursor stands
+;; behind, at the first prompt (issue #150): a list of (index . pixel) for each
+;; parenthesis from SAME on, the index of the opening parenthesis of the
+;; closing one right before the cursor (or NIL for none), and that opening
+;; one's colour, which is its pair's level. The colours from SAME on are
+;; gathered, since the cells before SAME did not change. The scan state at the
+;; end of the line is kept (*SCANNED*, *SCANNED-AT*): one character added at
+;; the end is coloured by going on from there, as a window does (issue #164),
+;; so a line that Ctrl-V types is not slow. The scan begins from the form so
+;; far (*SCAN-START*), by the standard reader, and POINT of the line's
+;; characters stand before the cursor.
+(defun line-colours (line same point)
+  (let* ((old *echoed*)
+         (on (and (= *scanned-at* (length old))
+                  (= same (length old))
+                  (= (length line) (1+ same))
+                  (= point (length line))))
+         (inks nil) (open nil) (open-ink nil))
+    (setq *scanned*
+          (funcall *scan* line
+                   (if on *scanned* (and *scan-start* (funcall *scan-start*)))
+                   :here
+                   (lambda (at level opening)
+                     (when (>= at same)
+                       (setq inks (cons (cons at (funcall *level-color* level)) inks)))
+                     ;; A closing parenthesis right before the cursor: its pair's opening one is
+                     ;; hinted, in the pair's colour (both are reported at the one level).
+                     (when (and (= at (1- point)) opening (eq (car opening) :here))
+                       (setq open (cdr opening)
+                             open-ink (funcall *level-color* level))))
+                   nil
+                   (if on same 0))
+          *scanned-at* (length line))
+    (values (nreverse inks) open open-ink)))
 
 ;; Step N cells back from the cursor at ROW and COLUMN, across a row that a
 ;; line went on in: where the cursor is to be. Two values.
@@ -1021,29 +1197,53 @@
 ;; A character typed at the end is one cell drawn and the bar moved on, as
 ;; it was before a line had a cursor; one that goes into the middle, or out
 ;; of it, redraws the rest. What is taken back is counted in cells, so an
-;; emoji goes by both of its cells (issue #253, LINE-CELLS).
-(defun screen-edit (old same line point)
+;; emoji goes by both of its cells (issue #253, LINE-CELLS). A parenthesis of
+;; INKS is drawn in its level's colour, and OPEN, when there is one, is the
+;; index of the one that the cursor is behind, OPEN-INK its colour: a block
+;; goes under its cell (issue #150). The hint cell is reckoned from the end of
+;; the line before the cursor, which may begin a new row for itself, moves
+;; where it is not.
+(defun screen-edit (old same line point inks open open-ink)
   (hide-cursor)
+  (remove-hint)
   (setq *begun* nil)
   (dotimes (i (line-cells old same (length old)))
     (show 8) (show 32) (show 8))
-  (draw-tail line same)
-  (place-cursor line point))
+  (draw-tail line same inks)
+  (let ((hint (and open (< open (length line)) *hint-shade* (zerop *view*)
+                   (multiple-value-bind (row column)
+                       (cell-back *row* *column* (line-cells line open (length line)))
+                     (and (>= row 0) (< row *rows*) (< column *columns*) (cons row column))))))
+    (place-cursor line point)
+    (when hint
+      (let ((shade (funcall *hint-shade*)))
+        (when shade
+          (let ((code (char-code (char line open)))
+                (ink (or open-ink *ink*)))
+            (draw-at (car hint) (cdr hint) code ink shade)
+            (setq *hinted* (list* (car hint) (cdr hint) code ink))))))))
 
 ;; ECHO for READ-EDITED-LINE: the line is LINE now, with POINT of its
 ;; characters before the cursor. The serial port is driven as it always
 ;; was, and the screen shows the line with the cursor where POINT is.
-;; ECHO is called only when the cursor is not at the end of the line (READ-EDITED-LINE with ECHO-EVERY
-;; NIL): a cursor move, an edit in the middle, or a line brought back. A character typed at the end
-;; stays on the plain path, so this does not reach the GC stress boot (issue #318). READ-EDITED-LINE
-;; says how many first characters did not change (*ECHO-SAME*), so the line is not gone through.
+;; ECHO is called when the cursor is not at the end of the line, and for every
+;; key of a line that the keyboard types at the first prompt, so its
+;; parentheses are coloured as it grows (issue #150). A serial character typed
+;; at the end stays on the plain path, so this does not reach the GC stress
+;; boot (issue #318). A line that the keyboard types is scanned for its
+;; colours; one from the serial port is drawn in the one ink. READ-EDITED-LINE
+;; says how many first characters did not change (*ECHO-SAME*), so the line is
+;; not gone through.
 (defun console-echo (line point)
   (clara:with-lock-held (*lock*)
     (let* ((old *echoed*)
            (same (max 0 (min (or *echo-same* (alike old line)) (length line) (length old)))))
       (serial-edit old same line)
       (when *screen*
-        (screen-edit old same line point))
+        (if (and *form-from-keyboard* *scan*)
+            (multiple-value-bind (inks open open-ink) (line-colours line same point)
+              (screen-edit old same line point inks open open-ink))
+            (screen-edit old same line point nil nil nil)))
       (setq *echoed* line))))
 
 ;; The blanks that a line about to be read begins with, or NIL: as many as
@@ -1075,26 +1275,41 @@
 ;; to KEY-TYPED). The cursor shows for as long.
 ;;
 ;; Where there is a screen, the line echoes for itself: the cursor moves at
-;; the arrows (issue #318), and a line that goes on inside a form begins with
-;; the blanks of its indentation when the keyboard began it (issue #531).
-;; Where there is no screen, the serial port is driven as it always was, and
-;; nothing begins a line but the serial port (READ-EDITED-LINE with no ECHO).
+;; the arrows (issue #318), the parentheses are coloured as a REPL window's are
+;; for a line that the keyboard types (issue #150), and a line that goes on
+;; inside a form begins with the blanks of its indentation when the keyboard
+;; began it (issue #531). Where there is no screen, the serial port is driven
+;; as it always was, and nothing begins a line but the serial port
+;; (READ-EDITED-LINE with no ECHO). A line that the keyboard typed is
+;; remembered with the lines of the windows, so it comes back at an arrow here
+;; and in a window later (issue #167); a line that the serial port sent, or
+;; that some program read, is not.
 (defun read-text-line ()
   (let ((computing (clara.unsafe:serial-break nil))
         (begin (first-prompt-blanks)))
     (setq *reading* t
-          *echoed* "")
+          *echoed* ""
+          *scanned* nil
+          *scanned-at* -1
+          *asked* nil
+          *asked-at* -1
+          *asked-left* nil)
     (clara:with-lock-held (*lock*)
       (show-cursor))
     (unwind-protect
-         (if *screen*
-             ;; ECHO-EVERY is NIL: a character typed at the end of the line stays on the plain path,
-             ;; and the cursor moves only when it is not at the end (issues #318, #531).
-             (read-edited-line #'next-typed *stream* #'console-echo #'line-recall begin nil)
-             (read-edited-line #'next-typed *stream*))
+         (let ((line (if *screen*
+                         ;; ECHO-EVERY is NIL: a serial character typed at the end of the line stays on
+                         ;; the plain path; the cursor moves, and a keyboard line is coloured, through
+                         ;; ECHO (issues #318, #531, #150).
+                         (read-edited-line #'next-typed *stream* #'console-echo #'line-recall begin nil)
+                         (read-edited-line #'next-typed *stream*))))
+           (when (and line *form-from-keyboard* *history-put*)
+             (funcall *history-put* line))
+           line)
       (setq *reading* nil)
       (clara:with-lock-held (*lock*)
-        (hide-cursor))
+        (hide-cursor)
+        (remove-hint))
       (clara.unsafe:serial-break computing))))
 
 ;;; The stream that is both
@@ -1129,7 +1344,15 @@
         *kept-count* 0
         *view* 0
         *form-from-keyboard* nil
-        *pasted-pending* 0)
+        *pasted-pending* 0
+        ;; The colours and the lines that came back were another machine's
+        ;; (issues #150, #167).
+        *scanned* nil
+        *scanned-at* -1
+        *hinted* nil
+        *asked* nil
+        *asked-at* -1
+        *asked-left* nil)
   (multiple-value-bind (kind base) (clara.unsafe:serial-device)
     (use-serial kind base))
   (setq *typed* (clara.unsafe:interrupt-event :serial))

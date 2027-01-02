@@ -30,6 +30,9 @@ section "The world and the system" of `DESIGN.md` has the decisions.
   volume of the kind 32 keeps that count of its free clusters.
   The checker of macOS ends well when that count is all that it would change, and says `Fix?`.
   `tools/boottest.sh` takes that question for a finding.
+- **Read a COMMON-LISP internal with `cl::` inside the CLARA section of `lisp/boot.lisp`.** `save-image`
+  is in that section, so a bare `%before-save` there reads `CLARA::%before-save`, not the
+  `COMMON-LISP::%before-save` that the DEFVAR made. A runtime "has no value" error is the sign.
 
 ## The system's name and directory: `$(SYSTEM)`, `build/system.name`
 

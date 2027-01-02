@@ -1382,6 +1382,57 @@ error: #<FUNCTION CAR> is not a generic function
 error: 5 is not a method
 > (clara.mop:slot-definition-name (find-class 'chest))
 error: #<STANDARD-CLASS CHEST> is not a slot of a class
+> (progn (defclass dep-568 () ()) (clara.mop:add-dependent (find-class 'dep-568) 'a)
+         (clara.mop:add-dependent (find-class 'dep-568) 'b) (clara.mop:add-dependent (find-class 'dep-568) 'a)
+         (let (seen) (clara.mop:map-dependents (find-class 'dep-568) (lambda (d) (push d seen)))
+           (list (and (member 'a seen) t) (and (member 'b seen) t) (length seen))))
+(T T 2)
+> (progn (clara.mop:remove-dependent (find-class 'dep-568) 'a)
+         (let (seen) (clara.mop:map-dependents (find-class 'dep-568) (lambda (d) (push d seen))) seen))
+(B)
+> (progn (defgeneric gfdep-568 (x)) (clara.mop:add-dependent #'gfdep-568 'g)
+         (let (seen) (clara.mop:map-dependents #'gfdep-568 (lambda (d) (push d seen))) seen))
+(G)
+> (progn (defvar *dep-log-568* nil) (defclass dc-568 () ()) (defclass wd-568 () ())
+         (defmethod clara.mop:update-dependent ((c class) (d wd-568) &rest a) (declare (ignore a)) (push :redef *dep-log-568*))
+         (clara.mop:add-dependent (find-class 'dc-568) (make-instance 'wd-568)) (defclass dc-568 () ((x)))
+         (and *dep-log-568* t))
+T
+> (progn (defvar *gl-568* nil) (defgeneric gm-568 (x)) (defclass gw-568 () ())
+         (defmethod clara.mop:update-dependent ((g generic-function) (d gw-568) &rest a) (push (car a) *gl-568*))
+         (clara.mop:add-dependent #'gm-568 (make-instance 'gw-568)) (defmethod gm-568 ((x integer)) x)
+         (and (member 'add-method *gl-568*) t))
+T
+> (clara.mop:add-dependent 5 'x)
+error: 5 is no class and no generic function, and keeps no dependents
+> (progn (defstruct pt300 x y) (defstruct (sub300 (:include pt300)) z) (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'sub300))))
+(X Y Z)
+> (mapcar #'clara.mop:slot-definition-name (clara.mop:class-direct-slots (find-class 'sub300)))
+(Z)
+> (progn (define-condition leak300 (error) ((drops :initarg :drops) (rate :initarg :rate))) (define-condition drip300 (leak300) ((extra :initarg :extra))) (let ((names (mapcar #'clara.mop:slot-definition-name (clara.mop:class-slots (find-class 'drip300))))) (list (and (member 'drops names) t) (and (member 'rate names) t) (and (member 'extra names) t))))
+(T T T)
+> (mapcar #'clara.mop:slot-definition-name (clara.mop:class-direct-slots (find-class 'drip300)))
+(EXTRA)
+> (progn (defclass animal300 () ((legs :initarg :legs))) (defclass dog300 (animal300) ()) (defclass cat300 (animal300) ()) (sort (mapcar #'class-name (clara.mop:class-direct-subclasses (find-class 'animal300))) #'string<))
+(CAT300 DOG300)
+> (clara.mop:class-direct-subclasses (find-class 'dog300))
+NIL
+> (progn (defgeneric speak300 (a)) (defmethod speak300 ((a dog300)) 'woof) (defmethod speak300 ((a animal300)) 'generic) (list (length (clara.mop:specializer-direct-methods (find-class 'animal300))) (length (clara.mop:specializer-direct-methods (find-class 'dog300))) (length (clara.mop:specializer-direct-generic-functions (find-class 'dog300)))))
+(1 1 1)
+> (functionp (clara.mop:method-function (first (clara.mop:generic-function-methods #'speak300))))
+T
+> (class-name (clara.mop:generic-function-method-class #'speak300))
+STANDARD-METHOD
+> (clara.mop:generic-function-declarations #'speak300)
+NIL
+> (progn (defclass loc300 () ((a :initarg :a) (b :initarg :b))) (make-instance 'loc300) (mapcar #'clara.mop:slot-definition-location (clara.mop:class-slots (find-class 'loc300))))
+(0 1)
+> (list (class-name (defclass warp-a (warp-b) ())) (class-name (find-class 'warp-b)) (class-name (find-class 'warp-b nil)) (progn (defmethod warp-m ((x warp-b)) x) 'method) (subtypep 'warp-a 'warp-b) (nth-value 1 (subtypep 'warp-a 'warp-b)) (subtypep 'warp-a 'standard-object) (nth-value 1 (subtypep 'warp-a 'standard-object)))
+(WARP-A WARP-B WARP-B METHOD T T NIL NIL)
+> (progn (defclass warp-meta (standard-class) ()) (defmethod clara.mop:validate-superclass ((a warp-meta) (b standard-class)) t) (list (class-name (defclass warp-c (warp-d) () (:metaclass warp-meta))) (clara.mop:class-finalized-p (find-class 'warp-c))))
+(WARP-C NIL)
+> (list (subtypep 'warp-a 'standard-object) (progn (defclass warp-b () ((wings))) (subtypep 'warp-a 'standard-object)))
+(NIL T)
 > (define-condition leak (error) ((drops :initarg :drops :reader drops)))
 LEAK
 > (list (class-name (class-of (make-condition 'leak :drops 1))) (typep (make-condition 'leak :drops 1) 'error))
@@ -1707,6 +1758,58 @@ error: NOTEBOOK, a class of STANDARD-CLASS, cannot be defined as a kind of SATCH
 > (flet ((seen (pair) (if (member pair *put-together* :test #'equal) t nil))) (list (seen '(depth 2)) (seen
   '(depth 1)) (seen '(scratch 1)) (seen '(holes 1)) (seen '(holes 2))))
 (T T T T NIL)
+> (defclass guarded (standard-class) ())
+#<STANDARD-CLASS GUARDED>
+> (defmethod clara.mop:validate-superclass ((c guarded) (s standard-class)) t)
+#<STANDARD-METHOD CLARA.MOP:VALIDATE-SUPERCLASS (GUARDED STANDARD-CLASS) {...}>
+> (defclass guarded-slot (clara.mop:standard-direct-slot-definition) ((clamp :initarg :clamp :initform nil)))
+#<STANDARD-CLASS GUARDED-SLOT>
+> (defmethod clara.mop:direct-slot-definition-class ((c guarded) &rest args) (declare (ignore args))
+  (find-class 'guarded-slot))
+#<STANDARD-METHOD CLARA.MOP:DIRECT-SLOT-DEFINITION-CLASS (GUARDED) {...}>
+> (defclass hasp () ((bolt :clamp t)) (:metaclass guarded))
+#<GUARDED HASP>
+> (slot-value (first (clara.mop:class-direct-slots (find-class 'hasp))) 'clamp)
+T
+> (defclass pin565 () ((across565 :initarg :across565) (down565 :initarg :down565)))
+#<STANDARD-CLASS PIN565>
+> (let* ((cls (find-class 'pin565)) (p (make-instance 'pin565 :across565 3 :down565 4))
+         (s (find 'across565 (clara.mop:class-slots cls) :key #'clara.mop:slot-definition-name)))
+    (list (clara.mop:standard-instance-access p (clara.mop:slot-definition-location s))
+          (progn (setf (clara.mop:standard-instance-access p (clara.mop:slot-definition-location s)) 9)
+                 (slot-value p 'across565))))
+(3 9)
+> (let ((a (clara.mop:intern-eql-specializer 7)) (b (clara.mop:intern-eql-specializer 7)))
+    (list (eq a b) (clara.mop:eql-specializer-object a)))
+(T 7)
+> (defgeneric span566 (x))
+#<STANDARD-GENERIC-FUNCTION SPAN566 (0)>
+> (defmethod span566 ((x integer)) x)
+#<STANDARD-METHOD SPAN566 (INTEGER) {...}>
+> (defmethod span566 ((x number)) 0)
+#<STANDARD-METHOD SPAN566 (NUMBER) {...}>
+> (multiple-value-bind (m s) (clara.mop:compute-applicable-methods-using-classes #'span566 (list (find-class
+  'integer))) (list (length m) s))
+(2 T)
+> (multiple-value-bind (m s) (clara.mop:compute-applicable-methods-using-classes #'span566 (list (find-class
+  'cons))) (list (length m) s))
+(0 T)
+> (defclass counting-gf (standard-generic-function) ((hits :initform 0 :accessor hits566)) (:metaclass
+  clara.mop:funcallable-standard-class))
+#<CLARA.MOP:FUNCALLABLE-STANDARD-CLASS COUNTING-GF>
+> (defgeneric pinged (shape) (:generic-function-class counting-gf))
+#<STANDARD-GENERIC-FUNCTION PINGED (0)>
+> (defmethod clara.mop:compute-discriminating-function ((gf counting-gf)) (let ((next (call-next-method)))
+    (lambda (&rest args) (incf (hits566 gf)) (apply next args))))
+#<STANDARD-METHOD CLARA.MOP:COMPUTE-DISCRIMINATING-FUNCTION (COUNTING-GF) {...}>
+> (defmethod pinged ((s number)) (* s s))
+#<STANDARD-METHOD PINGED (NUMBER) {...}>
+> (pinged 3)
+9
+> (hits566 #'pinged)
+1
+> (class-of #'pinged)
+#<CLARA.MOP:FUNCALLABLE-STANDARD-CLASS COUNTING-GF>
 > (defclass backwards (standard-class) ())
 #<STANDARD-CLASS BACKWARDS>
 > (defmethod clara.mop:validate-superclass ((class backwards) (above standard-class)) t)
@@ -2046,7 +2149,7 @@ BY-THE-FIRST
 > (ensure-generic-function 'sorted-out :generic-function-class (find-class 'standard-generic-function))
 #<STANDARD-GENERIC-FUNCTION SORTED-OUT (0)>
 > (ensure-generic-function 'sorted-out :generic-function-class 'standard-class)
-error: ENSURE-GENERIC-FUNCTION of SORTED-OUT with the :GENERIC-FUNCTION-CLASS STANDARD-CLASS: every one is a STANDARD-GENERIC-FUNCTION here
+error: STANDARD-CLASS cannot be the :GENERIC-FUNCTION-CLASS of SORTED-OUT: a generic function is a STANDARD-GENERIC-FUNCTION, or a kind of it with the metaclass CLARA.MOP:FUNCALLABLE-STANDARD-CLASS
 > (ensure-generic-function 'avowed :declare '(optimize (speed 3)) :lambda-list '(a))
 #<STANDARD-GENERIC-FUNCTION AVOWED (0)>
 > (ensure-generic-function 12)

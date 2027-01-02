@@ -455,11 +455,17 @@
 
 ;; The directives of FORMAT are handed over the same way (lisp/format.lisp,
 ;; PROVIDE-FORMAT). FORMAT is SBCL's own here, which is what the tests hold
-;; that file against, so the function is kept for them to call.
+;; that file against, so the functions are kept for them to call. PARSER
+;; and RUNNER are how FORMATTER keeps a control string it took apart one
+;; time (issue #467), and the tests call them as the kernel's FORMATTER has.
 (defvar *format* nil)
+(defvar *format-parser* nil)
+(defvar *format-runner* nil)
 
-(defun provide-format (&optional function)
+(defun provide-format (&optional function parser runner)
   (setq *format* function)
+  (setq *format-parser* parser)
+  (setq *format-runner* runner)
   nil)
 
 ;; The sound driver hands over the beep for attention the same way

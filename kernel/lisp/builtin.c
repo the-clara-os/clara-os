@@ -11,6 +11,7 @@
  * written in Lisp for that reason. The functions that wait are in
  * thread.c, and hold nothing but their arguments while they do. */
 #include "lisp.h"
+#include "characters.h"
 
 #define PRIMITIVE(name) static lisp name(unsigned argc __attribute__((unused)), lisp *argv)
 #define NIL LISP_NIL
@@ -2418,22 +2419,110 @@ PRIMITIVE(p_string)
  * one ends.
  *
  * The six with a word for a name take a capital and its small letter for
- * one character, of the letters of ASCII: that is all the folding this
- * Lisp does. They go by the small letter, as SBCL does, which shows in
- * the six characters that ASCII has between its two alphabets.
+ * one character. They go by the small letter, as SBCL does, which shows in
+ * the six characters that ASCII has between its two alphabets. The folding
+ * is of all the letters that have a case, not of ASCII alone (issue #205).
  *
  * The keywords are read here and not by the evaluator, so a call with two
  * strings and nothing else costs what it did when that was all there
  * was. The first of a keyword that comes twice is the one that counts,
  * and :ALLOW-OTHER-KEYS does what it does for a function in Lisp. */
+/* The distance from a character beyond ASCII to its other case, by the
+ * tables of tools/characters.py: a run says a first code, a last code and
+ * one distance, and the list holds a code and its distance for each that no
+ * run covers. Both are sorted, so a look is two binary searches. A
+ * character has another case when its simple mapping goes there and back,
+ * which is SBCL's rule for BOTH-CASE-P (issue #205). The few titlecase
+ * characters go through neither, so they keep their case here. */
+static int32_t case_delta(uint32_t c, const struct lisp_case_run *runs, unsigned nruns,
+                          const struct lisp_case_one *list, unsigned nlist)
+{
+    unsigned lo = 0, hi = nruns;
+
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+
+        if (c < runs[mid].start)
+            hi = mid;
+        else if (c > runs[mid].end)
+            lo = mid + 1;
+        else
+            return runs[mid].delta;
+    }
+    for (lo = 0, hi = nlist; lo < hi;) {
+        unsigned mid = (lo + hi) / 2;
+
+        if (c < list[mid].code)
+            hi = mid;
+        else if (c > list[mid].code)
+            lo = mid + 1;
+        else
+            return list[mid].delta;
+    }
+    return 0;
+}
+
 static uint32_t upper(uint32_t c)
 {
-    return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
+    if (c < 0x80)
+        return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
+    return (uint32_t)((int32_t)c + case_delta(c, lisp_upcase_runs, LISP_UPCASE_RUNS, lisp_upcase_list, LISP_UPCASE_LIST));
 }
 
 static uint32_t lower(uint32_t c)
 {
-    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+    if (c < 0x80)
+        return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+    return (uint32_t)((int32_t)c + case_delta(c, lisp_downcase_runs, LISP_DOWNCASE_RUNS, lisp_downcase_list, LISP_DOWNCASE_LIST));
+}
+
+/* Whether a character is a letter, of the general categories Lu, Ll, Lt, Lm
+ * and Lo, as SBCL's ALPHA-CHAR-P is (issue #382). A letter beyond ASCII need
+ * have no case: a Han character and the German ss are letters and neither
+ * an upper-case nor a lower-case one. The letters beyond ASCII are the
+ * ranges of tools/characters.py. */
+static int is_letter(uint32_t c)
+{
+    unsigned lo = 0, hi = LISP_LETTER_RANGES;
+
+    if (c < 0x80)
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+
+        if (c < lisp_letter_ranges[mid].start)
+            hi = mid;
+        else if (c > lisp_letter_ranges[mid].end)
+            lo = mid + 1;
+        else
+            return 1;
+    }
+    return 0;
+}
+
+/* What a character is worth as a decimal digit, from 0 to 9, or -1 when it
+ * is none. The digits of other scripts are the category Nd, which comes ten
+ * codes in a row for each script; a block of tools/characters.py says the
+ * code of the zero, so a value is the code less the zero's (issue #382). */
+static int digit_value(uint32_t c)
+{
+    unsigned lo = 0, hi = LISP_DIGIT_BLOCKS;
+
+    if (c >= '0' && c <= '9')
+        return (int)(c - '0');
+    if (c < 0x80)
+        return -1;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+
+        if (c < lisp_digit_blocks[mid])
+            hi = mid;
+        else if (c >= lisp_digit_blocks[mid] + 10)
+            lo = mid + 1;
+        else
+            return (int)(c - lisp_digit_blocks[mid]);
+    }
+    return -1;
 }
 
 enum { LESS = 1, SAME = 2, MORE = 4, FOLD = 8, TRUTH = 16 }; /* the outcomes that are a yes, and how to look and to answer */
@@ -2582,9 +2671,9 @@ PRIMITIVE(p_join)
     return string;
 }
 
-/* Letters in capitals, or in small letters: the letters of ASCII, like
- * everything here that looks at the case of one. A character alone, and a
- * new string of what a string, a symbol or a character stands for. */
+/* Letters in capitals, or in small letters: every letter that has a case,
+ * by the tables of tools/characters.py (issue #205). A character alone, and
+ * a new string of what a string, a symbol or a character stands for. */
 static lisp recased(lisp x, uint32_t (*recase)(uint32_t))
 {
     lisp from = string_of(x), string;
@@ -2782,8 +2871,9 @@ PRIMITIVE(p_name_char)
 
 /* What kind of character a character is. A capital is a character that
  * lower changes and a small letter one that upper changes, so these know
- * the letters that those two know and no others: the letters of ASCII,
- * until the two learn more (issue #205). A digit is one of ASCII's ten.
+ * the letters that those two know (issue #205). A letter is wider than the
+ * two: a letter beyond ASCII need have no case (issue #382, is_letter). A
+ * digit is one of ASCII's ten or one of another script's (digit_value).
  * What is written with ink or is a blank is every code from 32 to 126 and
  * from 160 on, which is SBCL's rule, and the standard characters are the
  * 95 of those that ASCII has and the end of a line. */
@@ -2797,11 +2887,6 @@ static int small(uint32_t c)
     return upper(c) != c;
 }
 
-static int digit(uint32_t c)
-{
-    return c >= '0' && c <= '9';
-}
-
 #define CHARACTER_PREDICATE(name, test) \
     PRIMITIVE(name) \
     { \
@@ -2810,8 +2895,8 @@ static int digit(uint32_t c)
             return lisp_wants("a character", "CHARACTER", argv[0]); \
         return boolean(test); \
     }
-CHARACTER_PREDICATE(p_alpha_char_p, capital(c) || small(c))
-CHARACTER_PREDICATE(p_alphanumericp, capital(c) || small(c) || digit(c))
+CHARACTER_PREDICATE(p_alpha_char_p, is_letter(c))
+CHARACTER_PREDICATE(p_alphanumericp, is_letter(c) || digit_value(c) >= 0)
 CHARACTER_PREDICATE(p_upper_case_p, capital(c))
 CHARACTER_PREDICATE(p_lower_case_p, small(c))
 CHARACTER_PREDICATE(p_both_case_p, capital(c) || small(c))
@@ -2832,20 +2917,22 @@ static int radix_of(unsigned argc, lisp *argv)
 
 /* (digit-char-p character radix) is what a character is worth as a digit
  * of a number that is written in that radix, or NIL when it is none there:
- * 0 to 9 for the ten digits, and from 10 on for the letters, in either
- * case, as the reader takes them after #x. */
+ * 0 to 9 for the ten digits of a script, and from 10 on for the letters, in
+ * either case, as the reader takes them after #x. The decimal digits of
+ * other scripts count for a radix of up to 10 (issue #382); the letters that
+ * stand for 10 and up are ASCII's, as no other script writes numbers so. */
 PRIMITIVE(p_digit_char_p)
 {
     uint32_t c = lisp_character_code(argv[0]);
-    int radix, weight;
+    int radix, weight, value;
 
     if (!lisp_is_character(argv[0]))
         return lisp_wants("a character", "CHARACTER", argv[0]);
     radix = radix_of(argc, argv);
     if (!radix)
         return NIL;
-    if (digit(c))
-        weight = (int)(c - '0');
+    if ((value = digit_value(c)) >= 0)
+        weight = value;
     else if (c >= 'A' && c <= 'Z')
         weight = (int)(c - 'A') + 10;
     else if (c >= 'a' && c <= 'z')
@@ -4272,6 +4359,35 @@ static int is_structure(lisp x, lisp name)
 PRIMITIVE(p_structure_p) /* object name */
 {
     return boolean(is_structure(argv[0], argv[1]));
+}
+
+/* %STRUCTURE-FROM-PLIST: the structure that a type's constructor makes of a
+ * plist of slots and values. The reader makes (%STRUCTURE-FROM-PLIST 'name
+ * (:slot value ...)) for a #S with a comma in it inside a backquote (read.c);
+ * the backquote fills the plist in when the form runs, and the printer writes
+ * the form back as the #S (print.c, issue #615). The constructor is the one
+ * that DEFSTRUCT left under %CONSTRUCTOR on the name, looked up now so that a
+ * redefinition of the type is seen. (%MAKE-STRUCTURE above builds a structure
+ * of positional slots; this one takes a plist and the keyword constructor.) */
+PRIMITIVE(p_structure_from_plist) /* name plist */
+{
+    lisp *base = lisp_stack(), constructor = NIL, indicator = lisp_symbol_in(lisp_roots.common_lisp, "%CONSTRUCTOR", 0), list, value;
+
+    if (lisp_is_symbol(argv[0]) && argv[0] != NIL)
+        for (lisp p = lisp_as_symbol(argv[0])->plist; lisp_is_cons(p) && lisp_is_cons(lisp_as_cons(p)->cdr);
+             p = lisp_as_cons(lisp_as_cons(p)->cdr)->cdr)
+            if (lisp_as_cons(p)->car == indicator)
+                constructor = lisp_as_cons(lisp_as_cons(p)->cdr)->car;
+    if (!lisp_is_symbol(constructor) || constructor == NIL || lisp_as_symbol(constructor)->function == LISP_UNBOUND)
+        return lisp_fail("~S is not the name of a structure that a #S inside a backquote can make", argv[0]);
+    for (list = argv[1]; lisp_is_cons(list); list = lisp_as_cons(list)->cdr)
+        if (!lisp_push(lisp_as_cons(list)->car)) {
+            lisp_stack_drop(base);
+            return NIL;
+        }
+    value = lisp_apply(constructor, (unsigned)(lisp_stack() - base), base);
+    lisp_stack_drop(base);
+    return value;
 }
 
 PRIMITIVE(p_structure_ref) /* object name index */
@@ -5830,6 +5946,13 @@ PRIMITIVE(p_substring)
  * values are NIL and that argument. A seventh is the stream that READ has
  * the text from, for the condition to keep.
  *
+ * An eighth and a ninth are for a read that READ does for the function of
+ * a macro character (%READ, %READER-MACRO): the labels of the form around
+ * the character, which this read begins with, and how many backquotes were
+ * open there. The read then gives one value more, the labels it has at the
+ * end, so that the next read of the same stream, and the reader that the
+ * function reads for, go on with the labels it named (issue #611).
+ *
  * While *READ-SUPPRESS* is true, READ-FROM-STRING passes over the form
  * and makes nothing of it (r->passing, read.c): the first value is NIL
  * then, and the second is where the form ends. The other two do not ask:
@@ -5923,6 +6046,8 @@ PRIMITIVE(p_read_from_string)
         r.given = how;
     else if (how == NIL && suppress != LISP_UNBOUND && suppress != NIL)
         r.passing = 1;
+    r.seed_labels = argc > 7 ? argv[7] : NIL; /* the labels and backquotes of the form around a macro character, */
+    r.seed_backquotes = argc > 8 && lisp_is_fixnum(argv[8]) ? (unsigned)lisp_fixnum_value(argv[8]) : 0; /* when %READ reads for one (#611) */
     status = lisp_read(&r, &form);
     if (lisp_is_cons(how) && status != LISP_READ_SHORT)
         lisp_as_cons(how)->car = NIL; /* the form is whole, or never will be: nobody comes back for it */
@@ -5942,6 +6067,8 @@ PRIMITIVE(p_read_from_string)
         lisp_values.value[0] = form;
         lisp_values.value[1] = lisp_fixnum((int64_t)position);
         lisp_values.value[2] = r.passed ? T : NIL;
+        if (argc > 7) /* the labels the read has now, for %READ to carry from one read of a macro's stream to the next (#611) */
+            lisp_values.value[lisp_values.count++] = r.labels;
         break;
     case LISP_READ_END:
         lisp_values.count = 2;
@@ -6505,6 +6632,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%EXPORT", p_export, 1, 2 },
     { "%MAKE-STRUCTURE", p_make_structure, 1, LISP_MANY },
     { "%STRUCTURE-P", p_structure_p, 2, 2 },
+    { "%STRUCTURE-FROM-PLIST", p_structure_from_plist, 2, 2 },
     { "%STRUCTURE-REF", p_structure_ref, 3, 3 },
     { "%STRUCTURE-SET", p_structure_set, 4, 4 },
     { "COPY-STRUCTURE", p_copy_structure, 1, 1 },
@@ -6551,7 +6679,7 @@ const struct lisp_primitive lisp_primitives[] = {
     { "%FORMAT", p_format, 1, LISP_MANY },
     { "%CONSOLE-WRITE", p_console_write, 1, 1 },
     { "%SUBSTRING", p_substring, 3, 3 },
-    { "%READ-FROM-STRING", p_read_from_string, 2, 7 },
+    { "%READ-FROM-STRING", p_read_from_string, 2, 9 },
     { "ERROR", p_error, 1, LISP_MANY },
     { "SIGNAL", p_signal, 1, LISP_MANY },
     { "%HANDLER-DEPTH", p_handler_depth, 0, 0 },

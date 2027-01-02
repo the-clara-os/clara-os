@@ -1364,6 +1364,24 @@
       (when (or (/= width (window-width window)) (/= height (window-height window)))
         (wish window (window-x window) (window-y window) width height nil)))))
 
+;; WINDOW moves by +SIZE-STEP+ pixels towards the arrow of CODE: to the
+;; left, the right, up or down (issue #762). PLACE keeps it on the screen,
+;; as far as it keeps a window that the pointer drags by its title: a part
+;; of the window stays in reach. A move changes no size, so the program is
+;; not told, as it is not told when the pointer moves the window. The lock
+;; is held, and a window that is not on the screen does not move.
+(defun move-step (window code)
+  (when (and window (window-open window))
+    (let ((x (window-x window)) (y (window-y window)))
+      (cond ((= code clara.input:+left+) (setq x (- x +size-step+)))
+            ((= code clara.input:+right+) (setq x (+ x +size-step+)))
+            ((= code clara.input:+up+) (setq y (- y +size-step+)))
+            ((= code clara.input:+down+) (setq y (+ y +size-step+))))
+      (window-damaged window)
+      (place window x y)
+      (window-damaged window)
+      (settle))))
+
 (defun focused-window ()
   (car (windows)))
 
@@ -1379,7 +1397,11 @@
 ;; maximizes the window that has the focus, and the arrow down gives it back
 ;; its size when it is maximized, and minimizes it otherwise (issue #365).
 ;; A plus with Alt held makes the focused window larger by a step, and a
-;; minus makes it smaller (SIZE-STEP, issue #744).
+;; minus makes it smaller (SIZE-STEP, issue #744). Alt and Shift with an
+;; arrow move the focused window by a step in that direction (MOVE-STEP,
+;; issue #762): the four Alt arrows are taken, by the window manager up and
+;; down and by the terminal and Ares left and right, so the move keys add
+;; Shift.
 (defun key-typed (code)
   (let ((call nil) (theirs nil))
     (clara:with-lock-held (*lock*)
@@ -1416,6 +1438,11 @@
              (setq call (size-step (car *windows*) 1)))
             ((= code (+ clara.input:+alt+ 45))
              (setq call (size-step (car *windows*) -1)))
+            ((or (= code (+ clara.input:+alt+ clara.input:+shift+ clara.input:+left+))
+                 (= code (+ clara.input:+alt+ clara.input:+shift+ clara.input:+right+))
+                 (= code (+ clara.input:+alt+ clara.input:+shift+ clara.input:+up+))
+                 (= code (+ clara.input:+alt+ clara.input:+shift+ clara.input:+down+)))
+             (move-step (car *windows*) (logandc2 code (logior clara.input:+alt+ clara.input:+shift+))))
             (t
              (setq theirs t))))
     (when call
