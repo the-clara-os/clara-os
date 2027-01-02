@@ -702,3 +702,4 @@ Infrastructure, done:
 - **Colours for the parentheses at the first prompt** (2027-01-01, version 0.0.509).
 - **History for the lines typed at the first prompt** (2027-01-01, version 0.0.510).
 - **A leaning letter reaches into the cell beside it** (2027-01-01, version 0.0.511).
+- **OUT shows the values that processor code returned** (2027-01-02, version 0.0.512).

@@ -161,13 +161,25 @@ probe_failed:
 
 /* lisp lisp_native_enter(const void *code, lisp *locals, lisp function, struct lisp_machine *machine, lisp nil)
  * From C into such code: a call whose local variables are made already
- * (lisp_call_compiled). */
+ * (lisp_call_compiled).
+ *
+ * The lowest word that this keeps on the stack is a record of the entry
+ * (struct lisp_entry, lisp.h): it says where the record of the entry
+ * before this one is. The machine has the newest record. The calls that
+ * the entered code makes itself lie right below the record, so the
+ * debugger finds the return address of each of them (issue #759). x24
+ * keeps the older record for the way out: the code never uses x24. */
     .globl lisp_native_enter
 lisp_native_enter:
-    stp x29, x30, [sp, #-64]!
-    stp x19, x20, [sp, #16]
-    stp x21, x22, [sp, #32]
-    stp x23, x24, [sp, #48]
+    sub sp, sp, #80
+    stp x29, x30, [sp, #16]
+    stp x19, x20, [sp, #32]
+    stp x21, x22, [sp, #48]
+    stp x23, x24, [sp, #64]
+    ldr x24, [x3, #MACHINE_ENTERED]
+    str x24, [sp]
+    mov x10, sp
+    str x10, [x3, #MACHINE_ENTERED]
     mov x9, x0
     mov x21, x1
     mov x0, x2
@@ -175,10 +187,34 @@ lisp_native_enter:
     mov x23, x4
     ldr x20, [x19, #MACHINE_SP]
     blr x9
-    ldp x23, x24, [sp, #48]
-    ldp x21, x22, [sp, #32]
-    ldp x19, x20, [sp, #16]
-    ldp x29, x30, [sp], #64
+    .globl lisp_native_entered
+lisp_native_entered:                /* the entered call returns here */
+    str x24, [x19, #MACHINE_ENTERED]
+    ldp x23, x24, [sp, #64]
+    ldp x21, x22, [sp, #48]
+    ldp x19, x20, [sp, #32]
+    ldp x29, x30, [sp, #16]
+    add sp, sp, #80
+    ret
+
+/* A call of such code returns here when the debugger steps out of it
+ * (issue #759). The debugger wrote this address over the return address
+ * that the call kept (lisp_p_step, vm.c). The call has returned as each
+ * call does: its first value is in x0, and the value stack is cut back.
+ * C shows the values and says where the call returns to
+ * (lisp_native_returned). A call that nobody steps out of never comes
+ * here, so it pays nothing. */
+    .globl lisp_native_out
+lisp_native_out:
+    stp x29, x30, [sp, #-32]!
+    str x0, [sp, #16]
+    str x20, [x19, #MACHINE_SP]
+    add x0, sp, #16                 /* C can change the value: NIL when an exit is under way */
+    bl lisp_native_returned
+    mov x30, x0
+    ldr x20, [x19, #MACHINE_SP]
+    ldr x0, [sp, #16]
+    ldr x29, [sp], #32
     ret
 
 /* How such code calls a function: the function, or the symbol that names

@@ -3382,17 +3382,29 @@ the debugger, with C in kernel/lisp/builtin.c.
   out of BREAK, `%GIVE-UP`, `%STEPPED` and `%INTERRUPTED` while they return by their CONTINUE, so `step`
   descends into the called function instead of stepping the resume itself. `calls` leaves out the same
   functions, so what the debugger shows and where the step stops agree.
-- At the safe point that stops `step`, `next`, or an `out` on a frame of code for the processor, `attend`
-  calls `CLARA::%STEPPED` with no values. The values of the last form, a division and the function in C
-  last called are kept across the call and put back. `%STEPPED` enters the debugger inside a RESTART-CASE
-  with CONTINUE, so the thread steps on or goes on.
+- At the safe point that stops `step` or `next`, `attend` calls `CLARA::%STEPPED` with no values. The
+  values of the last form, a division and the function in C last called are kept across the call and put
+  back. `%STEPPED` enters the debugger inside a RESTART-CASE with CONTINUE, so the thread steps on or goes
+  on.
 - `out` on a frame of the virtual machine stops where the frame returns (`leave:` in vm.c), not at the
   next safe point. `lisp_step_out` calls `%STEPPED` there with the frame's return values (issue #755).
   `%STEPPED` takes `out`, the values, and whether they are shown. Only the one frame of the step comes
   there (`g_step_mode == 3`), so a plain call and a plain return pay nothing more.
-- `out` on a frame of code for the processor stops in the caller, at the first safe point after the
-  return, and shows no values. The native return has no hook for the values. A hook there needs a new
-  saved-image format, which issue #755 avoids (issue #740).
+- `out` on a frame of code for the processor also stops where the frame returns, and shows its values
+  (issue #759). The native return has no test for a step: a test there costs each plain return 7%.
+  `cl::%step` changes the return address that the frame keeps on the processor's stack. The frame
+  returns to `lisp_native_out` (entry.S), and `lisp_native_returned` (vm.c) calls `lisp_step_out`. Then
+  the frame returns to its caller. No other call pays for this.
+- `cl::%step` finds that return address with the records of `lisp_native_enter`. Each entry from C into
+  code for the processor keeps a record on the processor's stack: one word, the place of the record
+  before it (`struct lisp_entry`). The entered call lies right below the record, and a call that such
+  code makes itself lies right below its caller. So the count of calls from the frame to the entered
+  call says where the address lies. The record costs a call from C 0.6%, and a plain call nothing.
+- `cl::%step` checks the two words that it finds before it writes. When they are not the words of such
+  a call, it changes nothing. Then `out` stops at the first safe point in the caller and shows no values.
+  It does the same when an exit passes through the frame.
+- `lisp_step_out` takes the first value from the code that returns. A call of one value sets only the
+  count in `lisp_values`, so the debugger showed a stale word for such a call before (issue #759).
 - The step tracks the calls that `g_call` has, which are the compiled ones, as `return` and `restart-frame`
   do. In a world the prompt compiles what it reads, so these are the calls that a user sees.
 

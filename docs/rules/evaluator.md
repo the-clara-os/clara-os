@@ -244,18 +244,51 @@ section "The evaluator and the compiler" of `DESIGN.md` has the decisions.
   the place of the code alone (issue #458).
 - **Time the machine beside main, both at the same time, with 30 million calls.** With 3 million calls the
   difference is at the 10 ms step of the clock.
-- **A step out shows the frame's values only on the virtual machine (issue #755).** `leave:` in `vm.c` is
-  the one place a step out's frame comes back through, so the debugger reads the values there
+- **A step out of a machine frame shows its values at `leave:` (issue #755).** `leave:` in `vm.c` is the
+  one place a step out's frame comes back through, so the debugger reads the values there
   (`lisp_step_out`). The test `g_step_mode == 3` on the return path costs nothing measurable. A
   20,000,000-call loop timed VM returns at 240 ms (HVF) and 3847 ms (emulated), against 237 ms and 4083 ms
-  on main, within noise. Code for the processor returns through its own epilogue, with no such place, so
-  `out` shows no values there.
-- **A per-return check for a step-out value costs about 7% of a small plain call (issue #759).** 300
-  million calls of `(defun f (x) x)` in a tight loop, aarch64 under HVF: main runs at 710 ms min. A check
-  at the native return epilogue runs at 760 ms, +7.0% min to min. The load of `step_out` and the compare
-  cost about 0.17 ns on a ~2.37 ns call, over the issue's 1% limit. `out` on such a frame still shows the
-  caller alone, with no values. A design with no plain-call cost needs return-address patching in
-  arch/*/entry.S.
+  on main, within noise.
+- **Give `lisp_step_out` the first value (issue #759).** A call that returns one value sets only the count
+  in `lisp_values`. The first value is in the hand of the code that returns. Without it, `out` showed a
+  stale word for a call of one value, and the collector did not find the value.
+
+## The step out of code for the processor (`entry.S`, `vm.c`)
+
+- **Never test for a step out in the native return (issue #759).** 300 million calls of `(defun f (x) x)`
+  in a tight loop, aarch64 under HVF: main runs at 710 ms min. A check at the native return epilogue runs
+  at 760 ms, +7.0% min to min. The limit is 1% for a plain call.
+- **A step out changes the return address of the call.** `lisp_p_step` writes the address of
+  `lisp_native_out` (`entry.S`) over the return address that the call keeps on the processor's stack. The
+  call returns there. `lisp_native_returned` (`vm.c`) shows the values and says the old address. A plain
+  call pays nothing.
+- **`lisp_native_enter` keeps a record of each entry (`struct lisp_entry`, `lisp.h`).** The record is one
+  word on the processor's stack: the place of the record before it. `lisp_machine.entered` has the newest
+  record, and a thread switch keeps it (`lisp_evaluator`). NATIVE-LAYOUT does not name the word, because
+  the code never reads it. So a saved world needs no new format.
+- **The record costs a call from C 0.6%, and a plain call nothing.** 300 million calls through APPLY,
+  aarch64 under HVF, main and the change at the same time: 5,180 to 5,400 ms against 5,210 to 5,430 ms.
+  300 million plain calls take 730 to 770 ms on both. A record of two words, with the local variables
+  of the entered call, cost 2 to 3%. So `return_slot` reads those from the frame of the entered call.
+- **`return_slot` counts the calls from a frame to the entered call.** A call that processor code makes
+  itself lies right below its caller on the processor's stack. Each call keeps `NATIVE_FRAME` bytes. So
+  the count says where the return address lies.
+- **`machine.h` has the frame numbers of `(:save)`.** `NATIVE_FRAME`, `NATIVE_RETURN` and `NATIVE_CALLER`
+  say what `(:save)` pushes in `lisp/arm64.lisp` and `lisp/x86-64.lisp`. Change the three places together.
+- **`(:call-lisp)` stays in the body of a function.** There the processor's stack is at the base of the
+  frame, and `return_slot` counts on that. The step piece moves that stack, so it calls only C.
+- **`return_slot` checks two words before `lisp_p_step` writes.** The return address must lie in the
+  caller's code, or be `lisp_native_entered` for the call that C entered. The word beside it must be the
+  caller's local variables. If not, nothing changes, and `out` stops in the caller with no values.
+- **Each `%step` first puts back the address that the step before it changed (`step_out_no_more`).** Two
+  changed calls at a time have no owner. The three words of the change are a thread's own (`g_out`).
+- **An exit through the call also comes to `lisp_native_returned`.** It shows nothing then, as `leave:`
+  shows nothing. The step stops at the next safe point outside the call.
+- **`lisp_native_returned` lets go of the record when the entered call returned.** The frame of that call
+  is gone, and `return_slot` reads the entered call from that frame. A second `out` from that stop read
+  a stale word and showed no values. The session entry with APPLY in tools/resumed.txt tests this.
+- **Type each step-out session again after a change to the record.** The probe that passed before the
+  change did not step out two times from a call that C entered.
 
 ## `struct lisp_machine` and where the code lies
 

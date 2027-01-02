@@ -10301,8 +10301,8 @@
 ;; a call: the step stopped once the call returned, so the frame that is
 ;; looked at is the one it returned to. SHOWN is true when VALUES are the
 ;; values that the call returned, which the machine has where the frame
-;; returned (lisp_step_out, issue #755); a frame of processor code returns
-;; with no such look, so there OUT stops in the caller and shows none. T when
+;; returned, and so has code for the processor (lisp_step_out, issues #755
+;; and #759); when an exit passed through the frame, SHOWN is false. T when
 ;; the thread is to go on.
 (defun %stepped (out values shown)
   (restart-case

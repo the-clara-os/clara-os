@@ -933,6 +933,15 @@ struct unwind {
     struct handler *handler; /* and the HANDLER-CASE it belongs to */
 };
 
+/* One entry from C into code for the processor (issue #759). lisp_native_enter
+ * (entry.S) keeps this record at the top of the processor's stack for as long
+ * as the call runs. The call that C entered lies right below the record, and
+ * below that call lie the calls that the code makes itself, NATIVE_FRAME bytes
+ * each (machine.h). */
+struct lisp_entry {
+    struct lisp_entry *outer; /* the entry before this one, or NULL */
+};
+
 /* The words of the running thread that code for the processor reads and
  * writes itself, side by side, so that one register reaches them all, and
  * after them the functions of the kernel that such code calls (native.c,
@@ -970,6 +979,9 @@ struct lisp_machine {
     lisp (*closure)(lisp code, uint64_t count, const lisp *top);
     /* Where a call ends that an exit passes through: whether the exit is for it (issue #458). */
     uint64_t (*leaving)(lisp *locals);
+    /* The last entry from C into code for the processor (lisp_native_enter, entry.S). The code itself never
+       reads this word, so NATIVE-LAYOUT does not name it (issue #759). */
+    struct lisp_entry *entered;
 };
 extern struct lisp_machine lisp_machine;
 #define lisp_values lisp_machine.values

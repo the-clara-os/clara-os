@@ -696,6 +696,17 @@ void lisp_native_call(void)
     panic("host: code for a processor calls a function, and this machine runs no such code");
 }
 
+/* The two places of entry.S that the step out of such a call names (issue #759). Nothing comes to them here. */
+void lisp_native_entered(void)
+{
+    panic("host: code for a processor returns, and this machine runs no such code");
+}
+
+void lisp_native_out(void)
+{
+    panic("host: code for a processor returns to the debugger, and this machine runs no such code");
+}
+
 /* The files that the boot handoff would have read: each in page frames of
  * its own, behind what says its name and its size, in the order in which
  * they are named. */

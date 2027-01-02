@@ -1041,11 +1041,11 @@ static inline __attribute__((always_inline)) uint64_t machine(lisp f, unsigned a
          * shows the values that the frame returned, which are in lisp_values here. Only this frame comes
          * back, so a plain return costs no more than the test of g_step_mode, which a thread that does not
          * step out never passes. The step is cleared, so the safe point in the caller does not stop again. A
-         * frame of processor code does not reach this return, so OUT shows no values for one (under "Left").
+         * frame of processor code does not reach this return: it comes to lisp_native_returned (issue #759).
          * An exit (g_unwind.to) is no return of the frame's values, and does not come here. */
         if (!g_unwind.to && g_step_mode == 3 && (lisp)(uintptr_t)locals == g_step_frame && !g_cleaning) {
             g_step_mode = 0;
-            if (lisp_step_out() == 0)
+            if (lisp_step_out(value) == 0)
                 return LISP_NIL; /* a restart led to an exit, which is under way */
         }
         return value;
@@ -1437,12 +1437,18 @@ int lisp_step_here(void)
  * returned. The frame that calls this is the debugger's own, kept so the
  * step does not fire in it (g_step_from, lisp_step_here). The next safe
  * point is looked at (lisp_attention). */
+static void step_out_of(lisp frame);
+static void step_out_no_more(void);
+
 LISP_PRIMITIVE(lisp_p_step)
 {
     (void)argc;
+    step_out_no_more(); /* the step before this one is over: the call that it changed returns as it did */
     g_step_mode = (int)lisp_fixnum_value(argv[0]);
     g_step_frame = argv[1];
     g_step_from = (lisp)(uintptr_t)g_call;
+    if (g_step_mode == 3)
+        step_out_of(g_step_frame); /* a call of code for the processor says when it returns (issue #759) */
     if (g_step_mode)
         lisp_attention = 1;
     return LISP_NIL;
@@ -1864,4 +1870,130 @@ LISP_PRIMITIVE(lisp_p_leave_call)
     g_unwind.to = LEAVING;
     lisp_values.count = n;
     return LISP_NIL;
+}
+
+/* The step out of a call of code for the processor (issue #759).
+ *
+ * Such a call returns through its own code and tells nobody. A test there
+ * costs each plain return 7%, so there is none. The debugger changes one
+ * word in its place: the return address that the call keeps on the
+ * processor's stack. The call then returns to lisp_native_out (entry.S),
+ * which comes to lisp_native_returned below. No other call pays for this.
+ *
+ * return_slot finds the word. C enters code for the processor in one place,
+ * lisp_native_enter, which keeps a record of each entry at the top of the
+ * processor's stack (struct lisp_entry, lisp.h). The call that C entered
+ * lies right below the record. A call that this code makes itself lies
+ * right below its caller. Each call keeps NATIVE_FRAME bytes there
+ * (machine.h), and among them the local variables of its caller. The call
+ * that C entered keeps its own, which lisp_native_enter gave it. So the way
+ * from a call to the call that C entered counts the calls between the two,
+ * and the count says where the word lies.
+ *
+ * FRAME is the place of the call. *CALLER becomes the call that made it.
+ * NULL: the machine runs the call, or the words on the stack are not the
+ * words of such a call. Then nothing changes, and the step stops at the
+ * next safe point in the caller, with no values. */
+static const lisp *entered_call(const struct lisp_entry *entry)
+{
+    return *(const lisp *const *)((uintptr_t)entry - NATIVE_FRAME + NATIVE_CALLER);
+}
+
+static __attribute__((noinline, cold)) uint64_t *return_slot(const lisp *frame, lisp **caller)
+{
+    const struct lisp_entry *entry = lisp_machine.entered;
+    const lisp *entered;
+    const lisp *locals = frame, *code;
+    const struct lisp_function *fn;
+    const struct lisp_native *native;
+    uint64_t *slot, kept;
+    unsigned depth = 0;
+
+    /* The entry that the call came from is the newest one at the call or under it on the value stack. */
+    while (entry && entered_call(entry) > frame)
+        entry = entry->outer;
+    if (!entry)
+        return NULL;
+    entered = entered_call(entry);
+    /* From the call to the call that C entered: other code for the processor made each call on the way. */
+    for (;; depth++) {
+        if (!locals || locals < entered || !lisp_is(locals[-1], LISP_FUNCTION))
+            return NULL;
+        fn = lisp_as_function(locals[-1]);
+        if (!fn->entry)
+            return NULL; /* the machine runs this call */
+        if (locals == entered)
+            break;
+        code = lisp_as_vector(fn->code)->items;
+        locals = (const lisp *)(uintptr_t)locals[small(code[LISP_CODE_LOCALS])];
+    }
+    slot = (uint64_t *)((uintptr_t)entry - NATIVE_FRAME * (depth + 1) + NATIVE_RETURN);
+    kept = *(const uint64_t *)((uintptr_t)entry - NATIVE_FRAME * (depth + 1) + NATIVE_CALLER);
+    code = lisp_as_vector(lisp_as_function(frame[-1])->code)->items;
+    *caller = (lisp *)(uintptr_t)frame[small(code[LISP_CODE_LOCALS])];
+    /* The words of the call say the same, or nothing is written. The call that C entered returns into
+     * lisp_native_enter, which gave it its own local variables for the caller's. Each other call returns
+     * into the code of its caller and keeps the local variables of that caller. */
+    if (!depth)
+        return *slot == (uint64_t)(uintptr_t)lisp_native_entered && kept == (uint64_t)(uintptr_t)frame ? slot : NULL;
+    if (kept != (uint64_t)(uintptr_t)*caller)
+        return NULL;
+    code = lisp_as_vector(lisp_as_function((*caller)[-1])->code)->items;
+    if (!lisp_is(code[LISP_CODE_NATIVE], LISP_NATIVE))
+        return NULL;
+    native = lisp_as_native(code[LISP_CODE_NATIVE]);
+    if (*slot < (uint64_t)native->address || *slot >= (uint64_t)native->address + small(native->bytes))
+        return NULL;
+    return slot;
+}
+
+/* The debugger steps out of the call at the place FRAME (lisp_p_step): when
+ * that call is code for the processor, it returns to lisp_native_out. */
+static __attribute__((noinline, cold)) void step_out_of(lisp frame)
+{
+    lisp *caller = NULL;
+    uint64_t *slot = step_inside(frame) ? return_slot((const lisp *)(uintptr_t)frame, &caller) : NULL;
+
+    if (!slot)
+        return;
+    g_out.slot = slot;
+    g_out.to = *slot;
+    g_out.caller = caller;
+    *slot = (uint64_t)(uintptr_t)lisp_native_out;
+}
+
+/* A new step begins, or none: the call that the step before it changed
+ * returns as it did before. That call is still there, because it has not
+ * come to lisp_native_returned. */
+static __attribute__((noinline, cold)) void step_out_no_more(void)
+{
+    if (g_out.slot)
+        *g_out.slot = g_out.to;
+    g_out.slot = NULL;
+}
+
+/* From lisp_native_out (entry.S): the call that the debugger stepped out of
+ * has returned. *VALUE is its first value, and lisp_values has the count and
+ * the other values. The debugger has the thread again, in the caller, and
+ * shows the values, as it does for a call of the machine (`leave:` above,
+ * issue #755). An exit that passes through the call comes here too, and
+ * returns no values: the step then stops at the next safe point, as before.
+ * Says where the call returns to. */
+__attribute__((noinline, cold)) uint64_t lisp_native_returned(lisp *value)
+{
+    uint64_t to = g_out.to;
+
+    g_out.slot = NULL;
+    /* The call that C entered has returned, so the record of that entry is over: the words below it are
+     * the words of no call now, and the debugger must not read them (return_slot). lisp_native_enter
+     * lets go of the record again after this, which changes nothing. */
+    if (to == (uint64_t)(uintptr_t)lisp_native_entered)
+        lisp_machine.entered = lisp_machine.entered->outer;
+    if (g_step_mode == 3 && !g_unwind.to && !g_cleaning) {
+        g_call = g_out.caller;
+        g_step_mode = 0;
+        if (lisp_step_out(*value) == 0)
+            *value = LISP_NIL; /* a restart led to an exit, which is under way */
+    }
+    return to;
 }

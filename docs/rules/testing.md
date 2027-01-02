@@ -254,6 +254,9 @@ section "Tests and CI" of `DESIGN.md` has the decisions.
   an accident of the build.
 - **What a machine answered is in build/session-<name>.txt.** `SESSION=file tools/boottest.sh <arch>` types
   another session.
+- **A session for a saved world starts with `(cl:in-package "COMMON-LISP-USER")`.** The first session
+  leaves the REPL in the package BARE, which uses no other. There `(defun ...)` answers "the variable has
+  no value". `DISK=build/boot-<arch>.img SESSION=file tools/boottest.sh <arch>` types at the saved world.
 - **A boot that panics or faults fails at once.** It does not wait for the timeout.
 - **tools/resumed.txt is the session for a world that came back.** What the first session defined must be
   there. What it left in the way must be gone: a held lock, a waiting thread, a package that uses no other.
